@@ -37,6 +37,7 @@ type UserBalanceSnapshotRepository interface {
 	SnapshotPreviousMonth(ctx context.Context, now time.Time) error
 	CaptureDailyBalance(ctx context.Context, loc *time.Location) error
 	ListBalanceObservations(ctx context.Context, start, end time.Time) ([]BalanceObservation, error)
+	ListHourlyBalanceObservations(ctx context.Context, start, end time.Time) ([]BalanceObservation, error)
 	CurrentBalanceTotals(ctx context.Context) (*BalanceTotals, error)
 }
 
@@ -102,6 +103,9 @@ func (snapshotService *UserBalanceSnapshotService) EnsureCurrentMonthSnapshot(ct
 // period. Missing observations retain null amounts, including a missing
 // historical subscription total when only a wallet balance can be recovered.
 func (snapshotService *UserBalanceSnapshotService) GetHistory(ctx context.Context, start, end time.Time, granularity string) ([]BalanceHistoryPoint, error) {
+	if granularity == "hour" {
+		return snapshotService.hourlyHistory(ctx, start, end)
+	}
 	observations, err := snapshotService.repo.ListBalanceObservations(ctx, start, end)
 	if err != nil {
 		return nil, err
@@ -150,6 +154,68 @@ func (snapshotService *UserBalanceSnapshotService) GetHistory(ctx context.Contex
 		point.Realtime = point.Source == "live"
 		points = append(points, point)
 		day = last.AddDate(0, 0, 1)
+	}
+	return points, nil
+}
+
+const balanceHourLayout = "2006-01-02 15:00"
+
+// hourlyHistory returns one point per local clock hour from the start day
+// through the end day (inclusive), stopping at the current hour. Each point
+// holds the last capture inside that hour; when the range reaches today, the
+// live totals replace the current hour as the realtime point.
+func (snapshotService *UserBalanceSnapshotService) hourlyHistory(ctx context.Context, start, end time.Time) ([]BalanceHistoryPoint, error) {
+	loc := start.Location()
+	until := time.Date(end.Year(), end.Month(), end.Day()+1, 0, 0, 0, 0, loc)
+	now := snapshotService.now().In(loc)
+	var live *BalanceObservation
+	if end.Format(time.DateOnly) == now.Format(time.DateOnly) {
+		current, err := snapshotService.repo.CurrentBalanceTotals(ctx)
+		if err != nil {
+			return nil, err
+		}
+		asOf := current.AsOf.In(loc)
+		if asOf.Format(time.DateOnly) == now.Format(time.DateOnly) {
+			live = &BalanceObservation{
+				ObservedOn: asOf.Format(balanceHourLayout), AsOf: &current.AsOf, Source: "live",
+				TotalBalance: &current.TotalBalance, TotalSubscriptionRemaining: &current.TotalSubscriptionRemaining,
+			}
+			if asOf.After(now) {
+				now = asOf // the database clock may run slightly ahead of this process
+			}
+		}
+	}
+	if now.Before(until) {
+		until = now
+	}
+	if !start.Before(until) {
+		return []BalanceHistoryPoint{}, nil
+	}
+	observations, err := snapshotService.repo.ListHourlyBalanceObservations(ctx, start, until)
+	if err != nil {
+		return nil, err
+	}
+	byHour := make(map[string]BalanceObservation, len(observations))
+	for _, observation := range observations {
+		byHour[observation.ObservedOn] = observation
+	}
+	if live != nil {
+		byHour[live.ObservedOn] = *live
+	}
+	points := make([]BalanceHistoryPoint, 0, int(until.Sub(start)/time.Hour)+1)
+	for hour := start; hour.Before(until); hour = hour.Add(time.Hour) {
+		local := hour.In(loc)
+		label := local.Format(balanceHourLayout)
+		if len(points) > 0 && points[len(points)-1].Period == label {
+			continue // repeated wall-clock hour when daylight saving time ends
+		}
+		day := local.Format(time.DateOnly)
+		point := BalanceHistoryPoint{Period: label, StartDate: day, EndDate: day, BalanceObservation: BalanceObservation{Source: "missing"}}
+		if observation, ok := byHour[label]; ok {
+			point.BalanceObservation = observation
+		}
+		point.Realtime = point.Source == "live"
+		points = append(points, point)
 	}
 	return points, nil
 }

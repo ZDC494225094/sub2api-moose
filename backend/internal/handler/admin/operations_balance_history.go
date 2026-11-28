@@ -39,9 +39,9 @@ func (h *OperationsHandler) GetOperationsBalanceHistory(c *gin.Context) {
 func parseBalanceHistoryRange(c *gin.Context, now time.Time) (time.Time, time.Time, string, error) {
 	unit := c.DefaultQuery("granularity", "month")
 	switch unit {
-	case "day", "week", "month", "range":
+	case "hour", "day", "week", "month", "range":
 	default:
-		return time.Time{}, time.Time{}, "", fmt.Errorf("granularity must be day, week, month or range")
+		return time.Time{}, time.Time{}, "", fmt.Errorf("granularity must be hour, day, week, month or range")
 	}
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	params := c.Request.URL.Query()
@@ -54,7 +54,13 @@ func parseBalanceHistoryRange(c *gin.Context, now time.Time) (time.Time, time.Ti
 		if e1 != nil || e2 != nil || start.Year() < 1 || end.Before(start) || end.After(today) {
 			return time.Time{}, time.Time{}, "", fmt.Errorf("select valid start_date and end_date through today")
 		}
+		if unit == "hour" && end.After(start.AddDate(0, 0, maxHourlyBalanceHistoryDays-1)) {
+			return time.Time{}, time.Time{}, "", fmt.Errorf("hourly balance history covers at most %d days", maxHourlyBalanceHistoryDays)
+		}
 		return start, end, unit, nil
+	}
+	if unit == "hour" {
+		return time.Time{}, time.Time{}, "", fmt.Errorf("hourly balance history needs start_date and end_date")
 	}
 	months, err := strconv.Atoi(c.DefaultQuery("months", "12"))
 	if err != nil || (months != 3 && months != 6 && months != 12) {
@@ -62,3 +68,6 @@ func parseBalanceHistoryRange(c *gin.Context, now time.Time) (time.Time, time.Ti
 	}
 	return time.Date(now.Year(), now.Month()+1-time.Month(months), 1, 0, 0, 0, 0, now.Location()), today, unit, nil
 }
+
+// maxHourlyBalanceHistoryDays bounds an hourly request to 31 * 24 points.
+const maxHourlyBalanceHistoryDays = 31

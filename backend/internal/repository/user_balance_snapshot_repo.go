@@ -91,7 +91,41 @@ func (repo *userBalanceSnapshotRepository) CaptureDailyBalance(ctx context.Conte
 	if err != nil {
 		return err
 	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO balance_stat_samples (captured_at, total_balance, total_subscription_remaining)
+		VALUES ($1, $2, $3) ON CONFLICT (captured_at) DO NOTHING`,
+		totals.AsOf, totals.TotalBalance, totals.TotalSubscriptionRemaining)
+	if err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// ListHourlyBalanceObservations returns the last capture inside each local
+// clock hour of [start, end). ObservedOn holds the hour as "YYYY-MM-DD HH:00".
+func (repo *userBalanceSnapshotRepository) ListHourlyBalanceObservations(ctx context.Context, start, end time.Time) ([]service.BalanceObservation, error) {
+	const query = `SELECT DISTINCT ON (hour) to_char(hour, 'YYYY-MM-DD HH24:00'), total_balance, total_subscription_remaining, captured_at
+		FROM (
+			SELECT date_trunc('hour', captured_at AT TIME ZONE $3) AS hour, total_balance, total_subscription_remaining, captured_at
+			FROM balance_stat_samples WHERE captured_at >= $1 AND captured_at < $2
+		) samples ORDER BY hour, captured_at DESC`
+	rows, err := repo.db.QueryContext(ctx, query, start, end, start.Location().String())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	points := make([]service.BalanceObservation, 0)
+	for rows.Next() {
+		var point service.BalanceObservation
+		var asOf time.Time
+		if err := rows.Scan(&point.ObservedOn, &point.TotalBalance, &point.TotalSubscriptionRemaining, &asOf); err != nil {
+			return nil, err
+		}
+		point.AsOf = &asOf
+		point.Source = "sample"
+		points = append(points, point)
+	}
+	return points, rows.Err()
 }
 
 func (repo *userBalanceSnapshotRepository) ListBalanceObservations(ctx context.Context, start, end time.Time) ([]service.BalanceObservation, error) {

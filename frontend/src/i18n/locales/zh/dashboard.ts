@@ -719,7 +719,11 @@ export default {
       line1NoRate: '好友通过你的专属链接注册后，每次充值你都可获得返利额度。',
       line2: '返利额度可随时一键转入账户余额，用于调用模型。',
       line3: '邀请人数不设上限，邀请越多赚得越多。',
-      clickToCopy: '点击按钮即可复制你的专属邀请链接'
+      clickToCopy: '点击按钮即可复制你的专属邀请链接',
+      linkLabel: '你的专属邀请链接',
+      linkLoading: '正在获取邀请链接…',
+      copyLink: '复制邀请链接',
+      viewDetails: '查看邀请记录与返利'
     }
   },
 

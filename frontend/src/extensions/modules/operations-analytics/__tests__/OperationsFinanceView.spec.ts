@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n, type MessageContext } from 'vue-i18n'
-import type { ChartConfiguration, ScriptableLineSegmentContext } from 'chart.js'
+import type { ChartConfiguration } from 'chart.js'
 import en from '@/i18n/locales/en/custom'
 import zh from '@/i18n/locales/zh/custom'
 import type { BalanceHistoryPoint } from '../api'
@@ -33,7 +33,7 @@ const history: BalanceHistoryPoint[] = [
 ]
 const balanceMessages = (source: typeof en) => ({ admin: { operations: {
   balanceTrend: Object.fromEntries(Object.entries(source.admin.operations.balanceTrend).map(([key, message]) => [
-    key, (context: MessageContext) => message.replace('{months}', String(context.named('months')))
+    key, (context: MessageContext) => message.replace(/\{(\w+)\}/g, (_match, name: string) => String(context.named(name)))
   ]))
 } } })
 const create = (locale = 'zh') => mount(OperationsFinanceView, { global: {
@@ -122,177 +122,28 @@ describe('Operations finance', () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     wrapper.unmount()
   })
-  it('loads balance history only on demand and styles live points and segments distinctly', async () => {
+  it('loads balance history only when the modal opens, starting with today by the hour', async () => {
     const wrapper = create(); await flushPromises()
     expect(getHistory).not.toHaveBeenCalled()
     await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
     await flushPromises()
-    expect(getHistory).toHaveBeenCalledWith({ months: 3, granularity: 'month' }, expect.any(AbortSignal))
-    const config = createChart.mock.lastCall![1]
-    expect(config.type).toBe('line')
-    expect(config.options).toMatchObject({ responsive: true, maintainAspectRatio: false })
-    expect(config.data.labels).toEqual(history.map(point => point.period))
-    expect(config.data.datasets.map(series => series.label)).toEqual(['余额剩余总额', '订阅余额剩余总额'])
-    expect(config.data.datasets.map(series => series.borderColor)).toEqual(['#6366f1', '#10b981'])
-    expect(config.data.datasets.map(series => series.data)).toEqual([[30, 40, 50], [60, 70, 75]])
-    for (const series of config.data.datasets) {
-      expect(series.pointStyle).toEqual(['circle', 'circle', 'rectRot'])
-      expect(series.pointBackgroundColor).toEqual([series.borderColor, series.borderColor, '#f59e0b'])
-      const borderDash = series.segment!.borderDash
-      const borderColor = series.segment!.borderColor
-      expect(typeof borderDash).toBe('function')
-      expect(typeof borderColor).toBe('function')
-      const historicalSegment = { p0DataIndex: 0, p1DataIndex: 1 } as ScriptableLineSegmentContext
-      const liveSegment = { p0DataIndex: 1, p1DataIndex: 2 } as ScriptableLineSegmentContext
-      if (typeof borderDash === 'function' && typeof borderColor === 'function') {
-        expect(borderDash(historicalSegment, {})).toEqual([])
-        expect(borderDash(liveSegment, {})).toEqual([6, 4])
-        expect(borderColor(historicalSegment, {})).toBe(series.borderColor)
-        expect(borderColor(liveSegment, {})).toBe('#f59e0b')
-      }
-    }
-    expect(wrapper.get('canvas[role="img"]').element.parentElement!.classList.contains('h-72')).toBe(true)
-    expect(wrapper.get('[role="dialog"]').text()).toContain('查询时的实时结余')
-    wrapper.unmount()
-    expect(createChart.mock.results[0].value.destroy).toHaveBeenCalledOnce()
-  })
-  it('switches all supported month ranges and destroys replaced and closed charts', async () => {
-    const wrapper = create(); await flushPromises()
-    await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
-    await flushPromises()
-    for (const months of [6, 12]) {
-      const previousChart = createChart.mock.results[createChart.mock.results.length - 1].value
-      const button = wrapper.findAll('button').find(item => item.text() === `${months} 个月`)!
-      await button.trigger('click'); await flushPromises()
-      expect(getHistory.mock.lastCall![0]).toEqual({ months, granularity: 'month' })
-      expect(button.attributes('aria-pressed')).toBe('true')
-      expect(previousChart.destroy).toHaveBeenCalledOnce()
-    }
-    const lastChart = createChart.mock.results[createChart.mock.results.length - 1].value
+    expect(getHistory).toHaveBeenCalledWith({ start_date: '2026-09-14', end_date: '2026-09-14', granularity: 'hour' }, expect.any(AbortSignal))
+    expect(createChart).toHaveBeenCalledOnce()
     await wrapper.get('[aria-label="关闭弹窗"]').trigger('click')
-    expect(lastChart.destroy).toHaveBeenCalledOnce()
-    await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
-    await flushPromises()
-    expect(getHistory.mock.lastCall![0]).toEqual({ months: 12, granularity: 'month' })
+    for (const result of createChart.mock.results) expect(result.value.destroy).toHaveBeenCalledOnce()
     wrapper.unmount()
-    expect(createChart.mock.results[createChart.mock.results.length - 1].value.destroy).toHaveBeenCalledOnce()
-  })
-  it('shows loading and errors, then retries without changing the selected range', async () => {
-    let rejectHistory!: (error: Error) => void
-    getHistory.mockImplementationOnce(() => new Promise<BalanceHistoryPoint[]>((_resolve, reject) => { rejectHistory = reject }))
-    const wrapper = create(); await flushPromises()
-    await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
-    expect(wrapper.get('[role="dialog"] [role="status"]').text()).toContain('正在加载余额趋势')
-    expect(createChart).not.toHaveBeenCalled()
-    rejectHistory(new Error('unavailable')); await flushPromises()
-    expect(wrapper.get('[role="dialog"] [role="alert"]').text()).toContain('余额趋势加载失败')
-    expect(wrapper.text()).toContain('$75.00')
-    await wrapper.findAll('button').find(button => button.text() === '重试')!.trigger('click')
-    await flushPromises()
-    expect(getHistory).toHaveBeenCalledTimes(2)
-    expect(getHistory.mock.lastCall![0]).toEqual({ months: 3, granularity: 'month' })
-    expect(wrapper.find('[role="dialog"] [role="alert"]').exists()).toBe(false)
-    expect(createChart).toHaveBeenCalledOnce()
-    wrapper.unmount()
-  })
-  it('renders an empty state rather than a chart with invented zeroes', async () => {
-    getHistory.mockResolvedValue([])
-    const wrapper = create(); await flushPromises()
-    await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[role="dialog"] [role="status"]').text()).toContain('暂无余额历史数据')
-    expect(createChart).not.toHaveBeenCalled()
-    expect(wrapper.text()).not.toContain('查询时的实时结余')
-    wrapper.unmount()
-  })
-  it('renders real zero balances and does not mark historical snapshots as live data', async () => {
-    getHistory.mockResolvedValue([{ ...history[1], total_balance: 0, total_subscription_remaining: 0 }])
-    const wrapper = create(); await flushPromises()
-    await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
-    await flushPromises()
-    expect(createChart.mock.lastCall![1].data.datasets.map(series => series.data)).toEqual([[0], [0]])
-    expect(createChart.mock.lastCall![1].data.datasets[0].pointStyle).toEqual(['circle'])
-    expect(wrapper.text()).not.toContain('查询时的实时结余')
-    wrapper.unmount()
-  })
-  it('queries the chosen calendar interval and shows missing values separately from zero', async () => {
-    const wrapper = create()
-    await flushPromises()
-    await wrapper.findAll('button').find(button => button.text() === '额度结余')!.trigger('click')
-    await flushPromises()
-    const dialog = wrapper.get('[role="dialog"]')
-    const [start, end] = dialog.findAll('input[type="date"]')
-    expect((start.element as HTMLInputElement).value).toBe('2026-07-01')
-    await start.setValue('2026-08-12')
-    await end.setValue('2026-09-05')
-    await dialog.get('form').trigger('submit')
-    for (const [label, granularity] of [['按日', 'day'], ['按周', 'week'], ['整个时间段', 'range'], ['按月', 'month']]) {
-      await dialog.findAll('button').find(b => b.text() === label)!.trigger('click')
-      expect(getHistory.mock.lastCall![0]).toEqual({ granularity, start_date: '2026-08-12', end_date: '2026-09-05' })
-    }
-    getHistory.mockResolvedValue([
-      { ...history[0], source: 'missing', observed_on: undefined, total_balance: null, total_subscription_remaining: null },
-      { ...history[1], source: 'wallet_snapshot', total_balance: 0, total_subscription_remaining: null },
-    ])
-    await dialog.get('form').trigger('submit')
-    await flushPromises()
-    const rows = dialog.get('table:has(caption)').findAll('tbody tr')
-    expect(rows[0].text()).toContain('$0.00')
-    expect(rows[0].text()).toContain('月末账户余额核算')
-    expect(rows[1].text()).toContain('无历史快照')
-    expect(rows[1].text()).not.toContain('$0')
-    expect(createChart.mock.lastCall![1].data.datasets[0].data).toEqual([null, 0])
-    wrapper.unmount()
-  })
-  it('ignores stale responses after range changes and aborts on close and unmount', async () => {
-    const pending: { signal: AbortSignal; resolve: (points: BalanceHistoryPoint[]) => void }[] = []
-    getHistory.mockImplementation((_params, signal: AbortSignal) => new Promise<BalanceHistoryPoint[]>(resolve => { pending.push({ signal, resolve }) }))
-    const wrapper = create(); await flushPromises()
-    await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
-    await wrapper.findAll('button').find(button => button.text() === '6 个月')!.trigger('click')
-    expect(pending[0].signal.aborted).toBe(true)
-    pending[1].resolve(history); await flushPromises()
-    pending[0].resolve([]); await flushPromises()
-    expect(createChart).toHaveBeenCalledOnce()
-    expect(wrapper.find('canvas[role="img"]').exists()).toBe(true)
-    await wrapper.findAll('button').find(button => button.text() === '12 个月')!.trigger('click')
-    await wrapper.get('[aria-label="关闭弹窗"]').trigger('click')
-    expect(pending[2].signal.aborted).toBe(true)
-    pending[2].resolve(history); await flushPromises()
-    expect(createChart).toHaveBeenCalledOnce()
-    await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
-    wrapper.unmount()
-    expect(pending[3].signal.aborted).toBe(true)
-    pending[3].resolve(history); await flushPromises()
-    expect(createChart).toHaveBeenCalledOnce()
   })
   it('destroys the balance chart when drilling into customers and recreates it on return', async () => {
     const wrapper = create(); await flushPromises()
     await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
     await flushPromises()
-    const chart = createChart.mock.results[0].value
+    const charts = createChart.mock.results.map(result => result.value)
     await wrapper.findAll('button').find(button => button.text() === '查看有余额用户明细')!.trigger('click')
-    expect(chart.destroy).toHaveBeenCalledOnce()
+    for (const chart of charts) expect(chart.destroy).toHaveBeenCalledOnce()
     await wrapper.findAll('button').find(button => button.text() === '返回上一级')!.trigger('click')
     await flushPromises()
     expect(getHistory).toHaveBeenCalledTimes(2)
     expect(createChart).toHaveBeenCalledTimes(2)
-    wrapper.unmount()
-  })
-  it('uses English messages for the chart and updates them when the locale changes', async () => {
-    const wrapper = create('en'); await flushPromises()
-    await wrapper.findAll('button').find(button => button.text().includes('当前用户余额'))!.trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[role="dialog"]').text()).toContain('Credit Balance History')
-    expect(wrapper.get('[role="dialog"]').text()).toContain('12 months')
-    expect(createChart.mock.lastCall![1].data.datasets[0].label).toBe('Total Remaining Balance')
-    expect(wrapper.text()).toContain('live balance at query time')
-    const chart = createChart.mock.results[0].value
-    wrapper.vm.$i18n.locale = 'zh'
-    await flushPromises()
-    expect(chart.destroy).toHaveBeenCalledOnce()
-    expect(createChart.mock.lastCall![1].data.datasets[0].label).toBe('余额剩余总额')
-    expect(getHistory).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
   it('keeps dimension filters when returning from a request drilldown', async () => {

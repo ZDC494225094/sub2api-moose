@@ -50,7 +50,7 @@ export async function getOperationsFinance(params: { start_date?: string; end_da
   return data
 }
 
-export type BalanceGranularity = 'day' | 'week' | 'month' | 'range'
+export type BalanceGranularity = 'hour' | 'day' | 'week' | 'month' | 'range'
 export type BalanceRange = { months: 3 | 6 | 12 } | { start_date: string; end_date: string }
 
 export interface BalanceHistoryPoint {
@@ -59,7 +59,7 @@ export interface BalanceHistoryPoint {
   end_date: string
   observed_on?: string
   as_of?: string
-  source: 'daily' | 'monthly' | 'wallet_snapshot' | 'live' | 'missing'
+  source: 'sample' | 'daily' | 'monthly' | 'wallet_snapshot' | 'live' | 'missing'
   total_balance: number | null
   total_subscription_remaining: number | null
   realtime?: boolean

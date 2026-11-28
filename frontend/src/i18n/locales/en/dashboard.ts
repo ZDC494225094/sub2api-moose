@@ -714,7 +714,11 @@ export default {
       line1NoRate: 'When friends sign up with your link, you earn rebate quota on every recharge they make.',
       line2: 'Transfer rebate quota to your balance at any time and use it for model calls.',
       line3: 'There is no limit on invites. The more friends you invite, the more you earn.',
-      clickToCopy: 'Click the button to copy your personal invite link'
+      clickToCopy: 'Click the button to copy your personal invite link',
+      linkLabel: 'Your personal invite link',
+      linkLoading: 'Loading your invite link…',
+      copyLink: 'Copy invite link',
+      viewDetails: 'View invites and rebates'
     }
   },
 

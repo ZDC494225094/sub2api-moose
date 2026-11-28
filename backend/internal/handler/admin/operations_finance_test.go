@@ -63,6 +63,11 @@ func TestBalanceHistoryDateSelection(t *testing.T) {
 		{"start_date=2026-01-07&end_date=2026-01-01", "", "", ""},
 		{"start_date=2026-01-01&end_date=2026-01-06", "", "", ""},
 		{"granularity=hour", "", "", ""},
+		{"months=3&granularity=hour", "", "", ""},
+		{"start_date=2026-01-05&end_date=2026-01-05&granularity=hour", "2026-01-05", "2026-01-05", "hour"},
+		{"start_date=2025-12-06&end_date=2026-01-05&granularity=hour", "2025-12-06", "2026-01-05", "hour"},
+		{"start_date=2025-12-05&end_date=2026-01-05&granularity=hour", "", "", ""},
+		{"granularity=minute", "", "", ""},
 	} {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("GET", "/?"+tc.query, nil)
