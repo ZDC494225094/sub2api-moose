@@ -772,8 +772,20 @@ export default {
     "system": "System"
   },
   "usage": {
-    "tabs": {
-      "playground": "Playground"
+    "requestSource": {
+      "label": "Call source",
+      "all": "All sources",
+      "api": "API",
+      "playground": "Playground",
+      "canvas": "Infinite canvas",
+      "canvasKey": "Canvas-managed key"
+    },
+    "runRecord": {
+      "failedAt": "Failed at: {stage}",
+      "canceledAt": "Canceled at: {stage}",
+      "viewDetail": "View run details",
+      "costHint": "A failed run is not billed by itself. If the upstream finished and charged, that charge is listed as its own record with the same source.",
+      "failureColumn": "Failure details"
     },
     "upstreamState": {
       "title": "Reached upstream",
@@ -792,31 +804,16 @@ export default {
     }
   },
   "playgroundRecords": {
-    "tabIntro": "Every Playground and Infinite Canvas run: whether it succeeded, where it stopped, whether it reached the upstream and what it cost.",
-    "hint": "\"Reached upstream\" says whether an upstream model provider received the request. Failures that were not sent upstream (parameters, balance, rate limits, no available account) do not incur upstream cost. Records are kept for 30 days.",
-    "all": "All",
-    "allKeys": "All keys",
     "sharedKey": "Temporary / shared key",
-    "modelPlaceholder": "Search model",
-    "empty": "No playground records in this time range",
-    "loadFailed": "Failed to load playground records",
     "upstreamShort": "Upstream {code}",
-    "callsValue": "{count} calls",
-    "outputsValue": "{count} outputs",
     "viewInUsage": "View in usage records",
     "columns": {
-      "time": "Time",
       "mode": "Type",
       "source": "Source",
       "model": "Model",
-      "modelKey": "Model / key",
       "apiKey": "Key",
       "group": "Group",
-      "status": "Status",
       "failure": "Failed at",
-      "message": "Error",
-      "calls": "Calls",
-      "cost": "Cost",
       "duration": "Duration"
     },
     "modes": {
@@ -917,7 +914,9 @@ export default {
   "channelMonitorV2": {
     "probe": {
       "title": "Active probe",
-      "description": "When a group × model has no real traffic within the probe interval, the probe account sends one tiny request through this site's gateway (prompt \"{prompt}\", at most {tokens} output token) so the period still has availability data. Targets with real traffic are skipped. Independent of the V1 monitor.",
+      "description": "When a group × model has no real traffic within the probe interval, the probe account sends one tiny streaming request (stream=true, prompt \"{prompt}\", at most {tokens} output token) through this site's gateway so the period still has availability data. Targets with real traffic are skipped. Independent of the V1 monitor.",
+      "markResults": "Mark active probe data",
+      "markResultsHint": "On: cells coloured by the active probe carry a dot and show probe counts and outcomes. Off: they are shown as regular monitor data, so users cannot tell which data came from the probe.",
       "enable": "Enable active probe",
       "enableHint": "Runs only when the system is in V2 passive mode and \"Enable V2 monitor\" above is on.",
       "interval": "Probe interval",

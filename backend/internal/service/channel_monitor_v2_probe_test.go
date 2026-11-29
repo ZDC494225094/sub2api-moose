@@ -334,6 +334,37 @@ func TestChannelMonitorV2ProbeExcludesProbeAccountFromRanking(t *testing.T) {
 	}
 }
 
+func TestChannelMonitorV2ProbeOverlayStampsMarkedFromConfig(t *testing.T) {
+	repo := &probeRepoStub{cfg: ChannelMonitorV2ProbeConfig{Version: 1, IntervalMinutes: 5, MarkResults: true}}
+	svc := newProbeServiceForTest(repo, &probeKeyStoreStub{}, "")
+	matrix := func() *ChannelMonitorV2Matrix {
+		return &ChannelMonitorV2Matrix{Items: []ChannelMonitorV2MatrixRow{{
+			Probe:   &ChannelMonitorV2ProbeSummary{Count: 1},
+			Buckets: []ChannelMonitorV2TrendPoint{{Probe: &ChannelMonitorV2ProbeSummary{Count: 1}}, {}},
+		}}}
+	}
+	marked := matrix()
+	svc.OverlayMatrix(context.Background(), ChannelMonitorV2Filter{}, ChannelMonitorV2Config{}, marked, false)
+	if !marked.Items[0].Probe.Marked || !marked.Items[0].Buckets[0].Probe.Marked || marked.Items[0].Buckets[1].Probe != nil {
+		t.Fatalf("marked overlay = %+v", marked.Items[0])
+	}
+
+	// Saving "show as regular data" applies to the next read at once.
+	if _, err := svc.UpdateConfig(context.Background(), ChannelMonitorV2ProbeConfig{Version: 1, IntervalMinutes: 5, MarkResults: false}, 1); err != nil {
+		t.Fatal(err)
+	}
+	plain := matrix()
+	svc.OverlayMatrix(context.Background(), ChannelMonitorV2Filter{}, ChannelMonitorV2Config{}, plain, false)
+	if plain.Items[0].Probe.Marked || plain.Items[0].Buckets[0].Probe.Marked {
+		t.Fatalf("plain overlay = %+v", plain.Items[0])
+	}
+	snap := &ChannelMonitorV2Snapshot{Probe: &ChannelMonitorV2ProbeSummary{Count: 2}, Trend: []ChannelMonitorV2TrendPoint{{Probe: &ChannelMonitorV2ProbeSummary{Count: 2}}}}
+	svc.OverlaySnapshot(context.Background(), ChannelMonitorV2Filter{}, ChannelMonitorV2Config{}, snap, false)
+	if snap.Probe.Marked || snap.Trend[0].Probe.Marked {
+		t.Fatalf("plain snapshot = %+v", snap)
+	}
+}
+
 func TestChannelMonitorV2ProbeUpdateConfigResetsCaches(t *testing.T) {
 	repo := &probeRepoStub{cfg: ChannelMonitorV2ProbeConfig{Version: 3, IntervalMinutes: 5}}
 	svc := newProbeServiceForTest(repo, &probeKeyStoreStub{}, "")

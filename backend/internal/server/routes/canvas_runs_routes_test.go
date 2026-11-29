@@ -25,15 +25,17 @@ func TestCanvasRunListRequiresAdmin(t *testing.T) {
 	audit := servermiddleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() })
 	stepUp := servermiddleware.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() })
 	RegisterAdminRoutes(router.Group("/api/v1"), handlers, adminAuth, audit, stepUp, nil, nil)
-	for _, auth := range []string{"", "Bearer user-token"} {
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/admin/canvas-runs", nil)
-		request.Header.Set("Authorization", auth)
-		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, request)
-		want := http.StatusForbidden
-		if auth == "" {
-			want = http.StatusUnauthorized
+	for _, path := range []string{"/api/v1/admin/canvas-runs", "/api/v1/admin/usage/runs/1"} {
+		for _, auth := range []string{"", "Bearer user-token"} {
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Header.Set("Authorization", auth)
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			want := http.StatusForbidden
+			if auth == "" {
+				want = http.StatusUnauthorized
+			}
+			require.Equal(t, want, recorder.Code, path)
 		}
-		require.Equal(t, want, recorder.Code)
 	}
 }

@@ -128,6 +128,7 @@ export async function getStats(params: {
   upstream_model_mismatch?: boolean
   billing_mode?: string | null
   canvas_managed?: boolean | null
+  request_source?: 'api' | 'playground' | 'canvas' | null
   period?: string
   start_date?: string
   end_date?: string

@@ -29,9 +29,9 @@ func (r *channelMonitorV2ProbeRepository) GetConfig(ctx context.Context) (*servi
 		rawTargets  []byte
 	)
 	err := r.db.QueryRowContext(ctx, `
-SELECT version, enabled, interval_minutes, probe_user_id, targets, updated_at, updated_by
+SELECT version, enabled, interval_minutes, probe_user_id, mark_results, targets, updated_at, updated_by
 FROM channel_monitor_v2_probe_config WHERE id = 1`).Scan(
-		&cfg.Version, &cfg.Enabled, &cfg.IntervalMinutes, &probeUserID, &rawTargets, &cfg.UpdatedAt, &updatedBy,
+		&cfg.Version, &cfg.Enabled, &cfg.IntervalMinutes, &probeUserID, &cfg.MarkResults, &rawTargets, &cfg.UpdatedAt, &updatedBy,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &cfg, nil
@@ -81,9 +81,9 @@ func (r *channelMonitorV2ProbeRepository) UpdateConfig(ctx context.Context, cfg 
 	result, err := r.db.ExecContext(ctx, `
 UPDATE channel_monitor_v2_probe_config
 SET version = version + 1, enabled = $1, interval_minutes = $2, probe_user_id = $3,
-    targets = $4, updated_at = NOW(), updated_by = $5
+    targets = $4, updated_at = NOW(), updated_by = $5, mark_results = $7
 WHERE id = 1 AND version = $6`,
-		cfg.Enabled, cfg.IntervalMinutes, probeUserID, rawTargets, updatedBy, expectedVersion)
+		cfg.Enabled, cfg.IntervalMinutes, probeUserID, rawTargets, updatedBy, expectedVersion, cfg.MarkResults)
 	if err != nil {
 		return nil, fmt.Errorf("update channel monitor v2 probe config: %w", err)
 	}

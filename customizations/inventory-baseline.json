@@ -3422,6 +3422,17 @@
         "frontend/src/extensions/modules/marketing/AdminLotteryView.vue"
       ],
       "reason": "Relocate complete marketing page into module; preserve behavior and use module-owned HTTP client methods."
+    },
+    {
+      "from": "frontend/src/views/user/PlaygroundView.vue",
+      "to": [
+        "frontend/src/extensions/modules/playground/PlaygroundView.vue",
+        "frontend/src/extensions/modules/playground/PlaygroundView.css",
+        "frontend/src/extensions/modules/playground/types.ts",
+        "frontend/src/extensions/modules/playground/lib/runs.ts",
+        "frontend/src/extensions/modules/playground/lib/threads.ts"
+      ],
+      "reason": "Relocate the playground page into its module; split styles, types and run/thread helpers into module files without behavior changes."
     }
   ],
   "extractions": [

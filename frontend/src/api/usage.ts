@@ -68,6 +68,7 @@ export interface TrendParams {
   billing_type?: number | null
   billing_mode?: string | null
   canvas_managed?: boolean | null
+  request_source?: 'api' | 'playground' | 'canvas' | null
   timezone?: string
 }
 
@@ -291,6 +292,7 @@ export async function getDashboardModels(params?: {
   billing_type?: number | null
   billing_mode?: string | null
   canvas_managed?: boolean | null
+  request_source?: 'api' | 'playground' | 'canvas' | null
   timezone?: string
 }): Promise<ModelStatsResponse> {
   const { data } = await apiClient.get<ModelStatsResponse>('/usage/dashboard/models', { params })

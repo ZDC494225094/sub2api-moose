@@ -759,11 +759,45 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		CacheTTLOverridden:        l.CacheTTLOverridden,
 		BillingMode:               l.BillingMode,
 		CreatedAt:                 l.CreatedAt,
+		RequestSource:             l.RequestSource,
+		Run:                       usageRunFromService(l),
 		User:                      UserFromServiceShallow(l.User),
-		APIKey:                    APIKeyFromService(l.APIKey),
+		APIKey:                    usageLogAPIKey(l.APIKey),
 		Group:                     GroupFromServiceShallow(l.Group),
 		Subscription:              UserSubscriptionFromService(l.Subscription),
 	}
+}
+
+// usageLogAPIKey hides the secret of canvas-managed keys, which are used only
+// by the server and are never serialized to the browser.
+func usageLogAPIKey(k *service.APIKey) *APIKey {
+	out := APIKeyFromService(k)
+	if out != nil && service.IsCanvasManagedAPIKey(k) {
+		out.Key = ""
+	}
+	return out
+}
+
+func usageRunFromService(l *service.UsageLog) *UsageRun {
+	if l.Run == nil {
+		return nil
+	}
+	run := &UsageRun{
+		TraceID:        l.Run.TraceID,
+		RunID:          l.Run.RunID,
+		Mode:           l.Run.Mode,
+		Status:         l.Run.Status,
+		FailureStage:   l.Run.FailureStage,
+		UpstreamState:  l.Run.UpstreamState,
+		ErrorCategory:  l.Run.ErrorCategory,
+		GatewayStatus:  l.StatusCode,
+		UpstreamStatus: l.Run.UpstreamStatus,
+		RequestCount:   l.Run.RequestCount,
+	}
+	if l.ErrorMessage != nil {
+		run.ErrorMessage = *l.ErrorMessage
+	}
+	return run
 }
 
 // UsageLogFromService converts a service UsageLog to DTO for regular users.

@@ -42,7 +42,7 @@ func TestUsageLogCanvasFilterKeepsActualAndAccountCostsSeparate(t *testing.T) {
 				} else {
 					expect.WillReturnRows(sqlmock.NewRows([]string{"endpoint", "requests", "total_tokens", "cost", "actual_cost", "account_cost"}).
 						AddRow("/v1/images/generations", 3, 30, 6.0, 2.4, 0.9))
-					rows, err := repo.getEndpointStatsByColumnWithFilters(context.Background(), dimension, start, end, 0, 0, 42, 0, "", "", nil, nil, nil, "", &canvas)
+					rows, err := repo.getEndpointStatsByColumnWithFilters(context.Background(), dimension, start, end, 0, 0, 42, 0, "", "", nil, nil, nil, "", usagestats.SourceFilter{CanvasManaged: &canvas})
 					require.NoError(t, err)
 					require.Len(t, rows, 1)
 					require.Equal(t, 2.4, rows[0].ActualCost)

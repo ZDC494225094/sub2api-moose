@@ -135,6 +135,7 @@
             @sort="handleSort"
             @userClick="handleUserClick"
             @ipGeoBatchFailed="handleIpGeoBatchFailed"
+            @runDetail="openRunDetail"
           />
           <Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" />
         </div>
@@ -165,6 +166,7 @@
         </div>
       </div>
       <OpsErrorDetailModal v-model:show="showErrorModal" :error-id="selectedErrorId" :error-type="'request'" />
+      <PlaygroundRunRecordDetail v-if="runDetailMounted" v-model:show="showRunDetail" :trace-id="runDetailId" admin />
     </div>
   </AppLayout>
   <UsageExportProgress :show="exportProgress.show" :progress="exportProgress.progress" :current="exportProgress.current" :total="exportProgress.total" :estimated-time="exportProgress.estimatedTime" @cancel="cancelExport" />
@@ -185,7 +187,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, reactive, computed, defineAsyncComponent, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { saveAs } from 'file-saver'
 import { useRoute } from 'vue-router'
@@ -208,6 +210,8 @@ import type { OpsErrorLog } from '@/api/admin/ops'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'; import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'; import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import Icon from '@/components/icons/Icon.vue'
+// Failed playground / canvas runs listed in usage records open their run detail.
+const PlaygroundRunRecordDetail = defineAsyncComponent(() => import('@/extensions/modules/playground/records/PlaygroundRunRecordDetail.vue'))
 import type { AdminUsageLog, TrendDataPoint, ModelStat, GroupStat, EndpointStat, AdminUser } from '@/types'; import type { AdminUsageStatsResponse, AdminUsageQueryParams } from '@/api/admin/usage'
 
 const { t } = useI18n()
@@ -256,6 +260,16 @@ const breakdownFilters = computed(() => {
   return f
 })
 
+const showRunDetail = ref(false)
+const runDetailMounted = ref(false)
+const runDetailId = ref<number | null>(null)
+const openRunDetail = (row: AdminUsageLog) => {
+  if (!row.run) return
+  runDetailId.value = row.run.trace_id
+  runDetailMounted.value = true
+  showRunDetail.value = true
+}
+
 const modelNameOptions = computed(() =>
   Array.from(new Set(requestedModelStats.value.map((m) => m.model).filter(Boolean))).sort()
 )
@@ -303,7 +317,7 @@ const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
 }
 const defaultRange = getLast24HoursRangeDates()
 const startDate = ref(defaultRange.start); const endDate = ref(defaultRange.end)
-const filters = ref<AdminUsageQueryParams>({ user_id: undefined, model: undefined, group_id: undefined, ip_address: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, billing_mode: null, canvas_managed: null, start_date: startDate.value, end_date: endDate.value })
+const filters = ref<AdminUsageQueryParams>({ user_id: undefined, model: undefined, group_id: undefined, ip_address: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, billing_mode: null, canvas_managed: null, request_source: null, start_date: startDate.value, end_date: endDate.value })
 const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0 })
 const sortState = reactive({
   sort_by: 'created_at',
@@ -321,6 +335,9 @@ const getNumericQueryValue = (value: string | null | Array<string | null> | unde
   const parsed = Number(raw)
   return Number.isFinite(parsed) ? parsed : undefined
 }
+
+const parseRequestSourceQuery = (value: string | undefined): AdminUsageQueryParams['request_source'] =>
+  value === 'api' || value === 'playground' || value === 'canvas' ? value : null
 
 const applyRouteQueryFilters = () => {
   const queryStartDate = getSingleQueryValue(route.query.start_date)
@@ -340,6 +357,7 @@ const applyRouteQueryFilters = () => {
     account_id: getNumericQueryValue(route.query.account_id),
     timezone: getSingleQueryValue(route.query.timezone) || undefined,
     model: getSingleQueryValue(route.query.model) || undefined,
+    request_source: parseRequestSourceQuery(getSingleQueryValue(route.query.source)),
     start_date: startDate.value,
     end_date: endDate.value
   }
@@ -464,6 +482,7 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
       native_compaction_v2: filters.value.native_compaction_v2,
       billing_type: filters.value.billing_type,
 	  canvas_managed: filters.value.canvas_managed,
+	  request_source: filters.value.request_source,
 	  upstream_model_mismatch: filters.value.upstream_model_mismatch,
     }
 
@@ -517,6 +536,7 @@ const loadChartData = async () => {
       native_compaction_v2: filters.value.native_compaction_v2,
       billing_type: filters.value.billing_type,
 	  canvas_managed: filters.value.canvas_managed,
+	  request_source: filters.value.request_source,
 	  upstream_model_mismatch: filters.value.upstream_model_mismatch,
       include_stats: false,
       include_trend: true,
@@ -556,7 +576,7 @@ const resetFilters = () => {
   const range = getLast24HoursRangeDates()
   startDate.value = range.start
   endDate.value = range.end
-  filters.value = { start_date: startDate.value, end_date: endDate.value, ip_address: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, billing_mode: null, canvas_managed: null }
+  filters.value = { start_date: startDate.value, end_date: endDate.value, ip_address: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, billing_mode: null, canvas_managed: null, request_source: null }
   granularity.value = getGranularityForRange(startDate.value, endDate.value)
   applyFilters()
 }
@@ -589,6 +609,22 @@ const getRequestTypeLabel = (log: AdminUsageLog): string => {
   return t('usage.unknown')
 }
 
+const requestSourceExportText = (log: AdminUsageLog): string =>
+  log.request_source ? t(`usage.requestSource.${log.request_source}`) : ''
+
+const requestResultExportText = (log: AdminUsageLog): string => {
+  if (log.run?.status === 'canceled') return t('playgroundRecords.statuses.canceled')
+  return log.request_kind === 'error' || log.run ? t('admin.usage.requestFailed') : t('admin.usage.requestSuccess')
+}
+
+const requestFailureExportText = (log: AdminUsageLog): string => {
+  if (log.run) {
+    const stage = log.run.failure_stage ? t(`playgroundRecords.stages.${log.run.failure_stage}`) : ''
+    return [stage, t(`usage.upstreamState.${log.run.upstream_state || 'unknown'}`), log.run.error_message || ''].filter(Boolean).join(' / ')
+  }
+  return log.error_message || ''
+}
+
 const exportToExcel = async () => {
   if (exporting.value) return; exporting.value = true; exportProgress.show = true
   const c = new AbortController(); exportAbortController = c
@@ -607,7 +643,8 @@ const exportToExcel = async () => {
       t('admin.usage.cacheReadCost'), t('admin.usage.cacheCreationCost'),
       t('usage.rate'), t('usage.accountMultiplier'), t('usage.original'), t('usage.userBilled'), t('usage.accountBilled'),
       t('usage.firstToken'), t('usage.duration'),
-      t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress')
+      t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress'),
+      t('usage.requestSource.label'), t('admin.usage.requestResult'), t('usage.runRecord.failureColumn')
     ]
     const ws = XLSX.utils.aoa_to_sheet([headers])
     while (true) {
@@ -631,7 +668,8 @@ const exportToExcel = async () => {
           log.rate_multiplier?.toPrecision(4) || '1.00', (log.account_rate_multiplier ?? 1).toPrecision(4),
           log.total_cost?.toFixed(6) || '0.000000', log.actual_cost?.toFixed(6) || '0.000000',
           ((log.account_stats_cost ?? log.total_cost) * (log.account_rate_multiplier ?? 1)).toFixed(6), log.first_token_ms ?? '', log.duration_ms,
-          log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || ''
+          log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || '',
+          requestSourceExportText(log), requestResultExportText(log), requestFailureExportText(log)
         ]
       })
       if (rows.length) {

@@ -110,7 +110,11 @@ type UsageLog struct {
 	// RequestKind is "success" for usage_logs rows and "error" for synthesized
 	// admin-side rows merged from ops_error_logs.
 	RequestKind string
-	Model       string
+	// RequestSource is the call source: api, playground or canvas.
+	RequestSource string
+	// Run is set on rows synthesized from a failed playground / canvas run.
+	Run   *UsageRunInfo
+	Model string
 	// RequestedModel is the client-requested model name recorded for stable user/admin display.
 	// Empty should be treated as Model for backward compatibility with historical rows.
 	RequestedModel string

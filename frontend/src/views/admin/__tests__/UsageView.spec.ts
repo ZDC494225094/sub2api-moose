@@ -41,6 +41,10 @@ const messages: Record<string, string> = {
 	'usage.upstreamModelMismatch': 'Upstream model mismatch',
 	'common.yes': 'Yes',
 	'common.no': 'No',
+	'usage.requestSource.label': 'Call source',
+	'admin.usage.requestResult': 'Result',
+	'admin.usage.requestSuccess': 'Success',
+	'usage.runRecord.failureColumn': 'Failure details',
 }
 
 const formatLocalDate = (date: Date): string => {
@@ -784,13 +788,13 @@ describe('admin UsageView model audit export', () => {
 		vi.advanceTimersByTime(120)
 		await flushPromises()
 		;(wrapper.vm as any).filters.native_compaction_v2 = true
-		;(wrapper.vm as any).filters.canvas_managed = true
+		;(wrapper.vm as any).filters.request_source = 'playground'
 
 		await (wrapper.vm as any).exportToExcel()
 		await flushPromises()
 
 		expect(exportList).toHaveBeenCalledWith(
-			expect.objectContaining({ native_compaction_v2: true, canvas_managed: true }),
+			expect.objectContaining({ native_compaction_v2: true, request_source: 'playground' }),
 			expect.anything()
 		)
 
@@ -804,7 +808,10 @@ describe('admin UsageView model audit export', () => {
 		const row = sheetAddAoa.mock.calls[0][1][0]
 		expect(row).toHaveLength(headers.length)
 		expect(row.slice(8, 10)).toEqual(['high', 'medium'])
-		expect(row[row.length - 3]).toBe('upstream-request-42')
+		// Call source / result / failure ride at the end and keep earlier columns in place.
+		expect(row[row.length - 6]).toBe('upstream-request-42')
+		expect(headers.slice(-3)).toEqual(['Call source', 'Result', 'Failure details'])
+		expect(row.slice(-3)).toEqual(['', 'Success', ''])
 		expect(row.slice(4, 8)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
 		expect(saveAs).toHaveBeenCalledTimes(1)
 	})

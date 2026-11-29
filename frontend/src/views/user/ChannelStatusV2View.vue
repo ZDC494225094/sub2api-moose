@@ -248,7 +248,7 @@
       </section>
 
       <p
-        v-if="snapshot?.probe && snapshot.probe.count > 0"
+        v-if="snapshot?.probe && snapshot.probe.count > 0 && snapshot.probe.marked !== false"
         class="-mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
         data-testid="v2-probe-summary"
         :title="t('channelMonitorV2.probe.legendHint')"

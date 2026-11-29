@@ -186,6 +186,11 @@ func (h *UsageHandler) List(c *gin.Context) {
 		}
 		canvasManaged = &value
 	}
+	requestSource, validSource := usagestats.ParseRequestSource(c.Query("request_source"))
+	if !validSource {
+		response.BadRequest(c, "Invalid request_source, use api, playground or canvas")
+		return
+	}
 
 	// Parse date range
 	var startTime, endTime *time.Time
@@ -232,6 +237,7 @@ func (h *UsageHandler) List(c *gin.Context) {
 		BillingMode:           billingMode,
 		UpstreamModelMismatch: upstreamModelMismatch,
 		CanvasManaged:         canvasManaged,
+		RequestSource:         requestSource,
 		StartTime:             startTime,
 		EndTime:               endTime,
 		ExactTotal:            exactTotal,
@@ -406,6 +412,11 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		}
 		canvasManaged = &value
 	}
+	requestSource, validSource := usagestats.ParseRequestSource(c.Query("request_source"))
+	if !validSource {
+		response.BadRequest(c, "Invalid request_source, use api, playground or canvas")
+		return
+	}
 
 	// Parse date range
 	userTZ := c.Query("timezone")
@@ -460,6 +471,7 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		BillingMode:           billingMode,
 		UpstreamModelMismatch: upstreamModelMismatch,
 		CanvasManaged:         canvasManaged,
+		RequestSource:         requestSource,
 		StartTime:             &startTime,
 		EndTime:               &endTime,
 	}

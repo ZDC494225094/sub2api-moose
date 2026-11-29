@@ -60,9 +60,9 @@
               <span :class="['status-dot', rowClass(entry.row)]"></span>
               <strong class="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">{{ rowLabel(entry.row) }}</strong>
               <span
-                v-if="entry.row.probe && entry.row.probe.count > 0"
+                v-if="probeMarked(entry.row.probe)"
                 class="probe-badge shrink-0"
-                :title="probeSummaryLine(entry.row.probe)"
+                :title="probeSummaryLine(entry.row.probe!)"
               >{{ t('channelMonitorV2.probe.rowBadge') }}</span>
             </div>
             <strong class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300">
@@ -94,7 +94,7 @@
                 :class="[
                   slot.bucket ? bucketClass(slot.bucket) : 'health-unknown',
                   slot.bucket ? 'has-data' : 'is-empty',
-                  slot.bucket && probePainted(slot.bucket) ? 'is-probe' : '',
+                  slot.bucket && probePainted(slot.bucket) && probeMarked(slot.bucket.probe) ? 'is-probe' : '',
                 ]"
                 tabindex="0"
                 role="img"
@@ -113,11 +113,11 @@
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.successRateValue', { value: successRate(slot.bucket.metrics) }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.ttftValue', { value: latencyPrivacy(slot.bucket.metrics.ttft) }) }}</span>
                     <span v-if="showThroughput" class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.tpsValue', { value: formatTps(slot.bucket.metrics.tpm) }) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.cacheRateValue', { value: formatPercent(slot.bucket.metrics.cache_rate) }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.cacheRateValue', { value: bucketCacheRate(slot.bucket) }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(slot.bucket.metrics.error_rate) }) }}</span>
                     <span v-if="showThroughput" class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.rpmValue', { value: formatRate(slot.bucket.metrics.rpm) }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.durationValue', { value: latencyPrivacy(slot.bucket.metrics.duration) }) }}</span>
-                    <span v-if="slot.bucket.probe" class="pulse-tooltip-line">{{ probeSummaryLine(slot.bucket.probe) }}</span>
+                    <span v-if="probeMarked(slot.bucket.probe)" class="pulse-tooltip-line">{{ probeSummaryLine(slot.bucket.probe!) }}</span>
                   </template>
                   <template v-else>
                     <span class="pulse-tooltip-line pulse-tooltip-title">{{ formatBucketRange(slot.start) }}</span>
@@ -147,7 +147,7 @@
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score6"></i>{{ t('channelMonitorV2.matrix.warningLegend') }}</span>
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score2"></i>{{ t('channelMonitorV2.matrix.criticalLegend') }}</span>
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-unknown"></i>{{ t('channelMonitorV2.matrix.unknownLegend') }}</span>
-          <span class="inline-flex items-center gap-1.5" :title="t('channelMonitorV2.probe.legendHint')">
+          <span v-if="hasMarkedProbe" class="inline-flex items-center gap-1.5" :title="t('channelMonitorV2.probe.legendHint')">
             <i class="probe-legend-swatch health-score10"></i>{{ t('channelMonitorV2.probe.legend') }}
           </span>
         </div>
@@ -379,6 +379,20 @@ function probeStatusClass(status: MonitorProbeSummary['status']): string {
   }
 }
 
+/** Probe data is labelled unless the operator chose plain display. */
+function probeMarked(probe?: MonitorProbeSummary | null): boolean {
+  return Boolean(probe && probe.count > 0 && probe.marked !== false)
+}
+
+const hasMarkedProbe = computed(() =>
+  props.rows.some((row) => probeMarked(row.probe) || (row.buckets || []).some((bucket) => probeMarked(bucket.probe))),
+)
+
+/** Probes cannot measure prompt caching, so their cells show no cache rate. */
+function bucketCacheRate(bucket: MonitorMatrixBucket): string {
+  return probePainted(bucket) ? '-' : formatPercent(bucket.metrics.cache_rate)
+}
+
 function probePainted(bucket: MonitorMatrixBucket): boolean {
   return probeUsable(bucket.probe) && cellClass(bucket.health, bucket.metrics.request_count) === 'health-unknown'
 }
@@ -461,15 +475,15 @@ function bucketTooltipLines(bucket: MonitorMatrixBucket): string[] {
     lines.push(t('channelMonitorV2.metrics.tpsValue', { value: formatTps(metrics.tpm) }))
   }
   lines.push(
-    t('channelMonitorV2.metrics.cacheRateValue', { value: formatPercent(metrics.cache_rate) }),
+    t('channelMonitorV2.metrics.cacheRateValue', { value: bucketCacheRate(bucket) }),
     t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(metrics.error_rate) }),
   )
   if (props.showThroughput) {
     lines.push(t('channelMonitorV2.metrics.rpmValue', { value: formatRate(metrics.rpm) }))
   }
   lines.push(t('channelMonitorV2.metrics.durationValue', { value: latencyPrivacy(metrics.duration) }))
-  if (bucket.probe && bucket.probe.count > 0) {
-    lines.push(...probeTooltipLines(bucket.probe))
+  if (probeMarked(bucket.probe)) {
+    lines.push(...probeTooltipLines(bucket.probe!))
   }
   return lines
 }

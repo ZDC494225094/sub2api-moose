@@ -72,7 +72,8 @@ const adminMergedUsageSelectColumns = `
 	status_code,
 	error_message,
 	error_phase,
-	error_severity
+	error_severity,
+	request_source
 `
 
 func (r *usageLogRepository) ListAdminWithFilters(ctx context.Context, params pagination.PaginationParams, filters UsageLogFilters) ([]service.UsageLog, *pagination.PaginationResult, error) {
@@ -105,7 +106,7 @@ func (r *usageLogRepository) ListAdminWithFilters(ctx context.Context, params pa
 		args = append(args, int16(*filters.BillingType))
 	}
 	conditions, args = appendUsageLogBillingModeWhereCondition(conditions, args, filters.BillingMode)
-	conditions, args = appendUsageLogCanvasManagedWhereCondition(conditions, args, filters.CanvasManaged, "")
+	conditions, args = appendAdminMergedSourceCondition(conditions, args, filters.SourceFilter())
 	conditions, args = appendUsageLogIPWhereCondition(conditions, args, filters.IPAddress, "")
 	if filters.StartTime != nil {
 		conditions = append(conditions, fmt.Sprintf("created_at >= $%d", len(args)+1))
@@ -142,9 +143,19 @@ func (r *usageLogRepository) ListAdminWithFilters(ctx context.Context, params pa
 	if err := r.hydrateUsageLogAssociations(ctx, logs); err != nil {
 		return nil, nil, err
 	}
+	if err := r.hydrateUsageLogSources(ctx, logs); err != nil {
+		return nil, nil, err
+	}
+	if err := r.hydrateUsageRunInfo(ctx, logs); err != nil {
+		return nil, nil, err
+	}
 	return logs, paginationResultFromTotal(total, params), nil
 }
 
+// adminUsageMergedCTE lists usage rows, gateway error rows and failed /
+// canceled playground and canvas runs. A failed run replaces the error rows
+// of its own gateway calls; request_source is set on run rows only and
+// link_key is the id the call-source links are keyed by.
 func (r *usageLogRepository) adminUsageMergedCTE() string {
 	return `
 	SELECT
@@ -210,7 +221,9 @@ func (r *usageLogRepository) adminUsageMergedCTE() string {
 		NULL::integer AS status_code,
 		NULL::text AS error_message,
 		NULL::text AS error_phase,
-		NULL::text AS error_severity
+		NULL::text AS error_severity,
+		NULL::text AS request_source,
+		ul.request_id AS link_key
 	FROM usage_logs ul
 
 	UNION ALL
@@ -278,9 +291,87 @@ func (r *usageLogRepository) adminUsageMergedCTE() string {
 		o.status_code,
 		NULLIF(o.error_message, '') AS error_message,
 		NULLIF(o.error_phase, '') AS error_phase,
-		NULLIF(o.severity, '') AS error_severity
+		NULLIF(o.severity, '') AS error_severity,
+		NULL::text AS request_source,
+		NULLIF(o.client_request_id, '') AS link_key
 	FROM ops_error_logs o
 	WHERE COALESCE(o.status_code, 0) >= 400
+		AND NOT EXISTS (
+			SELECT 1
+			FROM playground_request_links pl
+			JOIN playground_run_traces pt ON pt.id = pl.trace_id
+			WHERE pl.ops_client_request_id = o.client_request_id
+				AND pl.ops_client_request_id <> ''
+				AND pt.status IN ('failed', 'canceled')
+		)
+
+	UNION ALL
+
+	SELECT
+		-(` + usageRunRowIDOffsetSQL + ` + t.id) AS id,
+		'error'::text AS request_kind,
+		t.created_at,
+		t.model AS sort_model,
+		t.user_id,
+		COALESCE(t.api_key_id, 0) AS api_key_id,
+		0::bigint AS account_id,
+		'run:' || t.run_id AS request_id,
+		t.model,
+		NULLIF(t.model, '') AS requested_model,
+		NULL::text AS upstream_model,
+		t.group_id,
+		NULL::bigint AS subscription_id,
+		0 AS input_tokens,
+		0 AS output_tokens,
+		0 AS cache_creation_tokens,
+		0 AS cache_read_tokens,
+		0 AS cache_creation_5m_tokens,
+		0 AS cache_creation_1h_tokens,
+		0 AS image_output_tokens,
+		0::numeric AS image_output_cost,
+		0::numeric AS input_cost,
+		0::numeric AS output_cost,
+		0::numeric AS cache_creation_cost,
+		0::numeric AS cache_read_cost,
+		0::numeric AS total_cost,
+		0::numeric AS actual_cost,
+		1::numeric AS rate_multiplier,
+		NULL::numeric AS account_rate_multiplier,
+		0::smallint AS billing_type,
+		0::smallint AS request_type,
+		false AS stream,
+		false AS openai_ws_mode,
+		t.duration_ms::integer AS duration_ms,
+		NULL::integer AS first_token_ms,
+		NULL::text AS user_agent,
+		NULL::text AS ip_address,
+		0 AS image_count,
+		NULL::text AS image_size,
+		NULL::text AS image_input_size,
+		NULL::text AS image_output_size,
+		NULL::text AS image_size_source,
+		NULL::jsonb AS image_size_breakdown,
+		0 AS video_count,
+		NULL::text AS video_resolution,
+		NULL::integer AS video_duration_seconds,
+		NULL::text AS service_tier,
+		NULL::text AS reasoning_effort,
+		NULL::text AS inbound_endpoint,
+		NULL::text AS upstream_endpoint,
+		false AS cache_ttl_overridden,
+		NULL::bigint AS channel_id,
+		NULL::text AS model_mapping_chain,
+		NULL::text AS billing_tier,
+		NULL::text AS billing_mode,
+		NULL::numeric AS account_stats_cost,
+		t.gateway_status AS status_code,
+		NULLIF(t.error_message, '') AS error_message,
+		NULLIF(t.failure_stage, '') AS error_phase,
+		NULL::text AS error_severity,
+		t.source AS request_source,
+		NULL::text AS link_key
+	FROM playground_run_traces t
+	WHERE t.status IN ('failed', 'canceled')
 	`
 }
 
@@ -388,6 +479,7 @@ func scanAdminMergedUsageLog(scanner interface{ Scan(...any) error }) (*service.
 		errorMessage          sql.NullString
 		errorPhase            sql.NullString
 		errorSeverity         sql.NullString
+		requestSource         sql.NullString
 	)
 
 	if err := scanner.Scan(
@@ -451,6 +543,7 @@ func scanAdminMergedUsageLog(scanner interface{ Scan(...any) error }) (*service.
 		&errorMessage,
 		&errorPhase,
 		&errorSeverity,
+		&requestSource,
 	); err != nil {
 		return nil, err
 	}
@@ -489,6 +582,7 @@ func scanAdminMergedUsageLog(scanner interface{ Scan(...any) error }) (*service.
 		ErrorMessage:          nullStringPtr(errorMessage),
 		ErrorPhase:            nullStringPtr(errorPhase),
 		ErrorSeverity:         nullStringPtr(errorSeverity),
+		RequestSource:         strings.TrimSpace(requestSource.String),
 	}
 	log.Stream = stream
 	log.OpenAIWSMode = openaiWSMode

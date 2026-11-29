@@ -46,18 +46,36 @@ func (s *PlaygroundRunService) GetTrace(ctx context.Context, userID, id int64) (
 	if err != nil {
 		return nil, err
 	}
+	return s.traceDetail(ctx, repo, trace), nil
+}
+
+// GetTraceAdmin returns any user's ledger row for the admin usage records.
+// Usage and error rows are matched within the run owner's own records.
+func (s *PlaygroundRunService) GetTraceAdmin(ctx context.Context, id int64) (*PlaygroundRunTrace, error) {
+	repo := s.traceRepository()
+	if repo == nil {
+		return nil, ErrPlaygroundTraceUnavailable
+	}
+	trace, err := repo.GetAny(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.traceDetail(ctx, repo, trace), nil
+}
+
+func (s *PlaygroundRunService) traceDetail(ctx context.Context, repo PlaygroundTraceRepository, trace *PlaygroundRunTrace) *PlaygroundRunTrace {
 	items := []PlaygroundRunTrace{*trace}
-	s.attachTraceUsage(ctx, repo, userID, items, true)
+	s.attachTraceUsage(ctx, repo, trace.UserID, items, true)
 	out := items[0]
 	requestIDs, clientIDs := playgroundTraceCorrelationIDs(out)
 	if len(requestIDs) > 0 || len(clientIDs) > 0 {
 		since := out.CreatedAt.Add(-time.Minute)
-		ids, err := repo.ErrorLogIDs(ctx, userID, requestIDs, clientIDs, since)
+		ids, err := repo.ErrorLogIDs(ctx, trace.UserID, requestIDs, clientIDs, since)
 		if err == nil {
 			out.ErrorLogIDs = ids
 		}
 	}
-	return &out, nil
+	return &out
 }
 
 // attachTraceUsage matches usage_logs rows of the same user by the request

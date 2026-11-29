@@ -65,13 +65,16 @@ type ChannelMonitorV2ProbeTarget struct {
 }
 
 type ChannelMonitorV2ProbeConfig struct {
-	Version         int                           `json:"version"`
-	Enabled         bool                          `json:"enabled"`
-	IntervalMinutes int                           `json:"interval_minutes"`
-	ProbeUserID     *int64                        `json:"probe_user_id"`
-	Targets         []ChannelMonitorV2ProbeTarget `json:"targets"`
-	UpdatedAt       time.Time                     `json:"updated_at"`
-	UpdatedBy       *int64                        `json:"updated_by,omitempty"`
+	Version         int    `json:"version"`
+	Enabled         bool   `json:"enabled"`
+	IntervalMinutes int    `json:"interval_minutes"`
+	ProbeUserID     *int64 `json:"probe_user_id"`
+	// MarkResults shows probe-coloured cells with a marker and probe lines;
+	// when false they are displayed like any other monitor data.
+	MarkResults bool                          `json:"mark_results"`
+	Targets     []ChannelMonitorV2ProbeTarget `json:"targets"`
+	UpdatedAt   time.Time                     `json:"updated_at"`
+	UpdatedBy   *int64                        `json:"updated_by,omitempty"`
 }
 
 type ChannelMonitorV2ProbeResult struct {
@@ -108,6 +111,8 @@ type ChannelMonitorV2ProbeSummary struct {
 	LastAt        *time.Time `json:"last_at,omitempty"`
 	LastOutcome   string     `json:"last_outcome,omitempty"`
 	LastCategory  string     `json:"last_category,omitempty"`
+	// Marked mirrors ChannelMonitorV2ProbeConfig.MarkResults for the UI.
+	Marked bool `json:"marked"`
 }
 
 // ChannelMonitorV2ProbeAccumulator builds a summary from results.
@@ -300,11 +305,13 @@ type ChannelMonitorV2ProbeService struct {
 	instanceID string
 	now        func() time.Time
 
-	mu         sync.Mutex
-	keyCache   map[channelMonitorV2ProbeKeyRef]channelMonitorV2ProbeKey
-	nextCheck  map[ChannelMonitorV2ProbeTarget]time.Time
-	lastTickAt time.Time
-	lastPrune  time.Time
+	mu             sync.Mutex
+	cachedConfig   *ChannelMonitorV2ProbeConfig
+	cachedConfigAt time.Time
+	keyCache       map[channelMonitorV2ProbeKeyRef]channelMonitorV2ProbeKey
+	nextCheck      map[ChannelMonitorV2ProbeTarget]time.Time
+	lastTickAt     time.Time
+	lastPrune      time.Time
 
 	stopCh    chan struct{}
 	startOnce sync.Once
@@ -347,7 +354,7 @@ func ChannelMonitorV2ProbeKeyName(groupID int64) string {
 }
 
 func DefaultChannelMonitorV2ProbeConfig() ChannelMonitorV2ProbeConfig {
-	return ChannelMonitorV2ProbeConfig{Version: 1, IntervalMinutes: channelMonitorV2ProbeDefaultInterval, Targets: []ChannelMonitorV2ProbeTarget{}}
+	return ChannelMonitorV2ProbeConfig{Version: 1, IntervalMinutes: channelMonitorV2ProbeDefaultInterval, MarkResults: true, Targets: []ChannelMonitorV2ProbeTarget{}}
 }
 
 // NormalizeChannelMonitorV2ProbeConfig validates and canonicalises a config.
@@ -426,6 +433,7 @@ func (s *ChannelMonitorV2ProbeService) UpdateConfig(ctx context.Context, cfg Cha
 	}
 	s.mu.Lock()
 	// A new probe account or target list starts from a clean slate.
+	s.cachedConfig = nil
 	s.keyCache = make(map[channelMonitorV2ProbeKeyRef]channelMonitorV2ProbeKey)
 	s.nextCheck = make(map[ChannelMonitorV2ProbeTarget]time.Time)
 	s.mu.Unlock()
@@ -582,6 +590,40 @@ func (s *ChannelMonitorV2ProbeService) ExcludeProbeUsers(ctx context.Context, ro
 	return out
 }
 
+// overlayConfig reads the probe config for read paths, cached briefly so a
+// V2 page load does not hit the config row once per panel.
+func (s *ChannelMonitorV2ProbeService) overlayConfig(ctx context.Context) *ChannelMonitorV2ProbeConfig {
+	s.mu.Lock()
+	if s.cachedConfig != nil && s.now().Sub(s.cachedConfigAt) < 15*time.Second {
+		cfg := *s.cachedConfig
+		s.mu.Unlock()
+		return &cfg
+	}
+	s.mu.Unlock()
+	cfg, err := s.repo.GetConfig(ctx)
+	if err != nil || cfg == nil {
+		fallback := DefaultChannelMonitorV2ProbeConfig()
+		return &fallback
+	}
+	s.mu.Lock()
+	cached := *cfg
+	s.cachedConfig, s.cachedConfigAt = &cached, s.now()
+	s.mu.Unlock()
+	return cfg
+}
+
+func stampProbeSummary(summary *ChannelMonitorV2ProbeSummary, marked bool) {
+	if summary != nil {
+		summary.Marked = marked
+	}
+}
+
+func stampProbeTrend(points []ChannelMonitorV2TrendPoint, marked bool) {
+	for i := range points {
+		stampProbeSummary(points[i].Probe, marked)
+	}
+}
+
 // Overlay* attach probe summaries to V2 read models. Failures only log: the
 // passive data must still be served when the probe tables are unavailable.
 func (s *ChannelMonitorV2ProbeService) OverlayMatrix(ctx context.Context, filter ChannelMonitorV2Filter, cfg ChannelMonitorV2Config, matrix *ChannelMonitorV2Matrix, admin bool) {
@@ -590,6 +632,12 @@ func (s *ChannelMonitorV2ProbeService) OverlayMatrix(ctx context.Context, filter
 	}
 	if err := s.repo.OverlayMatrix(ctx, filter, cfg, matrix, admin); err != nil {
 		logChannelMonitorV2Probe("matrix overlay failed: %v", err)
+		return
+	}
+	marked := s.overlayConfig(ctx).MarkResults
+	for i := range matrix.Items {
+		stampProbeSummary(matrix.Items[i].Probe, marked)
+		stampProbeTrend(matrix.Items[i].Buckets, marked)
 	}
 }
 
@@ -599,6 +647,11 @@ func (s *ChannelMonitorV2ProbeService) OverlayModels(ctx context.Context, filter
 	}
 	if err := s.repo.OverlayModels(ctx, filter, cfg, list, admin); err != nil {
 		logChannelMonitorV2Probe("models overlay failed: %v", err)
+		return
+	}
+	marked := s.overlayConfig(ctx).MarkResults
+	for i := range list.Items {
+		stampProbeSummary(list.Items[i].Probe, marked)
 	}
 }
 
@@ -608,5 +661,9 @@ func (s *ChannelMonitorV2ProbeService) OverlaySnapshot(ctx context.Context, filt
 	}
 	if err := s.repo.OverlaySnapshot(ctx, filter, cfg, snap, admin); err != nil {
 		logChannelMonitorV2Probe("snapshot overlay failed: %v", err)
+		return
 	}
+	marked := s.overlayConfig(ctx).MarkResults
+	stampProbeSummary(snap.Probe, marked)
+	stampProbeTrend(snap.Trend, marked)
 }

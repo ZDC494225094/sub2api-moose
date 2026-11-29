@@ -266,6 +266,17 @@ func (r *playgroundTraceRepository) Get(ctx context.Context, userID, id int64) (
 	return trace, nil
 }
 
+func (r *playgroundTraceRepository) GetAny(ctx context.Context, id int64) (*service.PlaygroundRunTrace, error) {
+	trace, err := scanPlaygroundTrace(r.db.QueryRowContext(ctx, playgroundTraceSelectColumns+` WHERE t.id = $1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, service.ErrPlaygroundTraceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return trace, nil
+}
+
 func (r *playgroundTraceRepository) UsageByRequestIDs(ctx context.Context, userID int64, requestIDs []string) ([]service.PlaygroundTraceUsageRow, error) {
 	if len(requestIDs) == 0 {
 		return nil, nil
@@ -347,6 +358,47 @@ func (r *playgroundTraceRepository) DeleteBefore(ctx context.Context, before tim
 DELETE FROM playground_run_traces
 WHERE id IN (
     SELECT id FROM playground_run_traces
+    WHERE created_at < $1
+    ORDER BY created_at
+    LIMIT $2
+)`, before, limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (r *playgroundTraceRepository) InsertLinks(ctx context.Context, links []service.PlaygroundRequestLink) error {
+	if len(links) == 0 {
+		return nil
+	}
+	var query strings.Builder
+	query.WriteString(`INSERT INTO playground_request_links (trace_id, user_id, source, usage_request_id, ops_request_id, ops_client_request_id, created_at) VALUES `)
+	args := make([]any, 0, len(links)*7)
+	for i, link := range links {
+		if i > 0 {
+			query.WriteString(", ")
+		}
+		n := len(args)
+		fmt.Fprintf(&query, "($%d, $%d, $%d, $%d, $%d, $%d, $%d)", n+1, n+2, n+3, n+4, n+5, n+6, n+7)
+		createdAt := link.CreatedAt
+		if createdAt.IsZero() {
+			createdAt = time.Now()
+		}
+		args = append(args, link.TraceID, link.UserID, link.Source, link.UsageRequestID, link.OpsRequestID, link.OpsClientRequestID, createdAt)
+	}
+	_, err := r.db.ExecContext(ctx, query.String(), args...)
+	return err
+}
+
+func (r *playgroundTraceRepository) DeleteLinksBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	result, err := r.db.ExecContext(ctx, `
+DELETE FROM playground_request_links
+WHERE id IN (
+    SELECT id FROM playground_request_links
     WHERE created_at < $1
     ORDER BY created_at
     LIMIT $2

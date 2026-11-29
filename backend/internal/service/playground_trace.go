@@ -84,7 +84,25 @@ const (
 	PlaygroundTraceRetention     = 30 * 24 * time.Hour
 	playgroundTraceCleanupBatch  = 5000
 	playgroundTraceLoopbackAwait = 1500 * time.Millisecond
+	// PlaygroundRequestLinkRetention keeps call-source links as long as the
+	// usage records they label are normally kept.
+	PlaygroundRequestLinkRetention = 365 * 24 * time.Hour
+	playgroundTraceMaxLinks        = 256
+	playgroundLinkUsageIDMaxLen    = 160
 )
+
+// PlaygroundRequestLink ties one gateway call of a run to the usage_logs row
+// (usage_request_id) and ops_error_logs row (ops ids) it produced, so usage
+// records can show and filter the call source.
+type PlaygroundRequestLink struct {
+	TraceID            int64
+	UserID             int64
+	Source             string
+	UsageRequestID     string
+	OpsRequestID       string
+	OpsClientRequestID string
+	CreatedAt          time.Time
+}
 
 // PlaygroundTraceAttempt is one HTTP call made while executing a run.
 type PlaygroundTraceAttempt struct {
@@ -202,6 +220,8 @@ type PlaygroundTraceRepository interface {
 	InsertIfAbsent(ctx context.Context, trace *PlaygroundRunTrace) error
 	List(ctx context.Context, userID int64, filter PlaygroundTraceFilter) ([]PlaygroundRunTrace, int64, error)
 	Get(ctx context.Context, userID, id int64) (*PlaygroundRunTrace, error)
+	// GetAny reads a row of any user (admin usage records).
+	GetAny(ctx context.Context, id int64) (*PlaygroundRunTrace, error)
 	// UsageByRequestIDs returns the user's usage rows whose request_id is listed.
 	UsageByRequestIDs(ctx context.Context, userID int64, requestIDs []string) ([]PlaygroundTraceUsageRow, error)
 	// ErrorLogIDs returns the user's ops error rows for the given request ids.
@@ -209,6 +229,9 @@ type PlaygroundTraceRepository interface {
 	// MarkStale fails running rows not updated since before.
 	MarkStale(ctx context.Context, before time.Time, message string) (int64, error)
 	DeleteBefore(ctx context.Context, before time.Time, limit int) (int64, error)
+	// InsertLinks stores the call-source links of a run's gateway calls.
+	InsertLinks(ctx context.Context, links []PlaygroundRequestLink) error
+	DeleteLinksBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 }
 
 var ErrPlaygroundTraceNotFound = errors.New("playground run trace not found")
@@ -294,13 +317,17 @@ func (r *PlaygroundTraceRecorder) sweepStale() {
 }
 
 func (r *PlaygroundTraceRecorder) cleanup() {
-	cutoff := r.now().Add(-PlaygroundTraceRetention)
+	r.cleanupBatches("playground trace", r.now().Add(-PlaygroundTraceRetention), r.repo.DeleteBefore)
+	r.cleanupBatches("playground request link", r.now().Add(-PlaygroundRequestLinkRetention), r.repo.DeleteLinksBefore)
+}
+
+func (r *PlaygroundTraceRecorder) cleanupBatches(name string, cutoff time.Time, deleteBefore func(context.Context, time.Time, int) (int64, error)) {
 	for i := 0; i < 20; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		deleted, err := r.repo.DeleteBefore(ctx, cutoff, playgroundTraceCleanupBatch)
+		deleted, err := deleteBefore(ctx, cutoff, playgroundTraceCleanupBatch)
 		cancel()
 		if err != nil {
-			log.Printf("playground trace retention cleanup failed: %v", err)
+			log.Printf("%s retention cleanup failed: %v", name, err)
 			return
 		}
 		if deleted < playgroundTraceCleanupBatch {
@@ -446,6 +473,9 @@ type PlaygroundTraceHandle struct {
 	lastFlush time.Time
 	pollIndex int
 	finished  bool
+	// links are written once the row id is known; linkSeen dedupes them.
+	links    []PlaygroundRequestLink
+	linkSeen map[string]struct{}
 }
 
 type playgroundTraceContextKey struct{}
@@ -500,6 +530,12 @@ func (h *PlaygroundTraceHandle) Stage(stage, upstreamTaskID string) {
 	if upstreamTaskID = strings.TrimSpace(upstreamTaskID); upstreamTaskID != "" {
 		h.trace.UpstreamTaskID = truncatePlaygroundTraceText(sanitizeCanvasRunError(upstreamTaskID), 512)
 		changed = true
+		if h.trace.Mode == "video" {
+			// Async video tasks bill under their stable task id, not under the
+			// id of the poll that completed them.
+			h.addLinkLocked(StableGrokVideoBillingRequestID(upstreamTaskID), "", "")
+			h.addLinkLocked(upstreamTaskID, "", "")
+		}
 	}
 	h.dirty = h.dirty || changed
 	h.mu.Unlock()
@@ -523,6 +559,11 @@ func (h *PlaygroundTraceHandle) RecordAttempt(attempt PlaygroundTraceAttempt) {
 	attempt.Endpoint = truncatePlaygroundTraceText(attempt.Endpoint, 300)
 	h.trace.RequestCount++
 	poll := attempt.Kind == PlaygroundAttemptVideoPoll
+	// Successful status polls bill nothing and log no error, so only failed
+	// polls need a link.
+	if attempt.Target == "gateway" && (!poll || attempt.Status >= 400) {
+		h.addLinkLocked(playgroundAttemptUsageRequestID(attempt), attempt.RequestID, attempt.ClientRequestID)
+	}
 	flushNow := true
 	if poll && h.pollIndex >= 0 && h.pollIndex < len(h.trace.Attempts) {
 		previous := h.trace.Attempts[h.pollIndex]
@@ -619,6 +660,48 @@ func (h *PlaygroundTraceHandle) Finish(status PlaygroundRunStatus, runErr error,
 	return summary
 }
 
+// addLinkLocked queues a call-source link; h.mu must be held.
+func (h *PlaygroundTraceHandle) addLinkLocked(usageRequestID, opsRequestID, opsClientRequestID string) {
+	usageRequestID = strings.TrimSpace(usageRequestID)
+	if len(usageRequestID) > playgroundLinkUsageIDMaxLen {
+		usageRequestID = ""
+	}
+	opsRequestID = truncatePlaygroundTraceText(strings.TrimSpace(opsRequestID), 64)
+	opsClientRequestID = truncatePlaygroundTraceText(strings.TrimSpace(opsClientRequestID), 64)
+	if usageRequestID == "" && opsRequestID == "" && opsClientRequestID == "" {
+		return
+	}
+	key := usageRequestID + "\x00" + opsRequestID + "\x00" + opsClientRequestID
+	if _, ok := h.linkSeen[key]; ok || len(h.linkSeen) >= playgroundTraceMaxLinks {
+		return
+	}
+	if h.linkSeen == nil {
+		h.linkSeen = make(map[string]struct{})
+	}
+	h.linkSeen[key] = struct{}{}
+	h.links = append(h.links, PlaygroundRequestLink{
+		UserID:             h.trace.UserID,
+		Source:             h.trace.Source,
+		UsageRequestID:     usageRequestID,
+		OpsRequestID:       opsRequestID,
+		OpsClientRequestID: opsClientRequestID,
+		CreatedAt:          h.recorder.now(),
+	})
+	h.dirty = true
+}
+
+// playgroundAttemptUsageRequestID is the usage_logs.request_id a gateway call
+// bills under (see resolveUsageBillingRequestID).
+func playgroundAttemptUsageRequestID(attempt PlaygroundTraceAttempt) string {
+	if id := strings.TrimSpace(attempt.ClientRequestID); id != "" {
+		return "client:" + id
+	}
+	if id := strings.TrimSpace(attempt.RequestID); id != "" {
+		return "local:" + id
+	}
+	return ""
+}
+
 func (h *PlaygroundTraceHandle) lastGatewayAttemptLocked() *PlaygroundTraceAttempt {
 	for i := len(h.trace.Attempts) - 1; i >= 0; i-- {
 		if h.trace.Attempts[i].Target == "gateway" {
@@ -666,23 +749,46 @@ func (h *PlaygroundTraceHandle) flush() {
 	snapshot := h.trace
 	snapshot.Attempts = append([]PlaygroundTraceAttempt(nil), h.trace.Attempts...)
 	snapshot.UpdatedAt = h.recorder.now()
+	links := h.links
+	h.links = nil
 	h.dirty = false
 	h.lastFlush = snapshot.UpdatedAt
 	h.mu.Unlock()
+	requeue := func(pending []PlaygroundRequestLink) {
+		h.mu.Lock()
+		h.links = append(pending, h.links...)
+		h.dirty = true
+		h.mu.Unlock()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), playgroundTraceWriteTimeout)
 	defer cancel()
 	id, err := h.recorder.repo.Upsert(ctx, &snapshot)
 	if err != nil {
 		log.Printf("playground trace write failed run=%s: %v", snapshot.RunID, err)
-		h.mu.Lock()
-		h.dirty = true
-		h.mu.Unlock()
+		requeue(links)
 		return
+	}
+	if id <= 0 {
+		id = snapshot.ID
 	}
 	if id > 0 {
 		h.mu.Lock()
 		h.trace.ID = id
 		h.mu.Unlock()
+	}
+	if len(links) == 0 {
+		return
+	}
+	if id <= 0 {
+		requeue(links)
+		return
+	}
+	for i := range links {
+		links[i].TraceID = id
+	}
+	if err := h.recorder.repo.InsertLinks(ctx, links); err != nil {
+		log.Printf("playground request link write failed run=%s: %v", snapshot.RunID, err)
+		requeue(links)
 	}
 }
 

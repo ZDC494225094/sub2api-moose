@@ -47,6 +47,7 @@ type dashboardSnapshotV2Filters struct {
 	NativeCompactionV2    *bool
 	BillingType           *int8
 	CanvasManaged         *bool
+	RequestSource         string
 	UpstreamModelMismatch *bool
 }
 
@@ -64,6 +65,7 @@ type dashboardSnapshotV2CacheKey struct {
 	NativeCompactionV2    *bool  `json:"native_compaction_v2"`
 	BillingType           *int8  `json:"billing_type"`
 	CanvasManaged         *bool  `json:"canvas_managed"`
+	RequestSource         string `json:"request_source,omitempty"`
 	UpstreamModelMismatch *bool  `json:"upstream_model_mismatch"`
 	IncludeStats          bool   `json:"include_stats"`
 	IncludeTrend          bool   `json:"include_trend"`
@@ -112,6 +114,7 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 		NativeCompactionV2:    filters.NativeCompactionV2,
 		BillingType:           filters.BillingType,
 		CanvasManaged:         filters.CanvasManaged,
+		RequestSource:         filters.RequestSource,
 		UpstreamModelMismatch: filters.UpstreamModelMismatch,
 		IncludeStats:          includeStats,
 		IncludeTrend:          includeTrend,
@@ -194,7 +197,7 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 			filters.Stream,
 			filters.NativeCompactionV2,
 			filters.BillingType,
-			filters.CanvasManaged,
+			usagestats.SourceFilter{CanvasManaged: filters.CanvasManaged, RequestSource: filters.RequestSource},
 			filters.UpstreamModelMismatch,
 		)
 		if err != nil {
@@ -217,7 +220,7 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 			filters.Stream,
 			filters.NativeCompactionV2,
 			filters.BillingType,
-			filters.CanvasManaged,
+			usagestats.SourceFilter{CanvasManaged: filters.CanvasManaged, RequestSource: filters.RequestSource},
 			filters.UpstreamModelMismatch,
 		)
 		if err != nil {
@@ -239,7 +242,7 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 			filters.Stream,
 			filters.NativeCompactionV2,
 			filters.BillingType,
-			filters.CanvasManaged,
+			usagestats.SourceFilter{CanvasManaged: filters.CanvasManaged, RequestSource: filters.RequestSource},
 			filters.UpstreamModelMismatch,
 		)
 		if err != nil {
@@ -332,6 +335,12 @@ func parseDashboardSnapshotV2Filters(c *gin.Context) (*dashboardSnapshotV2Filter
 		}
 		filters.CanvasManaged = &value
 	}
+
+	requestSource, validSource := usagestats.ParseRequestSource(c.Query("request_source"))
+	if !validSource {
+		return nil, errors.New("invalid request_source, use api, playground or canvas")
+	}
+	filters.RequestSource = requestSource
 
 	if mismatchStr := strings.TrimSpace(c.Query("upstream_model_mismatch")); mismatchStr != "" {
 		value, err := strconv.ParseBool(mismatchStr)

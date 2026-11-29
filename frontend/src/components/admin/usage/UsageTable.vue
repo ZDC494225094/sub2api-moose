@@ -45,7 +45,7 @@
         </template>
 
         <template #cell-api_key="{ row }">
-          <span class="text-sm text-gray-900 dark:text-white">{{ row.api_key?.name || '-' }}</span>
+          <span class="text-sm text-gray-900 dark:text-white">{{ apiKeyDisplayName(row) }}</span>
         </template>
 
         <template #cell-account="{ row }">
@@ -125,7 +125,14 @@
         </template>
 
         <template #cell-stream="{ row }">
-          <div class="space-y-1">
+          <UsageRunCell v-if="row.run" :run="row.run" @detail="$emit('runDetail', row)">
+            <template #badges>
+              <span v-if="requestSourceLabel(row)" data-testid="usage-source-badge" class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="requestSourceBadgeClass(row)">
+                {{ requestSourceLabel(row) }}
+              </span>
+            </template>
+          </UsageRunCell>
+          <div v-else class="space-y-1">
             <div class="flex flex-wrap items-center gap-2">
               <span data-testid="request-type-badge" class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="getRequestTypeBadgeClass(row)">
                 {{ getRequestTypeLabel(row) }}
@@ -140,6 +147,9 @@
               <span class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="getRequestResultBadgeClass(row)">
                 {{ getRequestResultLabel(row) }}
               </span>
+              <span v-if="requestSourceLabel(row)" data-testid="usage-source-badge" class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="requestSourceBadgeClass(row)">
+                {{ requestSourceLabel(row) }}
+              </span>
             </div>
             <div v-if="row.error_message" class="max-w-[360px] whitespace-pre-wrap break-words rounded bg-rose-50 px-2 py-1 text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
               <div v-if="row.status_code != null || row.error_phase" class="mb-0.5 text-[11px] font-medium text-rose-600 dark:text-rose-300">
@@ -153,13 +163,15 @@
         </template>
 
         <template #cell-billing_mode="{ row }">
-          <span class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="getBillingModeBadgeClass(getDisplayBillingMode(row))">
+          <span v-if="row.run" class="text-sm text-gray-400 dark:text-gray-500">-</span>
+          <span v-else class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="getBillingModeBadgeClass(getDisplayBillingMode(row))">
             {{ getBillingModeLabel(getDisplayBillingMode(row), t) }}
           </span>
         </template>
 
         <template #cell-tokens="{ row }">
-          <div v-if="isVideoUsage(row)" data-testid="video-usage-summary" class="flex items-center gap-1.5">
+          <span v-if="row.run" class="text-sm text-gray-400 dark:text-gray-500">-</span>
+          <div v-else-if="isVideoUsage(row)" data-testid="video-usage-summary" class="flex items-center gap-1.5">
             <Icon name="play" size="sm" class="text-amber-500" />
             <span class="font-medium text-gray-900 dark:text-white">{{ videoCount(row) }}{{ t('usage.videoUnit') }}</span>
             <span class="text-gray-400">({{ formatVideoDuration(row.video_duration_seconds) }} · {{ row.video_resolution || '-' }})</span>
@@ -225,7 +237,8 @@
         </template>
 
         <template #cell-cost="{ row }">
-          <div class="text-sm">
+          <span v-if="row.run" class="text-sm text-gray-400 dark:text-gray-500" :title="t('usage.runRecord.costHint')">-</span>
+          <div v-else class="text-sm">
             <div class="flex items-center gap-1.5">
               <span class="font-medium text-green-600 dark:text-green-400">${{ row.actual_cost?.toFixed(6) || '0.000000' }}</span>
               <span
@@ -644,6 +657,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
+import UsageRunCell from '@/extensions/modules/playground/records/UsageRunCell.vue'
 import type { AdminUsageLog } from '@/types'
 import type { Column } from '@/components/common/types'
 
@@ -673,6 +687,8 @@ const emit = defineEmits<{
   userClick: [userID: number, email?: string]
   sort: [key: string, order: 'asc' | 'desc']
   ipGeoBatchFailed: []
+  /** A failed / canceled playground or canvas run row asks for its detail. */
+  runDetail: [row: AdminUsageLog]
 }>()
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -778,6 +794,27 @@ const getRequestTypeBadgeClass = (row: AdminUsageLog): string => {
   if (requestType === 'sync') return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200'
   return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
 }
+
+// Canvas-managed keys are server-only credentials named by group id.
+const CANVAS_MANAGED_KEY_PREFIX = '__sub2api_canvas_group__:'
+
+const apiKeyDisplayName = (row: AdminUsageLog): string => {
+  const name = row.api_key?.name || ''
+  if (name.startsWith(CANVAS_MANAGED_KEY_PREFIX)) return t('usage.requestSource.canvasKey')
+  return name || '-'
+}
+
+// 调用来源：only playground / canvas calls carry a badge; API calls stay plain.
+const requestSourceLabel = (row: AdminUsageLog): string => {
+  if (row.request_source === 'playground') return t('usage.requestSource.playground')
+  if (row.request_source === 'canvas') return t('usage.requestSource.canvas')
+  return ''
+}
+
+const requestSourceBadgeClass = (row: AdminUsageLog): string =>
+  row.request_source === 'canvas'
+    ? 'bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/40 dark:text-fuchsia-200'
+    : 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200'
 
 const getRequestResultLabel = (row: AdminUsageLog): string => {
   return row.request_kind === 'error' ? t('admin.usage.requestFailed') : t('admin.usage.requestSuccess')

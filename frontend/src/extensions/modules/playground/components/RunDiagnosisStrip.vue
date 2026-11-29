@@ -18,7 +18,7 @@
     <span v-if="diagnosis.upstreamStatus" class="font-mono">{{ t('playgroundRecords.upstreamShort', { code: diagnosis.upstreamStatus }) }}</span>
     <RouterLink
       v-if="showLink"
-      :to="{ path: '/usage', query: { tab: 'playground' } }"
+      :to="{ path: '/usage', query: { source: 'playground' } }"
       class="inline-flex items-center gap-0.5 font-medium underline-offset-2 hover:underline"
       :class="tone === 'dark' ? 'text-sky-200' : 'text-sky-600 dark:text-sky-300'"
     >

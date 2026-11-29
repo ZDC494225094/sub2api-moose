@@ -31,6 +31,7 @@ type dashboardTrendCacheKey struct {
 	NativeCompactionV2    *bool  `json:"native_compaction_v2"`
 	BillingType           *int8  `json:"billing_type"`
 	CanvasManaged         *bool  `json:"canvas_managed"`
+	RequestSource         string `json:"request_source,omitempty"`
 	UpstreamModelMismatch *bool  `json:"upstream_model_mismatch"`
 }
 
@@ -47,6 +48,7 @@ type dashboardModelGroupCacheKey struct {
 	NativeCompactionV2    *bool  `json:"native_compaction_v2"`
 	BillingType           *int8  `json:"billing_type"`
 	CanvasManaged         *bool  `json:"canvas_managed"`
+	RequestSource         string `json:"request_source,omitempty"`
 	UpstreamModelMismatch *bool  `json:"upstream_model_mismatch"`
 }
 
@@ -92,7 +94,7 @@ func (h *DashboardHandler) getUsageTrendCached(
 	stream *bool,
 	nativeCompactionV2 *bool,
 	billingType *int8,
-	canvasManaged *bool,
+	source usagestats.SourceFilter,
 	upstreamModelMismatch *bool,
 ) ([]usagestats.TrendDataPoint, bool, error) {
 	key := mustMarshalDashboardCacheKey(dashboardTrendCacheKey{
@@ -108,14 +110,16 @@ func (h *DashboardHandler) getUsageTrendCached(
 		Stream:                stream,
 		NativeCompactionV2:    nativeCompactionV2,
 		BillingType:           billingType,
-		CanvasManaged:         canvasManaged,
+		CanvasManaged:         source.CanvasManaged,
+		RequestSource:         source.RequestSource,
 		UpstreamModelMismatch: upstreamModelMismatch,
 	})
 	entry, hit, err := dashboardTrendCache.GetOrLoad(key, func() (any, error) {
 		return h.dashboardService.GetUsageTrendWithUsageFilters(ctx, startTime, endTime, granularity, usagestats.UsageLogFilters{
 			UserID: userID, APIKeyID: apiKeyID, AccountID: accountID, GroupID: groupID,
 			Model: model, RequestType: requestType, Stream: stream, NativeCompactionV2: nativeCompactionV2, BillingType: billingType,
-			CanvasManaged:         canvasManaged,
+			CanvasManaged:         source.CanvasManaged,
+			RequestSource:         source.RequestSource,
 			UpstreamModelMismatch: upstreamModelMismatch,
 		})
 	})
@@ -135,7 +139,7 @@ func (h *DashboardHandler) getModelStatsCached(
 	stream *bool,
 	nativeCompactionV2 *bool,
 	billingType *int8,
-	canvasManaged *bool,
+	source usagestats.SourceFilter,
 	upstreamModelMismatch *bool,
 ) ([]usagestats.ModelStat, bool, error) {
 	key := mustMarshalDashboardCacheKey(dashboardModelGroupCacheKey{
@@ -150,14 +154,16 @@ func (h *DashboardHandler) getModelStatsCached(
 		Stream:                stream,
 		NativeCompactionV2:    nativeCompactionV2,
 		BillingType:           billingType,
-		CanvasManaged:         canvasManaged,
+		CanvasManaged:         source.CanvasManaged,
+		RequestSource:         source.RequestSource,
 		UpstreamModelMismatch: upstreamModelMismatch,
 	})
 	entry, hit, err := dashboardModelStatsCache.GetOrLoad(key, func() (any, error) {
 		return h.dashboardService.GetModelStatsWithUsageFiltersBySource(ctx, startTime, endTime, usagestats.UsageLogFilters{
 			UserID: userID, APIKeyID: apiKeyID, AccountID: accountID, GroupID: groupID,
 			RequestType: requestType, Stream: stream, NativeCompactionV2: nativeCompactionV2, BillingType: billingType,
-			CanvasManaged:         canvasManaged,
+			CanvasManaged:         source.CanvasManaged,
+			RequestSource:         source.RequestSource,
 			UpstreamModelMismatch: upstreamModelMismatch,
 		}, modelSource)
 	})
@@ -176,7 +182,7 @@ func (h *DashboardHandler) getGroupStatsCached(
 	stream *bool,
 	nativeCompactionV2 *bool,
 	billingType *int8,
-	canvasManaged *bool,
+	source usagestats.SourceFilter,
 	upstreamModelMismatch *bool,
 ) ([]usagestats.GroupStat, bool, error) {
 	key := mustMarshalDashboardCacheKey(dashboardModelGroupCacheKey{
@@ -190,14 +196,16 @@ func (h *DashboardHandler) getGroupStatsCached(
 		Stream:                stream,
 		NativeCompactionV2:    nativeCompactionV2,
 		BillingType:           billingType,
-		CanvasManaged:         canvasManaged,
+		CanvasManaged:         source.CanvasManaged,
+		RequestSource:         source.RequestSource,
 		UpstreamModelMismatch: upstreamModelMismatch,
 	})
 	entry, hit, err := dashboardGroupStatsCache.GetOrLoad(key, func() (any, error) {
 		return h.dashboardService.GetGroupStatsWithUsageFilters(ctx, startTime, endTime, usagestats.UsageLogFilters{
 			UserID: userID, APIKeyID: apiKeyID, AccountID: accountID, GroupID: groupID,
 			RequestType: requestType, Stream: stream, NativeCompactionV2: nativeCompactionV2, BillingType: billingType,
-			CanvasManaged:         canvasManaged,
+			CanvasManaged:         source.CanvasManaged,
+			RequestSource:         source.RequestSource,
 			UpstreamModelMismatch: upstreamModelMismatch,
 		})
 	})

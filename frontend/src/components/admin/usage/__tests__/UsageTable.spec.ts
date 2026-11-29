@@ -1021,3 +1021,83 @@ describe('admin UsageTable deleted-user badge', () => {
     expect(wrapper.text()).toContain('active@test.com')
   })
 })
+
+describe('UsageTable call source and run rows', () => {
+  const DataTableRunStub = {
+    props: ['data'],
+    template: `
+      <div>
+        <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
+          <slot name="cell-api_key" :row="row" />
+          <slot name="cell-stream" :row="row" />
+          <slot name="cell-billing_mode" :row="row" />
+          <slot name="cell-tokens" :row="row" />
+          <slot name="cell-cost" :row="row" />
+        </div>
+      </div>
+    `,
+  }
+  const runRow = {
+    ...baseImageRow,
+    id: -1000000000000007,
+    request_id: 'run:run-7',
+    request_kind: 'error',
+    request_source: 'canvas',
+    image_count: 0,
+    actual_cost: 0,
+    total_cost: 0,
+    api_key: { name: '__sub2api_canvas_group__:3' },
+    run: {
+      trace_id: 7,
+      run_id: 'run-7',
+      mode: 'video',
+      status: 'failed',
+      failure_stage: 'upstream_poll',
+      upstream_state: 'reached',
+      error_message: 'content moderated',
+      gateway_status: 502,
+      request_count: 4,
+    },
+  }
+
+  function mountRows(data: unknown[]) {
+    return mount(UsageTable, {
+      props: { data: data as any, loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableRunStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+  }
+
+  it('shows a failed run with its stage, upstream state and error, and asks for its detail', async () => {
+    const wrapper = mountRows([runRow])
+    const row = wrapper.get('[data-request-id="run:run-7"]')
+    const cell = row.get('[data-testid="usage-run-cell"]')
+    expect(cell.text()).toContain('playgroundRecords.modes.video')
+    expect(cell.text()).toContain('playgroundRecords.statuses.failed')
+    expect(cell.get('[data-testid="usage-run-upstream-state"]').text()).toBe('usage.upstreamState.reached')
+    expect(cell.text()).toContain('usage.runRecord.failedAt')
+    expect(cell.text()).toContain('HTTP 502')
+    expect(cell.text()).toContain('content moderated')
+    expect(row.get('[data-testid="usage-source-badge"]').text()).toBe('usage.requestSource.canvas')
+    // Billing cells stay empty: the run itself is not a billed request.
+    expect(row.find('[data-testid="request-type-badge"]').exists()).toBe(false)
+    expect(row.text()).not.toContain('$0.000000')
+    // Canvas-managed key names are server internals.
+    expect(row.text()).toContain('usage.requestSource.canvasKey')
+    expect(row.text()).not.toContain('__sub2api_canvas_group__')
+
+    await cell.get('[data-testid="usage-run-detail"]').trigger('click')
+    expect(wrapper.emitted('runDetail')?.[0]?.[0]).toMatchObject({ request_id: 'run:run-7' })
+    wrapper.unmount()
+  })
+
+  it('badges playground calls and leaves API calls plain', () => {
+    const wrapper = mountRows([
+      { ...baseImageRow, request_id: 'client:pg', request_source: 'playground', api_key: { name: 'mine' } },
+      { ...baseImageRow, request_id: 'client:api', request_source: 'api', api_key: { name: 'mine' } },
+    ])
+    expect(wrapper.get('[data-request-id="client:pg"] [data-testid="usage-source-badge"]').text()).toBe('usage.requestSource.playground')
+    expect(wrapper.find('[data-request-id="client:api"] [data-testid="usage-source-badge"]').exists()).toBe(false)
+    expect(wrapper.get('[data-request-id="client:api"]').text()).toContain('mine')
+    wrapper.unmount()
+  })
+})

@@ -121,7 +121,7 @@
         </ol>
       </section>
 
-      <section v-if="errorViewEnabled && trace.error_log_ids?.length" class="flex flex-wrap items-center gap-2 text-sm">
+      <section v-if="(admin || errorViewEnabled) && trace.error_log_ids?.length" class="flex flex-wrap items-center gap-2 text-sm">
         <span class="text-gray-500 dark:text-gray-400">{{ t('playgroundRecords.detail.errorRequests') }}</span>
         <button
           v-for="id in trace.error_log_ids"
@@ -133,12 +133,13 @@
       </section>
     </div>
 
-    <UserErrorDetailModal v-model:show="showErrorDetail" :error-id="errorDetailId" />
+    <OpsErrorDetailModal v-if="admin" v-model:show="showErrorDetail" :error-id="errorDetailId" error-type="request" />
+    <UserErrorDetailModal v-else v-model:show="showErrorDetail" :error-id="errorDetailId" />
   </BaseDialog>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -148,7 +149,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import { formatDateTime } from '@/utils/format'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { upstreamStateBadgeClass, upstreamStateHintKey, upstreamStateLabelKey } from '@/utils/usageUpstreamState'
-import { getPlaygroundTrace, type PlaygroundTrace, type PlaygroundTraceAttempt } from '../api'
+import { getAdminPlaygroundTrace, getPlaygroundTrace, type PlaygroundTrace, type PlaygroundTraceAttempt } from '../api'
 import {
   attemptHasError,
   attemptKindLabelKey,
@@ -165,7 +166,10 @@ import {
   type PipelineStepState,
 } from './runRecordLabels'
 
-const props = defineProps<{ show: boolean; traceId: number | null }>()
+// Admin mode reads any user's run and opens the admin error detail.
+const OpsErrorDetailModal = defineAsyncComponent(() => import('@/views/admin/ops/components/OpsErrorDetailModal.vue'))
+
+const props = defineProps<{ show: boolean; traceId: number | null; admin?: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 
 const { t } = useI18n()
@@ -190,7 +194,7 @@ watch(
     loadError.value = ''
     trace.value = null
     try {
-      const result = await getPlaygroundTrace(id)
+      const result = props.admin ? await getAdminPlaygroundTrace(id) : await getPlaygroundTrace(id)
       if (version === requestVersion) trace.value = result
     } catch (error) {
       if (version === requestVersion) loadError.value = extractApiErrorMessage(error, t('playgroundRecords.detail.loadFailed'))

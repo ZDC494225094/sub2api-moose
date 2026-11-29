@@ -1,7 +1,10 @@
 // Package usagestats provides types for usage statistics and reporting.
 package usagestats
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const (
 	ModelSourceRequested = "requested"
@@ -286,13 +289,60 @@ type UsageLogFilters struct {
 	BillingMode       string
 	// CanvasManaged filters calls made through the infinite-canvas server-managed key.
 	// nil means no source restriction, true means canvas calls only, false means non-canvas calls only.
-	CanvasManaged         *bool
+	CanvasManaged *bool
+	// RequestSource filters by call source: "api", "playground" or "canvas".
+	// Empty means every source.
+	RequestSource string
+	// IncludeRuns lists the user's failed / canceled playground and canvas
+	// runs next to usage rows (user usage records only).
+	IncludeRuns           bool
 	NativeCompactionV2    *bool
 	UpstreamModelMismatch *bool
 	StartTime             *time.Time
 	EndTime               *time.Time
 	// ExactTotal requests exact COUNT(*) for pagination. Default false for fast large-table paging.
 	ExactTotal bool
+}
+
+// Call sources of usage records (调用来源).
+const (
+	RequestSourceAPI        = "api"
+	RequestSourcePlayground = "playground"
+	RequestSourceCanvas     = "canvas"
+)
+
+// IsValidRequestSource reports whether value is a supported call source filter.
+func IsValidRequestSource(value string) bool {
+	switch value {
+	case RequestSourceAPI, RequestSourcePlayground, RequestSourceCanvas:
+		return true
+	}
+	return false
+}
+
+// ParseRequestSource validates a request_source query value; empty is allowed.
+func ParseRequestSource(raw string) (string, bool) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == "" {
+		return "", true
+	}
+	return value, IsValidRequestSource(value)
+}
+
+// SourceFilter carries the call-source restrictions of a usage query.
+type SourceFilter struct {
+	CanvasManaged *bool
+	RequestSource string
+}
+
+// IsZero reports whether no source restriction applies.
+func (f SourceFilter) IsZero() bool {
+	return f.CanvasManaged == nil && f.RequestSource == ""
+}
+
+// SourceFilter extracts the call-source restrictions.
+func (f UsageLogFilters) SourceFilter() SourceFilter {
+	return SourceFilter{CanvasManaged: f.CanvasManaged, RequestSource: f.RequestSource}
 }
 
 // IPSharingUser 是"同一 IP 多账号"风控条目里的账号样本。

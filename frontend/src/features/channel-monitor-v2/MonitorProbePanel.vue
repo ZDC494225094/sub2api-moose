@@ -43,6 +43,14 @@
 
         <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
           <div>
+            <strong class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('channelMonitorV2.probe.markResults') }}</strong>
+            <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">{{ t('channelMonitorV2.probe.markResultsHint') }}</p>
+          </div>
+          <Toggle v-model="draft.mark_results" data-testid="probe-mark-results" />
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div>
             <strong class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('channelMonitorV2.probe.interval') }}</strong>
             <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">{{ t('channelMonitorV2.probe.intervalHint') }}</p>
           </div>
@@ -295,6 +303,7 @@ const canAddTarget = computed(() => {
 function serialize(config: MonitorProbeConfig): string {
   return JSON.stringify({
     enabled: config.enabled,
+    mark_results: config.mark_results !== false,
     interval_minutes: config.interval_minutes,
     probe_user_id: config.probe_user_id ?? null,
     targets: config.targets.map((target) => [target.group_id, target.model]),
@@ -347,6 +356,7 @@ async function load() {
     status.value = next
     draft.value = {
       ...next.config,
+      mark_results: next.config.mark_results !== false,
       probe_user_id: next.config.probe_user_id ?? null,
       targets: [...(next.config.targets || [])],
     }

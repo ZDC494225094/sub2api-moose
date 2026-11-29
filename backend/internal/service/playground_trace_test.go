@@ -18,6 +18,7 @@ type memoryTraceRepo struct {
 	rows   map[string]PlaygroundRunTrace
 	writes int
 	usage  []PlaygroundTraceUsageRow
+	links  []PlaygroundRequestLink
 }
 
 func newMemoryTraceRepo() *memoryTraceRepo {
@@ -81,6 +82,18 @@ func (m *memoryTraceRepo) Get(_ context.Context, userID, id int64) (*PlaygroundR
 	return nil, ErrPlaygroundTraceNotFound
 }
 
+func (m *memoryTraceRepo) GetAny(_ context.Context, id int64) (*PlaygroundRunTrace, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, row := range m.rows {
+		if row.ID == id {
+			row.Attempts = append([]PlaygroundTraceAttempt(nil), row.Attempts...)
+			return &row, nil
+		}
+	}
+	return nil, ErrPlaygroundTraceNotFound
+}
+
 func (m *memoryTraceRepo) UsageByRequestIDs(_ context.Context, _ int64, requestIDs []string) ([]PlaygroundTraceUsageRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -104,6 +117,23 @@ func (m *memoryTraceRepo) ErrorLogIDs(context.Context, int64, []string, []string
 func (m *memoryTraceRepo) MarkStale(context.Context, time.Time, string) (int64, error) { return 0, nil }
 
 func (m *memoryTraceRepo) DeleteBefore(context.Context, time.Time, int) (int64, error) { return 0, nil }
+
+func (m *memoryTraceRepo) InsertLinks(_ context.Context, links []PlaygroundRequestLink) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.links = append(m.links, links...)
+	return nil
+}
+
+func (m *memoryTraceRepo) DeleteLinksBefore(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
+func (m *memoryTraceRepo) linkRows() []PlaygroundRequestLink {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]PlaygroundRequestLink(nil), m.links...)
+}
 
 func (m *memoryTraceRepo) row(userID int64, runID string) (PlaygroundRunTrace, bool) {
 	m.mu.Lock()
@@ -402,6 +432,72 @@ func TestPlaygroundTraceFoldsVideoPolls(t *testing.T) {
 	if summary.UpstreamState != UpstreamStateReached || summary.ErrorCategory != PlaygroundFailureUpstream {
 		t.Fatalf("summary = %+v", summary)
 	}
+}
+
+func TestPlaygroundTraceWritesCallSourceLinks(t *testing.T) {
+	repo := newMemoryTraceRepo()
+	recorder := NewPlaygroundTraceRecorder(repo)
+	handle := recorder.Begin(3, PlaygroundRunRequest{ID: "video-links", Mode: "video", Model: "grok-video", Trace: PlaygroundTraceMeta{Source: PlaygroundTraceSourceCanvas}})
+	handle.RecordAttempt(PlaygroundTraceAttempt{Kind: PlaygroundAttemptVideoSubmit, Target: "gateway", Status: 200, RequestID: "r-submit", ClientRequestID: "c-submit"})
+	handle.Stage(PlaygroundStageUpstreamPoll, "task-9")
+	// Successful polls bill nothing; failed polls left an error row.
+	handle.RecordAttempt(PlaygroundTraceAttempt{Kind: PlaygroundAttemptVideoPoll, Target: "gateway", Status: 200, ClientRequestID: "c-poll-ok"})
+	handle.RecordAttempt(PlaygroundTraceAttempt{Kind: PlaygroundAttemptVideoPoll, Target: "gateway", Status: 502, RequestID: "r-poll", ClientRequestID: "c-poll-bad"})
+	// Provider asset hosts never produce gateway rows.
+	handle.RecordAttempt(PlaygroundTraceAttempt{Kind: PlaygroundAttemptAssetDownload, Target: "remote", Status: 200})
+	handle.Finish(PlaygroundRunFailed, errors.New("upstream 502"), 0)
+
+	row, _ := repo.row(3, "video-links")
+	links := repo.linkRows()
+	got := make([]string, 0, len(links))
+	for _, link := range links {
+		if link.TraceID != row.ID || link.UserID != 3 || link.Source != PlaygroundTraceSourceCanvas {
+			t.Fatalf("link = %+v trace id %d", link, row.ID)
+		}
+		got = append(got, link.UsageRequestID+"|"+link.OpsRequestID+"|"+link.OpsClientRequestID)
+	}
+	want := []string{"client:c-submit|r-submit|c-submit", "grok-video:task-9||", "task-9||", "client:c-poll-bad|r-poll|c-poll-bad"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("links = %v want %v", got, want)
+	}
+}
+
+func TestPlaygroundTraceRequeuesLinksWhenWriteFails(t *testing.T) {
+	repo := &failingLinkTraceRepo{memoryTraceRepo: newMemoryTraceRepo(), failures: 1}
+	recorder := NewPlaygroundTraceRecorder(repo)
+	handle := recorder.Begin(4, PlaygroundRunRequest{ID: "chat-links", Mode: "chat", Model: "gpt-4o"})
+	// Let the asynchronous first write land so the failing write below is
+	// the only one in flight.
+	deadline := time.Now().Add(2 * time.Second)
+	for _, ok := repo.row(4, "chat-links"); !ok && time.Now().Before(deadline); _, ok = repo.row(4, "chat-links") {
+		time.Sleep(time.Millisecond)
+	}
+	handle.RecordAttempt(PlaygroundTraceAttempt{Kind: PlaygroundAttemptChat, Target: "gateway", Status: 200, ClientRequestID: "c-chat"})
+	if len(repo.linkRows()) != 0 {
+		t.Fatal("failed link write must not be recorded")
+	}
+	handle.Finish(PlaygroundRunSucceeded, nil, 1)
+	links := repo.linkRows()
+	if len(links) != 1 || links[0].UsageRequestID != "client:c-chat" || links[0].Source != PlaygroundTraceSourcePlayground {
+		t.Fatalf("links = %+v", links)
+	}
+}
+
+type failingLinkTraceRepo struct {
+	*memoryTraceRepo
+	mu       sync.Mutex
+	failures int
+}
+
+func (f *failingLinkTraceRepo) InsertLinks(ctx context.Context, links []PlaygroundRequestLink) error {
+	f.mu.Lock()
+	if f.failures > 0 {
+		f.failures--
+		f.mu.Unlock()
+		return errors.New("db down")
+	}
+	f.mu.Unlock()
+	return f.memoryTraceRepo.InsertLinks(ctx, links)
 }
 
 func TestPlaygroundTraceUsageRequestIDs(t *testing.T) {

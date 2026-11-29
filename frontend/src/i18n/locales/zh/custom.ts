@@ -772,8 +772,20 @@ export default {
     "system": "跟随系统"
   },
   "usage": {
-    "tabs": {
-      "playground": "体验中心"
+    "requestSource": {
+      "label": "调用来源",
+      "all": "全部来源",
+      "api": "API 调用",
+      "playground": "体验中心",
+      "canvas": "无限画布",
+      "canvasKey": "画布托管密钥"
+    },
+    "runRecord": {
+      "failedAt": "失败环节：{stage}",
+      "canceledAt": "取消于：{stage}",
+      "viewDetail": "查看执行详情",
+      "costHint": "失败的运行本身不计费；若上游已完成并扣费，扣费会作为同来源的成功记录单独列出。",
+      "failureColumn": "失败详情"
     },
     "upstreamState": {
       "title": "抵达上游",
@@ -792,31 +804,16 @@ export default {
     }
   },
   "playgroundRecords": {
-    "tabIntro": "体验中心与无限画布的每一次运行：是否成功、停在哪一步、是否抵达上游，以及实际扣费。",
-    "hint": "「抵达上游」表示请求是否被上游模型服务接收。未发往上游的失败（参数、余额、限流、无可用账号）不会产生上游费用。记录保留 30 天。",
-    "all": "全部",
-    "allKeys": "全部密钥",
     "sharedKey": "临时/共享密钥",
-    "modelPlaceholder": "搜索模型",
-    "empty": "所选时间范围内没有体验中心记录",
-    "loadFailed": "加载体验中心记录失败",
     "upstreamShort": "上游 {code}",
-    "callsValue": "{count} 次调用",
-    "outputsValue": "产出 {count}",
     "viewInUsage": "在使用记录中查看",
     "columns": {
-      "time": "时间",
       "mode": "类型",
       "source": "来源",
       "model": "模型",
-      "modelKey": "模型 / 密钥",
       "apiKey": "密钥",
       "group": "分组",
-      "status": "状态",
       "failure": "失败环节",
-      "message": "错误信息",
-      "calls": "调用",
-      "cost": "费用",
       "duration": "耗时"
     },
     "modes": {
@@ -917,7 +914,9 @@ export default {
   "channelMonitorV2": {
     "probe": {
       "title": "主动检测",
-      "description": "某个「分组 × 模型」在检测间隔内没有真实流量时，用探测账号经本站网关发 1 次极短请求（提示词 “{prompt}”，输出上限 {tokens} token），补齐该时段的可用性数据；有真实流量时自动跳过。与 V1 主动探测相互独立。",
+      "description": "某个「分组 × 模型」在检测间隔内没有真实流量时，用探测账号经本站网关发 1 次极短的流式请求（stream=true，提示词 “{prompt}”，输出上限 {tokens} token），补齐该时段的可用性数据；有真实流量时自动跳过。与 V1 主动探测相互独立。",
+      "markResults": "标识主动检测数据",
+      "markResultsHint": "开启后，由主动检测着色的色块带圆点，并显示探测次数与结果；关闭后按普通监控数据展示，用户看不出哪些数据来自主动检测。",
       "enable": "开启主动检测",
       "enableHint": "仅在系统设置为 V2 被动监控、且上方「启用 V2 数据监控」开启时运行。",
       "interval": "检测间隔",

@@ -95,9 +95,6 @@
               <Select v-model="errorFilter.status_code" :options="errorStatusOptions" @change="applyErrorFilters" />
             </div>
           </div>
-          <div v-else-if="activeTab === 'playground'" class="flex flex-1 items-center text-sm text-gray-500 dark:text-gray-400">
-            {{ t('playgroundRecords.tabIntro') }}
-          </div>
           <div v-else class="flex flex-1 flex-wrap items-end gap-4">
             <div class="w-full sm:w-auto sm:min-w-[220px]">
               <label class="input-label">{{ t('usage.apiKeyFilter') }}</label>
@@ -128,8 +125,8 @@
               <Select v-model="filters.billing_mode" :options="billingModeOptions" @change="applyFilters" />
             </div>
             <div class="w-full sm:w-auto sm:min-w-[220px]">
-              <label class="input-label">{{ t('admin.usage.canvasManaged') }}</label>
-              <Select v-model="filters.canvas_managed" :options="canvasManagedOptions" @change="applyFilters" />
+              <label class="input-label">{{ t('usage.requestSource.label') }}</label>
+              <Select v-model="filters.request_source" data-testid="usage-request-source" :options="requestSourceOptions" @change="applyFilters" />
             </div>
           </div>
 
@@ -140,7 +137,7 @@
             <button type="button" @click="resetFilters" class="btn btn-secondary">
               {{ t('common.reset') }}
             </button>
-            <div v-if="activeTab !== 'playground'" class="relative" ref="columnDropdownRef">
+            <div class="relative" ref="columnDropdownRef">
               <button
                 type="button"
                 data-testid="usage-column-settings"
@@ -175,21 +172,12 @@
         </div>
       </div>
 
-      <div v-if="errorViewEnabled || playgroundRecordsEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
+      <div v-if="errorViewEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
         <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
           {{ t('usage.tabs.usage') }}
         </button>
         <button v-if="errorViewEnabled" class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
           {{ t('usage.tabs.errors') }}
-        </button>
-        <button
-          v-if="playgroundRecordsEnabled"
-          class="tab"
-          data-testid="usage-tab-playground"
-          :class="{ 'tab-active': activeTab === 'playground' }"
-          @click="activeTab = 'playground'"
-        >
-          {{ t('usage.tabs.playground') }}
         </button>
       </div>
 
@@ -205,6 +193,7 @@
           default-sort-order="desc"
           @sort="handleSort"
           @ipGeoBatchFailed="handleIpGeoBatchFailed"
+          @runDetail="openRunDetail"
         />
 
         <Pagination
@@ -216,15 +205,6 @@
           @update:pageSize="handlePageSizeChange"
         />
       </template>
-
-      <PlaygroundRunRecords
-        v-else-if="activeTab === 'playground' && playgroundRecordsEnabled"
-        ref="playgroundRecordsRef"
-        :start-date="startDate"
-        :end-date="endDate"
-        :api-keys="apiKeys"
-        :show-source-filter="canvasRecordsEnabled"
-      />
 
       <UserErrorRequestsTable
         v-else-if="errorViewEnabled"
@@ -240,6 +220,7 @@
         @ipGeoBatchFailed="handleIpGeoBatchFailed"
       />
     </div>
+    <PlaygroundRunRecordDetail v-if="runDetailMounted" v-model:show="showRunDetail" :trace-id="runDetailId" />
   </AppLayout>
 
 </template>
@@ -249,7 +230,6 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, 
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
-import { useExtensionStore } from '@/extensions/store'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -264,8 +244,8 @@ import EndpointDistributionChart from '@/components/charts/EndpointDistributionC
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
-// Playground / canvas run ledger (体验中心记录), owned by the playground extension.
-const PlaygroundRunRecords = defineAsyncComponent(() => import('@/extensions/modules/playground/records/PlaygroundRunRecords.vue'))
+// Failed playground / canvas runs listed in usage records open their run detail.
+const PlaygroundRunRecordDetail = defineAsyncComponent(() => import('@/extensions/modules/playground/records/PlaygroundRunRecordDetail.vue'))
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { formatReasoningEffort } from '@/utils/format'
 import { getBillingModeLabel, getDisplayBillingMode } from '@/utils/billingMode'
@@ -279,6 +259,7 @@ import type {
   TrendDataPoint,
   UsageLog,
   UsageQueryParams,
+  UsageRequestSource,
   UsageStatsResponse,
   UserErrorRequest,
 } from '@/types'
@@ -287,7 +268,6 @@ import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
 const { t } = useI18n()
 const appStore = useAppStore()
-const extensionStore = useExtensionStore()
 
 type DistributionMetric = 'tokens' | 'actual_cost'
 type EndpointSource = 'inbound' | 'upstream' | 'path'
@@ -386,13 +366,19 @@ const modelDistributionMetric = ref<DistributionMetric>('tokens')
 const groupDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionSource = ref<EndpointSource>('inbound')
-const activeTab = ref<'usage' | 'errors' | 'playground'>('usage')
+const activeTab = ref<'usage' | 'errors'>('usage')
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
-// Run records stay visible regardless of the error-request switch: they are
-// the user's own playground / canvas runs with sanitized diagnostics.
-const canvasRecordsEnabled = computed(() => extensionStore.enabled('infinite-canvas'))
-const playgroundRecordsEnabled = computed(() => extensionStore.enabled('playground') || canvasRecordsEnabled.value)
-const playgroundRecordsRef = ref<{ reload: () => Promise<void>; resetFilters: () => void } | null>(null)
+// Failed / canceled playground and canvas runs appear in the usage list itself
+// and open their run detail.
+const showRunDetail = ref(false)
+const runDetailMounted = ref(false)
+const runDetailId = ref<number | null>(null)
+const openRunDetail = (row: UsageLog) => {
+  if (!row.run) return
+  runDetailId.value = row.run.trace_id
+  runDetailMounted.value = true
+  showRunDetail.value = true
+}
 
 const filters = ref<UsageQueryParams>({
   start_date: startDate.value,
@@ -401,7 +387,7 @@ const filters = ref<UsageQueryParams>({
   native_compaction_v2: null,
   billing_type: null,
   billing_mode: null,
-  canvas_managed: null,
+  request_source: null,
 })
 
 const pagination = reactive({
@@ -443,10 +429,12 @@ const billingModeOptions = computed<SelectOption[]>(() => [
   { value: 'image', label: t('admin.usage.billingModeImage') },
   { value: 'video', label: t('admin.usage.billingModeVideo') },
 ])
-const canvasManagedOptions = computed<SelectOption[]>(() => [
-  { value: null, label: t('admin.usage.allCanvasSources') },
-  { value: true, label: t('admin.usage.canvasOnly') },
-  { value: false, label: t('admin.usage.nonCanvasOnly') },
+// Call source (调用来源); playground and canvas also list their failed runs.
+const requestSourceOptions = computed<SelectOption[]>(() => [
+  { value: null, label: t('usage.requestSource.all') },
+  { value: 'api', label: t('usage.requestSource.api') },
+  { value: 'playground', label: t('usage.requestSource.playground') },
+  { value: 'canvas', label: t('usage.requestSource.canvas') },
 ])
 
 const apiKeys = ref<ApiKey[]>([])
@@ -597,7 +585,6 @@ const refreshData = () => {
   void loadModelStats()
   void loadChartData()
   if (activeTab.value === 'errors') void loadErrors()
-  if (activeTab.value === 'playground') void playgroundRecordsRef.value?.reload()
 }
 
 const resetFilters = () => {
@@ -611,7 +598,7 @@ const resetFilters = () => {
     native_compaction_v2: null,
     billing_type: null,
     billing_mode: null,
-    canvas_managed: null,
+    request_source: null,
   }
   granularity.value = getGranularityForRange(range.start, range.end)
   applyFilters()
@@ -619,7 +606,6 @@ const resetFilters = () => {
     errorFilter.value = { model: '', category: '', api_key_id: null, status_code: null }
     applyErrorFilters()
   }
-  if (activeTab.value === 'playground') playgroundRecordsRef.value?.resetFilters()
 }
 
 const onDateRangeChange = (range: { startDate: string; endDate: string; preset: string | null }) => {
@@ -731,6 +717,9 @@ const exportToCSV = async () => {
       'Original Cost',
       'First Token (ms)',
       'Duration (ms)',
+      'Call Source',
+      'Result',
+      'Failure',
     ]
     const rows = allLogs.map((log) => [
       log.created_at,
@@ -750,6 +739,9 @@ const exportToCSV = async () => {
       log.total_cost.toFixed(8),
       log.first_token_ms ?? '',
       log.duration_ms ?? '',
+      log.request_source ?? '',
+      log.run ? log.run.status : 'success',
+      log.run ? [log.run.failure_stage, log.run.upstream_state, log.run.error_message].filter(Boolean).join(' / ') : '',
     ].map(escapeCSVValue))
     const csvContent = [
       headers.map(escapeCSVValue).join(','),
@@ -960,19 +952,27 @@ const switchToErrors = () => {
   if (errorRows.value.length === 0) void loadErrors()
 }
 
-// Deep links such as /usage?tab=playground (from a failed playground run).
+// Deep links: /usage?source=playground (from a failed playground run) presets
+// the call source filter; /usage?tab=errors opens the error requests.
 const route = useRoute()
+const REQUEST_SOURCES: UsageRequestSource[] = ['api', 'playground', 'canvas']
+const routeRequestSource = (): UsageRequestSource | null => {
+  const value = route.query.source ?? (route.query.tab === 'playground' ? 'playground' : null)
+  return REQUEST_SOURCES.includes(value as UsageRequestSource) ? (value as UsageRequestSource) : null
+}
 const applyTabFromRoute = () => {
-  const tab = route.query.tab
-  if (tab === 'playground' && playgroundRecordsEnabled.value) activeTab.value = 'playground'
-  else if (tab === 'errors' && errorViewEnabled.value) switchToErrors()
+  if (route.query.tab === 'errors' && errorViewEnabled.value) switchToErrors()
 }
 watch(() => route.query.tab, applyTabFromRoute)
-watch(playgroundRecordsEnabled, (enabled) => {
-  if (enabled && route.query.tab === 'playground') activeTab.value = 'playground'
+watch(() => route.query.source, () => {
+  const source = routeRequestSource()
+  if (source === (filters.value.request_source ?? null)) return
+  filters.value.request_source = source
+  applyFilters()
 })
 
 onMounted(() => {
+  filters.value.request_source = routeRequestSource()
   applyTabFromRoute()
   loadSavedColumns()
   loadSavedErrColumns()

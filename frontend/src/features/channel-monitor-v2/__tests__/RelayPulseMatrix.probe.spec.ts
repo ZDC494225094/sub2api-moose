@@ -84,6 +84,21 @@ describe('RelayPulseMatrix active probe overlay', () => {
     expect(wrapper.find('.probe-badge').exists()).toBe(true)
   })
 
+  it('shows probe-coloured cells like regular data when marking is off', () => {
+    const plain = row()
+    plain.probe = { ...plain.probe!, marked: false }
+    plain.buckets = plain.buckets.map((bucket) => ({ ...bucket, probe: bucket.probe ? { ...bucket.probe, marked: false } : undefined }))
+    const wrapper = mount(RelayPulseMatrix, { props: { rows: [plain], coverage, healthMode: 'overall' } })
+    const cells = wrapper.findAll('.pulse-cell')
+    // Still coloured from the probe, but without the marker, badge, legend or probe lines.
+    expect(cells[1].classes()).toContain('health-score10')
+    expect(cells[1].classes()).not.toContain('is-probe')
+    expect(cells[2].text()).not.toContain('channelMonitorV2.probe.cellTitle')
+    expect(cells[2].text()).toContain('channelMonitorV2.metrics.cacheRateValue:value=-')
+    expect(wrapper.find('.probe-badge').exists()).toBe(false)
+    expect(wrapper.find('.probe-legend-swatch').exists()).toBe(false)
+  })
+
   it('ignores probes for cache colouring, which probes cannot measure', () => {
     const wrapper = mount(RelayPulseMatrix, { props: { rows: [row()], coverage, healthMode: 'cache' } })
     const cells = wrapper.findAll('.pulse-cell')

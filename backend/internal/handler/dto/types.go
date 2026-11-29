@@ -694,10 +694,32 @@ type UsageLog struct {
 
 	CreatedAt time.Time `json:"created_at"`
 
+	// RequestSource is the call source: api, playground or canvas.
+	RequestSource string `json:"request_source,omitempty"`
+	// Run is set on rows that stand for a failed / canceled playground or
+	// canvas run instead of a billed request.
+	Run *UsageRun `json:"run,omitempty"`
+
 	User         *User             `json:"user,omitempty"`
 	APIKey       *APIKey           `json:"api_key,omitempty"`
 	Group        *Group            `json:"group,omitempty"`
 	Subscription *UserSubscription `json:"subscription,omitempty"`
+}
+
+// UsageRun is the diagnosis of a failed playground / canvas run listed in
+// usage records: how far it got and whether it reached the upstream.
+type UsageRun struct {
+	TraceID        int64  `json:"trace_id"`
+	RunID          string `json:"run_id"`
+	Mode           string `json:"mode"`
+	Status         string `json:"status"`
+	FailureStage   string `json:"failure_stage,omitempty"`
+	UpstreamState  string `json:"upstream_state"`
+	ErrorCategory  string `json:"error_category,omitempty"`
+	ErrorMessage   string `json:"error_message,omitempty"`
+	GatewayStatus  *int   `json:"gateway_status,omitempty"`
+	UpstreamStatus *int   `json:"upstream_status,omitempty"`
+	RequestCount   int    `json:"request_count"`
 }
 
 // AdminUsageLog 是管理员接口使用的 usage log DTO（包含管理员字段）。

@@ -20,18 +20,19 @@ func TestChannelMonitorV2ProbeRepoConfigRoundTripAndConflict(t *testing.T) {
 	now := time.Now().UTC()
 
 	mock.ExpectQuery(regexp.QuoteMeta(`FROM channel_monitor_v2_probe_config WHERE id = 1`)).
-		WillReturnRows(sqlmock.NewRows([]string{"version", "enabled", "interval_minutes", "probe_user_id", "targets", "updated_at", "updated_by"}).
-			AddRow(3, true, 10, int64(42), []byte(`[{"group_id":1,"model":"gpt-4o"}]`), now, nil))
+		WillReturnRows(sqlmock.NewRows([]string{"version", "enabled", "interval_minutes", "probe_user_id", "mark_results", "targets", "updated_at", "updated_by"}).
+			AddRow(3, true, 10, int64(42), false, []byte(`[{"group_id":1,"model":"gpt-4o"}]`), now, nil))
 	cfg, err := repo.GetConfig(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 3, cfg.Version)
 	require.Equal(t, int64(42), *cfg.ProbeUserID)
+	require.False(t, cfg.MarkResults)
 	require.Equal(t, []service.ChannelMonitorV2ProbeTarget{{GroupID: 1, Model: "gpt-4o"}}, cfg.Targets)
 
 	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO channel_monitor_v2_probe_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING`)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(regexp.QuoteMeta(`WHERE id = 1 AND version = $6`)).
-		WithArgs(true, 10, int64(42), []byte(`[{"group_id":1,"model":"gpt-4o"}]`), nil, 2).
+		WithArgs(true, 10, int64(42), []byte(`[{"group_id":1,"model":"gpt-4o"}]`), nil, 2, false).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	_, err = repo.UpdateConfig(context.Background(), *cfg, 2)
 	require.ErrorIs(t, err, service.ErrChannelMonitorV2ProbeConfigConflict)

@@ -1954,6 +1954,11 @@ export interface UsageLog {
 
   created_at: string
 
+  /** 调用来源：API / 体验中心 / 无限画布 */
+  request_source?: UsageRequestSource
+  /** Set on rows that stand for a failed / canceled playground or canvas run. */
+  run?: UsageRunInfo | null
+
   user?: User
   api_key?: ApiKey
   group?: Group
@@ -1963,6 +1968,23 @@ export interface UsageLog {
 export interface UsageLogAccountSummary {
   id: number
   name: string
+}
+
+export type UsageRequestSource = 'api' | 'playground' | 'canvas'
+
+/** Diagnosis of a failed / canceled playground or canvas run in usage records. */
+export interface UsageRunInfo {
+  trace_id: number
+  run_id: string
+  mode: string
+  status: 'failed' | 'canceled' | string
+  failure_stage?: string
+  upstream_state: string
+  error_category?: string
+  error_message?: string
+  gateway_status?: number
+  upstream_status?: number
+  request_count: number
 }
 
 export interface AdminUsageLog extends UsageLog {
@@ -2374,6 +2396,7 @@ export interface UsageQueryParams {
   billing_type?: number | null
   billing_mode?: string | null
   canvas_managed?: boolean | null
+  request_source?: UsageRequestSource | null
   start_date?: string
   end_date?: string
   timezone?: string

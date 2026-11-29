@@ -59,6 +59,7 @@ export interface TrendParams {
   native_compaction_v2?: boolean | null
   billing_type?: number | null
 	canvas_managed?: boolean | null
+	request_source?: 'api' | 'playground' | 'canvas' | null
 	upstream_model_mismatch?: boolean
 }
 
@@ -93,6 +94,7 @@ export interface ModelStatsParams {
   native_compaction_v2?: boolean | null
   billing_type?: number | null
 	canvas_managed?: boolean | null
+	request_source?: 'api' | 'playground' | 'canvas' | null
 	upstream_model_mismatch?: boolean
 }
 
@@ -124,6 +126,7 @@ export interface GroupStatsParams {
   native_compaction_v2?: boolean | null
   billing_type?: number | null
 	canvas_managed?: boolean | null
+	request_source?: 'api' | 'playground' | 'canvas' | null
 	upstream_model_mismatch?: boolean
 }
 
@@ -188,6 +191,7 @@ export interface UserBreakdownParams {
   native_compaction_v2?: boolean | null
   billing_type?: number | null
 	canvas_managed?: boolean | null
+	request_source?: 'api' | 'playground' | 'canvas' | null
 }
 
 export interface UserBreakdownResponse {

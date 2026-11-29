@@ -128,7 +128,7 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 		args = append(args, int16(*filters.BillingType))
 	}
 	conditions, args = appendUsageLogBillingModeWhereCondition(conditions, args, filters.BillingMode)
-	conditions, args = appendUsageLogCanvasManagedWhereCondition(conditions, args, filters.CanvasManaged, "")
+	conditions, args = appendUsageLogSourceWhereCondition(conditions, args, filters.SourceFilter(), "")
 	if filters.UpstreamModelMismatch != nil {
 		conditions = append(conditions, upstreamModelMismatchCondition("upstream_model_mismatch", *filters.UpstreamModelMismatch))
 	}
@@ -147,9 +147,12 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 		page *pagination.PaginationResult
 		err  error
 	)
-	if shouldUseFastUsageLogTotal(filters) {
+	switch {
+	case usageRunMergeAllowed(filters):
+		logs, page, err = r.listUsageLogsWithRuns(ctx, whereClause, args, filters, params)
+	case shouldUseFastUsageLogTotal(filters):
 		logs, page, err = r.listUsageLogsWithFastPagination(ctx, whereClause, args, params)
-	} else {
+	default:
 		logs, page, err = r.listUsageLogsWithPagination(ctx, whereClause, args, params)
 	}
 	if err != nil {
@@ -157,6 +160,9 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 	}
 
 	if err := r.hydrateUsageLogAssociations(ctx, logs); err != nil {
+		return nil, nil, err
+	}
+	if err := r.hydrateUsageLogSources(ctx, logs); err != nil {
 		return nil, nil, err
 	}
 	return logs, page, nil

@@ -161,6 +161,11 @@ func (h *UsageHandler) parseUserUsageFilters(c *gin.Context, requireRange bool) 
 		}
 		canvasManaged = &value
 	}
+	requestSource, valid := usagestats.ParseRequestSource(c.Query("request_source"))
+	if !valid {
+		response.BadRequest(c, "Invalid request_source, use api, playground or canvas")
+		return nil, false
+	}
 
 	userTZ := c.Query("timezone")
 	now := timezone.NowInUserLocation(userTZ)
@@ -227,6 +232,7 @@ func (h *UsageHandler) parseUserUsageFilters(c *gin.Context, requireRange bool) 
 			StartTime:          startPtr,
 			EndTime:            endPtr,
 			CanvasManaged:      canvasManaged,
+			RequestSource:      requestSource,
 		},
 		StartTime: derefTime(startPtr),
 		EndTime:   derefTime(endPtr),
@@ -256,6 +262,8 @@ func (h *UsageHandler) List(c *gin.Context) {
 		SortOrder: c.DefaultQuery("sort_order", "desc"),
 	}
 
+	// Usage records also list the user's failed playground / canvas runs.
+	parsed.Filters.IncludeRuns = true
 	records, result, err := h.usageService.ListWithFilters(c.Request.Context(), params, parsed.Filters)
 	if err != nil {
 		response.ErrorFrom(c, err)

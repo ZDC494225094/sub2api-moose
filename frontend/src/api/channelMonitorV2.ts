@@ -160,6 +160,8 @@ export interface MonitorProbeSummary {
   last_at?: string
   last_outcome?: MonitorProbeOutcome
   last_category?: string
+  /** false: show probe-coloured data like regular monitor data (no marker). */
+  marked?: boolean
 }
 
 export interface MonitorSnapshot {
@@ -306,6 +308,8 @@ export interface MonitorProbeConfig {
   enabled: boolean
   interval_minutes: number
   probe_user_id: number | null
+  /** Mark probe-coloured cells; when false they look like regular data. */
+  mark_results: boolean
   targets: MonitorProbeTarget[]
   updated_at?: string
   updated_by?: number | null

@@ -164,8 +164,8 @@
         </div>
 
         <div v-if="mode === 'usage'" class="w-full sm:w-auto sm:min-w-[220px]">
-          <label class="input-label">{{ t('admin.usage.canvasManaged') }}</label>
-          <Select v-model="filters.canvas_managed" :options="canvasManagedOptions" @change="emitChange" />
+          <label class="input-label">{{ t('usage.requestSource.label') }}</label>
+          <Select v-model="filters.request_source" :options="requestSourceOptions" @change="emitChange" />
         </div>
 
         <!-- Error Phase Filter (errors only) -->
@@ -347,10 +347,12 @@ const upstreamModelMismatchOptions = ref<SelectOption[]>([
   { value: false, label: t('admin.usage.upstreamModelMatchedOnly') }
 ])
 
-const canvasManagedOptions = ref<SelectOption[]>([
-  { value: null, label: t('admin.usage.allCanvasSources') },
-  { value: true, label: t('admin.usage.canvasOnly') },
-  { value: false, label: t('admin.usage.nonCanvasOnly') }
+// Call source (调用来源); playground and canvas also list their failed runs.
+const requestSourceOptions = ref<SelectOption[]>([
+  { value: null, label: t('usage.requestSource.all') },
+  { value: 'api', label: t('usage.requestSource.api') },
+  { value: 'playground', label: t('usage.requestSource.playground') },
+  { value: 'canvas', label: t('usage.requestSource.canvas') }
 ])
 
 const emitChange = () => emit('change')

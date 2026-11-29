@@ -1,5 +1,4 @@
 import { apiClient } from '@/api/client'
-import type { PaginatedResponse } from '@/types'
 import type { UsageUpstreamState } from '@/utils/usageUpstreamState'
 
 export type PlaygroundTraceMode = 'chat' | 'image' | 'video' | 'audio'
@@ -67,40 +66,13 @@ export interface PlaygroundTrace {
   error_log_ids?: number[]
 }
 
-export interface PlaygroundTraceListParams {
-  page?: number
-  page_size?: number
-  start_date?: string
-  end_date?: string
-  mode?: PlaygroundTraceMode | ''
-  status?: PlaygroundTraceStatus | ''
-  upstream_state?: UsageUpstreamState | ''
-  source?: PlaygroundTraceSource | ''
-  model?: string
-  api_key_id?: number | null
-}
-
-function compactParams(params: PlaygroundTraceListParams): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(params)) {
-    if (value === '' || value === null || value === undefined) continue
-    out[key] = value
-  }
-  return out
-}
-
-export async function listPlaygroundTraces(
-  params: PlaygroundTraceListParams,
-  signal?: AbortSignal,
-): Promise<PaginatedResponse<PlaygroundTrace>> {
-  const { data } = await apiClient.get<PaginatedResponse<PlaygroundTrace>>('/playground/traces', {
-    params: compactParams(params),
-    signal,
-  })
+export async function getPlaygroundTrace(id: number, signal?: AbortSignal): Promise<PlaygroundTrace> {
+  const { data } = await apiClient.get<PlaygroundTrace>(`/playground/traces/${id}`, { signal })
   return data
 }
 
-export async function getPlaygroundTrace(id: number, signal?: AbortSignal): Promise<PlaygroundTrace> {
-  const { data } = await apiClient.get<PlaygroundTrace>(`/playground/traces/${id}`, { signal })
+/** Admin usage records: a failed run of any user. */
+export async function getAdminPlaygroundTrace(id: number, signal?: AbortSignal): Promise<PlaygroundTrace> {
+  const { data } = await apiClient.get<PlaygroundTrace>(`/admin/usage/runs/${id}`, { signal })
   return data
 }

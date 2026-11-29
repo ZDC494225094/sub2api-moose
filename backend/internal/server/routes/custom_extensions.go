@@ -58,6 +58,10 @@ func registerCustomOperationsRoutes(admin *gin.RouterGroup, h *handler.Handlers,
 	if h != nil && h.Extensions != nil && h.Extensions.IQMonitor != nil {
 		h.Extensions.IQMonitor.RegisterAdmin(admin, extensions)
 	}
+	if h != nil && h.Extensions != nil && h.Extensions.Playground != nil {
+		// Detail of a failed playground / canvas run listed in usage records.
+		admin.GET("/usage/runs/:id", h.Extensions.Playground.AdminGetTrace)
+	}
 	if h == nil || h.Extensions == nil || h.Extensions.Operations == nil {
 		return
 	}

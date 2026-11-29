@@ -33,7 +33,7 @@ const ToggleStub = {
 
 function status(overrides: Record<string, unknown> = {}) {
   return {
-    config: { version: 2, enabled: true, interval_minutes: 5, probe_user_id: 42, targets: [{ group_id: 1, model: 'gpt-4o-mini' }] },
+    config: { version: 2, enabled: true, interval_minutes: 5, probe_user_id: 42, mark_results: true, targets: [{ group_id: 1, model: 'gpt-4o-mini' }] },
     active: true,
     intervals: [5, 10, 15, 30, 60],
     targets: [{ group_id: 1, group_name: 'Alpha', platform: 'openai', model: 'gpt-4o-mini', recent: [], last: null }],
@@ -93,6 +93,7 @@ describe('MonitorProbePanel', () => {
     expect(api.updateProbeConfig).toHaveBeenCalledWith(expect.objectContaining({
       version: 2,
       probe_user_id: 42,
+      mark_results: true,
       targets: [{ group_id: 1, model: 'gpt-4o-mini' }, { group_id: 2, model: 'claude-haiku-4' }],
     }))
     expect(toast.showSuccess).toHaveBeenCalled()
@@ -108,6 +109,17 @@ describe('MonitorProbePanel', () => {
     expect(api.runProbe).toHaveBeenCalledWith({ group_id: 1, model: 'gpt-4o-mini' })
     expect(toast.showWarning).toHaveBeenCalled()
     expect(api.getProbeStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('saves the plain display choice', async () => {
+    api.getProbeStatus.mockResolvedValue(status())
+    api.updateProbeConfig.mockImplementation(async (config: any) => ({ ...config, version: 3 }))
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.find('[data-testid="probe-mark-results"]').setValue(false)
+    await wrapper.find('[data-testid="probe-save"]').trigger('click')
+    await flushPromises()
+    expect(api.updateProbeConfig).toHaveBeenCalledWith(expect.objectContaining({ mark_results: false }))
   })
 
   it('explains why scheduled probes are not running', async () => {

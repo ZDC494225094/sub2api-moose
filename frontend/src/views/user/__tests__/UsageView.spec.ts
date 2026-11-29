@@ -116,10 +116,14 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-// The playground run-records tab follows the playground extension switch.
-const extensionState = vi.hoisted(() => ({ enabled: new Set<string>() }))
-vi.mock('@/extensions/store', () => ({
-  useExtensionStore: () => ({ enabled: (id: string) => extensionState.enabled.has(id) }),
+// Failed playground / canvas run rows open the run detail dialog.
+vi.mock('@/extensions/modules/playground/records/PlaygroundRunRecordDetail.vue', () => ({
+  __esModule: true,
+  default: {
+    name: 'RunDetailStub',
+    props: ['show', 'traceId'],
+    template: '<div data-testid="run-detail-stub" :data-show="String(show)" :data-id="traceId" />',
+  },
 }))
 
 const routeState = vi.hoisted(() => ({ query: {} as Record<string, string> }))
@@ -175,7 +179,6 @@ function mountUsageView() {
         UsageStatsCards: chartStub,
         UsageTable: { ...chartStub, props: ['columns'] },
         UserErrorRequestsTable: chartStub,
-        PlaygroundRunRecords: { template: '<div data-testid="playground-records-stub" />' },
         ModelDistributionChart: chartStub,
         GroupDistributionChart: chartStub,
         EndpointDistributionChart: chartStub,
@@ -187,7 +190,6 @@ function mountUsageView() {
 
 describe('user UsageView', () => {
   beforeEach(() => {
-    extensionState.enabled.clear()
     routeState.query = {}
     query.mockReset()
     getStats.mockReset()
@@ -416,8 +418,8 @@ describe('user UsageView', () => {
     expect(showSuccess).toHaveBeenCalled()
     expect(csvContent.startsWith('\uFEFF')).toBe(true)
     expect(csvContent.slice(1)).toBe([
-      'Time,API Key Name,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
-      '2026-03-08T00:00:00Z,demo-key,gpt-5.4,-,,203.0.113.10,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345',
+      'Time,API Key Name,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms),Call Source,Result,Failure',
+      '2026-03-08T00:00:00Z,demo-key,gpt-5.4,-,,203.0.113.10,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345,,success,',
     ].join('\n'))
     expect(csvContent).toContain('IP Address')
     expect(csvContent).toContain('203.0.113.10')
@@ -727,20 +729,103 @@ describe('UsageView subscription feature flag', () => {
     wrapper.unmount()
   })
 
-  it('opens the playground records tab from ?tab=playground when the extension is on', async () => {
-    extensionState.enabled.clear()
-    extensionState.enabled.add('playground')
-    routeState.query = { tab: 'playground' }
-    const wrapper = mountUsageView()
-    await flushPromises()
-    expect(wrapper.find('[data-testid="usage-tab-playground"]').classes()).toContain('tab-active')
+})
+
+describe('user UsageView call source', () => {
+  const failedRun = {
+    ...usageLog,
+    id: -1000000000000041,
+    request_id: 'run:run-a',
+    request_source: 'playground',
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    cache_creation_tokens: 0,
+    actual_cost: 0,
+    total_cost: 0,
+    run: {
+      trace_id: 41,
+      run_id: 'run-a',
+      mode: 'image',
+      status: 'failed',
+      failure_stage: 'upstream_submit',
+      upstream_state: 'reached',
+      error_message: 'upstream busy',
+      request_count: 1,
+    },
+  }
+
+  beforeEach(() => {
+    routeState.query = {}
+    query.mockReset().mockResolvedValue({ items: [failedRun], total: 1, pages: 1 })
+    getStats.mockClear()
+    getDashboardModels.mockClear()
+    getDashboardSnapshotV2.mockClear()
   })
 
-  it('hides the playground records tab when playground and canvas are off', async () => {
-    extensionState.enabled.clear()
-    routeState.query = { tab: 'playground' }
+  it('has no separate playground tab', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
     expect(wrapper.find('[data-testid="usage-tab-playground"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('usage.tabs.playground')
+  })
+
+  it('presets the call source filter from ?source=playground for the list, stats and charts', async () => {
+    routeState.query = { source: 'playground' }
+    mountUsageView()
+    await flushPromises()
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({ request_source: 'playground' }), expect.anything())
+    expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ request_source: 'playground' }))
+    expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ request_source: 'playground' }))
+  })
+
+  it('maps the legacy ?tab=playground link to the playground source and ignores unknown sources', async () => {
+    routeState.query = { tab: 'playground' }
+    mountUsageView()
+    await flushPromises()
+    expect(query.mock.calls[0][0]).toMatchObject({ request_source: 'playground' })
+
+    query.mockClear()
+    routeState.query = { source: 'nonsense' }
+    mountUsageView()
+    await flushPromises()
+    expect(query.mock.calls[0][0].request_source).toBeNull()
+  })
+
+  it('opens the run detail of a failed run row', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="run-detail-stub"]').exists()).toBe(false)
+    wrapper.findComponent(UsageTable).vm.$emit('runDetail', failedRun)
+    await flushPromises()
+    const detail = wrapper.find('[data-testid="run-detail-stub"]')
+    expect(detail.attributes('data-id')).toBe('41')
+    expect(detail.attributes('data-show')).toBe('true')
+  })
+
+  it('exports failed runs with their source, result and failure', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    let csvContent = ''
+    const OriginalBlob = globalThis.Blob
+    vi.stubGlobal('Blob', vi.fn((parts: BlobPart[], options?: BlobPropertyBag) => {
+      csvContent = parts.map((part) => String(part)).join('')
+      return new OriginalBlob(parts, options)
+    }))
+    const originalCreate = window.URL.createObjectURL
+    const originalRevoke = window.URL.revokeObjectURL
+    window.URL.createObjectURL = vi.fn(() => 'blob:usage-export') as typeof window.URL.createObjectURL
+    window.URL.revokeObjectURL = vi.fn(() => {}) as typeof window.URL.revokeObjectURL
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      await (wrapper.vm as any).exportToCSV()
+      const row = csvContent.split('\n')[1]
+      expect(row.endsWith(',playground,failed,upstream_submit / reached / upstream busy')).toBe(true)
+    } finally {
+      vi.stubGlobal('Blob', OriginalBlob)
+      window.URL.createObjectURL = originalCreate
+      window.URL.revokeObjectURL = originalRevoke
+      clickSpy.mockRestore()
+    }
   })
 })

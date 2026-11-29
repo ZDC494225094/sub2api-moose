@@ -128,9 +128,6 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
-// The usage page reads the extension switches for the playground records tab.
-vi.mock('@/extensions/store', () => ({ useExtensionStore: () => ({ enabled: () => false }) }))
-
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return {

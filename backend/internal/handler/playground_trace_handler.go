@@ -120,17 +120,41 @@ func (h *PlaygroundHandler) GetTrace(c *gin.Context) {
 	}
 	trace, err := h.runService.GetTrace(c.Request.Context(), subject.UserID, id)
 	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrPlaygroundTraceNotFound):
-			response.NotFound(c, "体验中心记录不存在")
-		case errors.Is(err, service.ErrPlaygroundTraceUnavailable):
-			response.Error(c, http.StatusServiceUnavailable, "体验中心记录暂不可用")
-		default:
-			response.InternalError(c, "读取体验中心记录失败")
-		}
+		writePlaygroundTraceError(c, err)
 		return
 	}
 	response.Success(c, trace)
+}
+
+// AdminGetTrace returns any user's run for the admin usage records.
+// GET /api/v1/admin/usage/runs/:id
+func (h *PlaygroundHandler) AdminGetTrace(c *gin.Context) {
+	if h.runService == nil {
+		response.InternalError(c, "Playground run service is not available")
+		return
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "Invalid id")
+		return
+	}
+	trace, err := h.runService.GetTraceAdmin(c.Request.Context(), id)
+	if err != nil {
+		writePlaygroundTraceError(c, err)
+		return
+	}
+	response.Success(c, trace)
+}
+
+func writePlaygroundTraceError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrPlaygroundTraceNotFound):
+		response.NotFound(c, "体验中心记录不存在")
+	case errors.Is(err, service.ErrPlaygroundTraceUnavailable):
+		response.Error(c, http.StatusServiceUnavailable, "体验中心记录暂不可用")
+	default:
+		response.InternalError(c, "读取体验中心记录失败")
+	}
 }
 
 func playgroundTraceEnum(c *gin.Context, name string, allowed map[string]bool, target *string) bool {
