@@ -250,6 +250,8 @@ export default {
     "audioSystemPrompt": "You are an audio creation assistant. Produce actionable scripts, voice direction, music mood, sound effects, and production guidance.",
     "generatingImages": "Generating images...",
     "imageGenerated": "Images generated",
+    "imageDownloading": "Images generated. Loading...",
+    "imageDownloadingProgress": "Loading images {progress}%",
     "generatingVideo": "Generating video...",
     "videoGenerated": "Video generated",
     "videoNotSupported": "Your browser does not support video playback",

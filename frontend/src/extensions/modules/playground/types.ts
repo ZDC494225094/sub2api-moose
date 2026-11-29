@@ -113,6 +113,12 @@ export interface PlaygroundMessage {
   favorite?: boolean
   videoDownloadProgress?: number | null
   videoRestoreUnavailable?: boolean
+  /** Download progress (0-100, null when the size is unknown) of generated images being saved locally. */
+  imageDownloadProgress?: number | null
+  /** Images the finished run returned; fewer stored locally means they are fetched again. */
+  imagesExpected?: number
+  /** The run is being resumed only to fetch images missing from local storage. */
+  imageRecovery?: boolean
   /** Run ledger diagnosis of a failed run (stage, upstream state, statuses). */
   diagnosis?: PlaygroundRunTraceSummary
 }

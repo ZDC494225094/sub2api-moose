@@ -21,7 +21,14 @@ export function videoBoardSizeLabel(message: PlaygroundMessage): string {
 }
 
 export function videoDownloadProgressPercent(message: PlaygroundMessage): number | null {
-  const progress = message.videoDownloadProgress
+  return clampDownloadPercent(message.videoDownloadProgress)
+}
+
+export function imageDownloadProgressPercent(message: PlaygroundMessage): number | null {
+  return clampDownloadPercent(message.imageDownloadProgress)
+}
+
+function clampDownloadPercent(progress: number | null | undefined): number | null {
   return typeof progress === 'number' && Number.isFinite(progress)
     ? Math.min(100, Math.max(0, progress))
     : null

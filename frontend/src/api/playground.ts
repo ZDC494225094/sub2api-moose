@@ -674,19 +674,37 @@ export async function getPlaygroundRun(id: string, signal?: AbortSignal): Promis
   return data
 }
 
-export async function getPlaygroundRunImage(id: string, index: number, signal?: AbortSignal): Promise<Blob> {
-  const { data } = await apiClient.get<Blob>(`/playground/runs/${encodeURIComponent(id)}/images/${index}`, {
-    responseType: 'blob',
-    timeout: 300000,
-    signal
-  })
-  return data
-}
-
 export interface PlaygroundDownloadProgress {
   loaded: number
   total?: number
   percent?: number
+}
+
+function playgroundDownloadProgressHandler(onProgress?: (progress: PlaygroundDownloadProgress) => void) {
+  if (!onProgress) return undefined
+  return (event: { loaded: number; total?: number }) => {
+    const total = typeof event.total === 'number' && event.total > 0 ? event.total : undefined
+    onProgress({
+      loaded: event.loaded,
+      total,
+      percent: total ? Math.min(100, Math.max(0, (event.loaded / total) * 100)) : undefined,
+    })
+  }
+}
+
+export async function getPlaygroundRunImage(
+  id: string,
+  index: number,
+  signal?: AbortSignal,
+  onProgress?: (progress: PlaygroundDownloadProgress) => void,
+): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(`/playground/runs/${encodeURIComponent(id)}/images/${index}`, {
+    responseType: 'blob',
+    timeout: 300000,
+    signal,
+    onDownloadProgress: playgroundDownloadProgressHandler(onProgress),
+  })
+  return data
 }
 
 export async function getPlaygroundRunVideo(
@@ -699,16 +717,7 @@ export async function getPlaygroundRunVideo(
     responseType: 'blob',
     timeout: 600000,
     signal,
-    onDownloadProgress: onProgress
-      ? (event) => {
-          const total = typeof event.total === 'number' && event.total > 0 ? event.total : undefined
-          onProgress({
-            loaded: event.loaded,
-            total,
-            percent: total ? Math.min(100, Math.max(0, (event.loaded / total) * 100)) : undefined,
-          })
-        }
-      : undefined,
+    onDownloadProgress: playgroundDownloadProgressHandler(onProgress),
   })
   return data
 }

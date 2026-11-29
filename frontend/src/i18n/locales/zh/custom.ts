@@ -250,6 +250,8 @@ export default {
     "audioSystemPrompt": "你是音频创作助手，请输出可执行的音频脚本、配音方向、音乐氛围、音效和制作建议。",
     "generatingImages": "正在生成图片...",
     "imageGenerated": "图片已生成",
+    "imageDownloading": "图片已生成，正在加载...",
+    "imageDownloadingProgress": "正在加载图片 {progress}%",
     "generatingVideo": "正在生成视频...",
     "videoGenerated": "视频已生成",
     "videoNotSupported": "您的浏览器不支持视频播放",

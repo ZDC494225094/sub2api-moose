@@ -18,6 +18,9 @@ export const PLAYGROUND_IMAGE_URL_PREFIX = 'playground-image://'
 export const PLAYGROUND_STATE_UPDATED_EVENT = 'sub2api:playground-state-updated'
 
 export const PLAYGROUND_PENDING_IMAGE_TTL_MS = 60 * 60 * 1000
+// The server keeps finished runs and their images for 6 h (PlaygroundRunService
+// ttl); images missing locally are fetched again inside this window.
+export const PLAYGROUND_RUN_RESULT_TTL_MS = 6 * 60 * 60 * 1000 - 10 * 60 * 1000
 
 export const PLAYGROUND_RUN_POLL_INTERVAL_MS = 900
 

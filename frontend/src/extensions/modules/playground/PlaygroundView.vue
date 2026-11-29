@@ -354,6 +354,26 @@
                         :show-link="false"
                         class="justify-center"
                       />
+                      <div
+                        v-if="task.message.imageDownloadProgress !== undefined"
+                        class="video-download-progress"
+                        data-testid="image-download-progress"
+                        role="progressbar"
+                        :aria-label="t('playground.imageDownloading')"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        :aria-valuenow="imageDownloadProgressPercent(task.message) ?? undefined"
+                      >
+                        <div class="video-download-progress-track">
+                          <span
+                            v-if="imageDownloadProgressPercent(task.message) !== null"
+                            class="video-download-progress-fill"
+                            :style="{ width: `${imageDownloadProgressPercent(task.message)}%` }"
+                          ></span>
+                          <span v-else class="video-download-progress-fill is-indeterminate"></span>
+                        </div>
+                        <span v-if="imageDownloadProgressPercent(task.message) !== null" class="video-download-progress-label">{{ Math.round(imageDownloadProgressPercent(task.message) || 0) }}%</span>
+                      </div>
                     </div>
 
                     <div class="image-board-card-overlay">
@@ -658,6 +678,26 @@
                     <span class="spinner h-3 w-3"></span>
                     {{ message.progress || t('playground.streaming') }}
                   </div>
+                  <div
+                        v-if="message.imageDownloadProgress !== undefined"
+                        class="video-download-progress mt-2"
+                        data-testid="image-download-progress"
+                        role="progressbar"
+                        :aria-label="t('playground.imageDownloading')"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        :aria-valuenow="imageDownloadProgressPercent(message) ?? undefined"
+                      >
+                        <div class="video-download-progress-track">
+                          <span
+                            v-if="imageDownloadProgressPercent(message) !== null"
+                            class="video-download-progress-fill"
+                            :style="{ width: `${imageDownloadProgressPercent(message)}%` }"
+                          ></span>
+                          <span v-else class="video-download-progress-fill is-indeterminate"></span>
+                        </div>
+                        <span v-if="imageDownloadProgressPercent(message) !== null" class="video-download-progress-label">{{ Math.round(imageDownloadProgressPercent(message) || 0) }}%</span>
+                      </div>
                   <RunDiagnosisStrip
                     v-if="message.error && message.diagnosis"
                     :diagnosis="message.diagnosis"
@@ -1676,6 +1716,26 @@
             <Icon v-else-if="imageBoardDetailTask.message.error" name="exclamationCircle" size="xl" class="mx-auto text-red-400" />
             <Icon v-else name="sparkles" size="xl" class="mx-auto text-slate-300 dark:text-dark-600" />
             <p class="mt-3 text-sm leading-6 text-slate-500 dark:text-dark-300">{{ imageBoardDetailTask.message.progress || imageBoardDetailTask.message.content || t('playground.generatingImages') }}</p>
+            <div
+                        v-if="imageBoardDetailTask.message.imageDownloadProgress !== undefined"
+                        class="video-download-progress mx-auto mt-4"
+                        data-testid="image-download-progress"
+                        role="progressbar"
+                        :aria-label="t('playground.imageDownloading')"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        :aria-valuenow="imageDownloadProgressPercent(imageBoardDetailTask.message) ?? undefined"
+                      >
+                        <div class="video-download-progress-track">
+                          <span
+                            v-if="imageDownloadProgressPercent(imageBoardDetailTask.message) !== null"
+                            class="video-download-progress-fill"
+                            :style="{ width: `${imageDownloadProgressPercent(imageBoardDetailTask.message)}%` }"
+                          ></span>
+                          <span v-else class="video-download-progress-fill is-indeterminate"></span>
+                        </div>
+                        <span v-if="imageDownloadProgressPercent(imageBoardDetailTask.message) !== null" class="video-download-progress-label">{{ Math.round(imageDownloadProgressPercent(imageBoardDetailTask.message) || 0) }}%</span>
+                      </div>
             <RunDiagnosisStrip
               v-if="imageBoardDetailTask.message.error && imageBoardDetailTask.message.diagnosis"
               :diagnosis="imageBoardDetailTask.message.diagnosis"
@@ -2037,6 +2097,7 @@ import type { ApiKey, GroupPlatform } from '@/types'
 
 import {
   imageBoardTaskDate,
+  imageDownloadProgressPercent,
   playVideoBoardPreview,
   primeVideoBoardPreview,
   stopVideoBoardPreview,
@@ -2113,6 +2174,7 @@ import {
   runVideoRestoreTasks,
   videoInputToReusableAttachment
 } from '@/extensions/modules/playground/lib/media'
+import { createImageDownloadTracker, needsRunImageRecovery } from '@/extensions/modules/playground/lib/imageResults'
 import {
   isHandledRunError,
   isTerminalPlaygroundRun,
@@ -2780,6 +2842,7 @@ function normalizeThread(thread: Partial<PlaygroundThread>): PlaygroundThread {
         return {
           ...message,
           pending: recoverablePendingRun || recoverablePendingImage,
+          imageDownloadProgress: undefined,
           platform: isGroupPlatform(message.platform) ? message.platform : platformForModel(message.model || ''),
           progress: recoverablePendingRun || recoverablePendingImage
             ? (message.progress || (message.imageConfig ? t('playground.generatingImages') : t('playground.streaming')))
@@ -3117,6 +3180,7 @@ function serializeMessageForPersistence(message: PlaygroundMessage): PlaygroundM
     })) || [],
     pending: recoverablePendingRun || recoverablePendingImage,
     raw: undefined,
+    imageDownloadProgress: undefined,
     progress: recoverablePendingRun || recoverablePendingImage
       ? (message.progress || (message.imageConfig ? t('playground.generatingImages') : t('playground.streaming')))
       : '',
@@ -5545,8 +5609,10 @@ async function finalizeUnrecoverablePlaygroundRun(thread: PlaygroundThread, mess
   clearScheduledRunRecovery(message.runId)
   message.pending = false
   message.progress = ''
+  message.imageDownloadProgress = undefined
   message.error = true
-  message.content = t('playground.requestInterrupted')
+  message.content = message.imageRecovery ? t('playground.imageCacheMissing') : t('playground.requestInterrupted')
+  message.imageRecovery = undefined
   thread.lastRunError = message.content
   thread.updatedAt = Date.now()
   if (message.imageConfig) {
@@ -5563,7 +5629,10 @@ async function preserveRecoverableRun(
 ) {
   message.pending = true
   message.error = false
-  message.progress = message.imageConfig ? t('playground.generatingImages') : t('playground.waiting')
+  message.imageDownloadProgress = undefined
+  message.progress = message.imageConfig
+    ? (message.imagesExpected ? t('playground.imageDownloading') : t('playground.generatingImages'))
+    : t('playground.waiting')
   thread.lastRunError = ''
   thread.updatedAt = Date.now()
   if (message.imageConfig) {
@@ -5801,14 +5870,23 @@ async function applyCompletedChatRun(
   await writePlaygroundStateNow()
 }
 
-async function hydratePlaygroundRunImages(run: PlaygroundRun, signal: AbortSignal): Promise<PlaygroundImageResult[]> {
-  return Promise.all((run.images || []).map(async (image, index) => {
+async function hydratePlaygroundRunImages(
+  run: PlaygroundRun,
+  signal: AbortSignal,
+  onProgress?: (percent: number | null) => void
+): Promise<PlaygroundImageResult[]> {
+  const sources = run.images || []
+  const tracker = createImageDownloadTracker(sources.length, onProgress)
+  return Promise.all(sources.map(async (image, index) => {
     const assetIndex = Number.isInteger(image.assetIndex) ? Number(image.assetIndex) : index
     let blob: Blob | null = null
     let lastError: unknown
     for (let attempt = 1; attempt <= PLAYGROUND_IMAGE_FETCH_MAX_ATTEMPTS; attempt += 1) {
       try {
-        blob = await getPlaygroundRunImage(run.id, assetIndex, signal)
+        tracker.reset(index)
+        blob = await getPlaygroundRunImage(run.id, assetIndex, signal, (progress) => {
+          tracker.update(index, progress.loaded, progress.total)
+        })
         break
       } catch (error) {
         if (signal.aborted) throw error
@@ -5834,9 +5912,11 @@ async function hydratePlaygroundRunImages(run: PlaygroundRun, signal: AbortSigna
     } catch (error) {
       throw markRecoverablePlaygroundError(error, t('playground.noImageReturned'))
     }
+    tracker.complete(index)
     return {
       url: dataUrl,
       revisedPrompt: image.revisedPrompt,
+      assetIndex,
       mimeType,
       width: image.width,
       height: image.height
@@ -5862,38 +5942,80 @@ async function applyCompletedImageRun(
     await persistCompletedImageMessage(thread, message)
     return
   }
-  clearScheduledRunRecovery(message.runId)
-  message.pending = false
-  message.progress = ''
+  // The run stays pending until its images are stored locally, so a reload or
+  // a failed download resumes the run and fetches them again from the server.
   message.error = false
   message.diagnosis = undefined
   message.durationMs = run.durationMs
-  message.content = t('playground.imageGenerated')
+  message.imagesExpected = run.images?.length || 0
+  message.progress = t('playground.imageDownloading')
+  message.imageDownloadProgress = null
   thread.updatedAt = Date.now()
-  syncThreadRunning(thread)
 
+  let images: PlaygroundImageResult[]
   try {
-    const images = await hydratePlaygroundRunImages(run, signal)
-    message.content = images.length > 0 ? t('playground.imageGenerated') : t('playground.noImageReturned')
-    message.images = images.map((image, index) => ({
-      ...image,
-      storageId: uid(`image-${message.id}-${index}`),
-      mimeType: image.mimeType || (image.url.startsWith('data:')
-        ? image.url.match(/^data:([^;,]+)/)?.[1]
-        : undefined)
-    }))
-    message.raw = undefined
-    try {
-      await persistMessageImagesToSelectedDirectory(message)
-    } catch (error) {
-      console.warn('Failed to persist generated images to selected directory:', error)
-    }
+    images = await hydratePlaygroundRunImages(run, signal, (percent) => {
+      message.imageDownloadProgress = percent
+      message.progress = percent === null
+        ? t('playground.imageDownloading')
+        : t('playground.imageDownloadingProgress', { progress: Math.round(percent) })
+    })
   } catch (error) {
+    message.imageDownloadProgress = undefined
+    if (signal.aborted || isRecoverablePlaygroundError(error)) throw error
+    clearScheduledRunRecovery(message.runId)
+    message.pending = false
+    message.progress = ''
     message.error = true
+    message.imageRecovery = undefined
     message.content = (error as Error)?.message || t('playground.noImageReturned')
     thread.lastRunError = message.content
+    syncThreadRunning(thread)
+    await persistCompletedImageMessage(thread, message)
+    return
+  }
+  clearScheduledRunRecovery(message.runId)
+  message.pending = false
+  message.progress = ''
+  message.imageDownloadProgress = undefined
+  message.imageRecovery = undefined
+  message.content = images.length > 0 ? t('playground.imageGenerated') : t('playground.noImageReturned')
+  message.images = images.map((image, index) => ({
+    ...image,
+    storageId: uid(`image-${message.id}-${index}`),
+    mimeType: image.mimeType || (image.url.startsWith('data:')
+      ? image.url.match(/^data:([^;,]+)/)?.[1]
+      : undefined)
+  }))
+  message.raw = undefined
+  thread.updatedAt = Date.now()
+  syncThreadRunning(thread)
+  try {
+    await persistMessageImagesToSelectedDirectory(message)
+  } catch (error) {
+    console.warn('Failed to persist generated images to selected directory:', error)
   }
   await persistCompletedImageMessage(thread, message)
+}
+
+// Finished image runs whose pictures never reached local storage (a reload
+// during the download, or a cleared cache) are fetched again while the server
+// still keeps the run.
+function recoverMissingRunImages() {
+  const now = Date.now()
+  const generated = t('playground.imageGenerated')
+  const cacheMissing = t('playground.imageCacheMissing')
+  for (const thread of threads.value) {
+    for (const message of thread.messages) {
+      if (!needsRunImageRecovery(message, now, generated, cacheMissing)) continue
+      message.pending = true
+      message.runStarted = true
+      message.error = false
+      message.imageRecovery = true
+      message.progress = t('playground.imageDownloading')
+      if (message.content === generated || message.content === cacheMissing) message.content = ''
+    }
+  }
 }
 
 async function resumePlaygroundRun(thread: PlaygroundThread, message: PlaygroundMessage) {
@@ -5945,8 +6067,12 @@ async function resumePlaygroundRun(thread: PlaygroundThread, message: Playground
     clearScheduledRunRecovery(message.runId)
     message.pending = false
     message.progress = ''
+    message.imageDownloadProgress = undefined
     message.error = true
-    message.content = (error as Error)?.message || t('playground.runFailed')
+    message.content = message.imageRecovery
+      ? t('playground.imageCacheMissing')
+      : (error as Error)?.message || t('playground.runFailed')
+    message.imageRecovery = undefined
     message.diagnosis = runDiagnosisFromError(error)
     thread.lastRunError = message.content
     thread.updatedAt = Date.now()
@@ -6564,6 +6690,8 @@ function stopRun() {
     }
     pendingMessage.pending = false
     pendingMessage.progress = ''
+    pendingMessage.imageDownloadProgress = undefined
+    pendingMessage.imageRecovery = undefined
     if (!pendingMessage.content) pendingMessage.content = t('playground.requestStopped')
   }
   syncThreadRunning(thread)
@@ -6936,6 +7064,7 @@ onMounted(async () => {
   await loadModels()
   selectDefaultModel()
   persistenceReady = true
+  recoverMissingRunImages()
   resumePendingPlaygroundRuns()
   await writePlaygroundStateNow()
   updateComposerSpacer()
