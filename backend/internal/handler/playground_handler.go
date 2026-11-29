@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"strconv"
@@ -140,16 +141,20 @@ func (h *PlaygroundHandler) StartCanvasRun(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
+	req.Trace = service.PlaygroundTraceMeta{Source: service.PlaygroundTraceSourceCanvas, GroupID: req.GroupID}
 	if !h.canvasModelAvailable(c.Request.Context(), subject.UserID, req.GroupID, req.Model) {
+		h.runService.RecordStartFailure(subject.UserID, req.PlaygroundRunRequest, service.PlaygroundStageValidation, errors.New("所选分组中没有可用的该模型"))
 		response.BadRequest(c, "Model is not available in the selected group")
 		return
 	}
 	managedKey, err := h.apiKeyService.GetOrCreateCanvasManagedKey(c.Request.Context(), subject.UserID, req.GroupID)
 	if err != nil {
+		h.runService.RecordStartFailure(subject.UserID, req.PlaygroundRunRequest, service.PlaygroundStageValidation, err)
 		response.ErrorFrom(c, err)
 		return
 	}
 	if req.Mode == "audio" && managedKey.Platform != service.PlatformGrok {
+		h.runService.RecordStartFailure(subject.UserID, req.PlaygroundRunRequest, service.PlaygroundStageValidation, errors.New("音频生成目前仅支持 Grok 分组"))
 		response.BadRequest(c, "Audio generation is currently available only for Grok groups")
 		return
 	}
@@ -210,6 +215,7 @@ func (h *PlaygroundHandler) StartRun(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
+	req.Trace = h.playgroundTraceMeta(c.Request.Context(), subject.UserID, req.APIKey)
 
 	run, err := h.runService.Start(subject.UserID, req, playgroundRequestBaseURL(c))
 	if err != nil {
@@ -217,6 +223,33 @@ func (h *PlaygroundHandler) StartRun(c *gin.Context) {
 		return
 	}
 	response.Accepted(c, run)
+}
+
+// playgroundTraceMeta links a run to the caller's own key and group. A key the
+// user only pasted (owned by someone else) stays unlinked: its usage belongs
+// to its owner and must not be joined into this user's records.
+func (h *PlaygroundHandler) playgroundTraceMeta(ctx context.Context, userID int64, rawKey string) service.PlaygroundTraceMeta {
+	meta := service.PlaygroundTraceMeta{Source: service.PlaygroundTraceSourcePlayground}
+	rawKey = strings.TrimSpace(rawKey)
+	if h.apiKeyService == nil || rawKey == "" {
+		return meta
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	key, err := h.apiKeyService.GetByKey(lookupCtx, rawKey)
+	if err != nil || key == nil || key.UserID != userID {
+		return meta
+	}
+	meta.APIKeyID = key.ID
+	if key.GroupID != nil {
+		meta.GroupID = *key.GroupID
+	}
+	if key.Group != nil && key.Group.Platform != "" {
+		meta.Platform = key.Group.Platform
+	} else if key.Platform != "" {
+		meta.Platform = key.Platform
+	}
+	return meta
 }
 
 func (h *PlaygroundHandler) GetRun(c *gin.Context) {

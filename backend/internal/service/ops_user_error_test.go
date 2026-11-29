@@ -182,3 +182,32 @@ func TestToUserErrorRequestDetail_Nil(t *testing.T) {
 		t.Errorf("expected nil for nil input, got %+v", out)
 	}
 }
+
+func TestUserErrorUpstreamState(t *testing.T) {
+	cases := map[string]string{
+		"upstream":     UpstreamStateReached,
+		"account_auth": UpstreamStateReached,
+		"network":      UpstreamStateNetwork,
+		"request":      UpstreamStateNotSent,
+		"auth":         UpstreamStateNotSent,
+		"routing":      UpstreamStateNotSent,
+		"internal":     UpstreamStateUnknown,
+		"":             UpstreamStateUnknown,
+	}
+	for phase, want := range cases {
+		if got := UserErrorUpstreamState(phase, nil); got != want {
+			t.Errorf("phase %q: got %s want %s", phase, got, want)
+		}
+	}
+	status := 429
+	if got := UserErrorUpstreamState("internal", &status); got != UpstreamStateReached {
+		t.Fatalf("upstream status must win: %s", got)
+	}
+	detail := ToUserErrorRequestDetail(&OpsErrorLogDetail{OpsErrorLog: OpsErrorLog{Phase: "internal"}, UpstreamStatusCode: &status})
+	if detail.UpstreamState != UpstreamStateReached {
+		t.Fatalf("detail state = %s", detail.UpstreamState)
+	}
+	if row := ToUserErrorRequest(&OpsErrorLog{Phase: "routing"}); row.UpstreamState != UpstreamStateNotSent {
+		t.Fatalf("list state = %s", row.UpstreamState)
+	}
+}

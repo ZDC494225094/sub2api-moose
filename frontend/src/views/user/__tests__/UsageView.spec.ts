@@ -116,6 +116,18 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
+// The playground run-records tab follows the playground extension switch.
+const extensionState = vi.hoisted(() => ({ enabled: new Set<string>() }))
+vi.mock('@/extensions/store', () => ({
+  useExtensionStore: () => ({ enabled: (id: string) => extensionState.enabled.has(id) }),
+}))
+
+const routeState = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+vi.mock('vue-router', async () => {
+  const actual = await vi.importActual<typeof import('vue-router')>('vue-router')
+  return { ...actual, useRoute: () => routeState }
+})
+
 const simpleStub = { template: '<div><slot /></div>' }
 const chartStub = { template: '<div />' }
 
@@ -163,6 +175,7 @@ function mountUsageView() {
         UsageStatsCards: chartStub,
         UsageTable: { ...chartStub, props: ['columns'] },
         UserErrorRequestsTable: chartStub,
+        PlaygroundRunRecords: { template: '<div data-testid="playground-records-stub" />' },
         ModelDistributionChart: chartStub,
         GroupDistributionChart: chartStub,
         EndpointDistributionChart: chartStub,
@@ -174,6 +187,8 @@ function mountUsageView() {
 
 describe('user UsageView', () => {
   beforeEach(() => {
+    extensionState.enabled.clear()
+    routeState.query = {}
     query.mockReset()
     getStats.mockReset()
     getDashboardModels.mockReset()
@@ -710,5 +725,22 @@ describe('UsageView subscription feature flag', () => {
     expect(billingTypeSelect(wrapper)).toBeUndefined()
     expect(wrapper.text()).not.toContain('Billing type')
     wrapper.unmount()
+  })
+
+  it('opens the playground records tab from ?tab=playground when the extension is on', async () => {
+    extensionState.enabled.clear()
+    extensionState.enabled.add('playground')
+    routeState.query = { tab: 'playground' }
+    const wrapper = mountUsageView()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="usage-tab-playground"]').classes()).toContain('tab-active')
+  })
+
+  it('hides the playground records tab when playground and canvas are off', async () => {
+    extensionState.enabled.clear()
+    routeState.query = { tab: 'playground' }
+    const wrapper = mountUsageView()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="usage-tab-playground"]').exists()).toBe(false)
   })
 })

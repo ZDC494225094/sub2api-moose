@@ -753,8 +753,12 @@
       "next_step": "Keep local test/build evidence separate from deployment and real PostgreSQL or provider acceptance."
     },
     {
-      "paths": ["docs/upstream-v0.2.23-merge.md"],
-      "owners": ["shared-infrastructure"],
+      "paths": [
+        "docs/upstream-v0.2.23-merge.md"
+      ],
+      "owners": [
+        "shared-infrastructure"
+      ],
       "kind": "compatibility",
       "evidence": "Pinned v0.2.23 source merge, native heap-test precedence, pricing and Codex boundaries, and migration inventory.",
       "next_step": "Distinguish local validation from database migration or real provider acceptance."
@@ -824,6 +828,28 @@
       "kind": "shared-host",
       "evidence": "User IP tracking: session_binding.go only gains ClientIPFromContext, a read-only helper that returns the validated client IP already stored in the SessionBinding context. userRepo.create uses it to fill users.registration_ip and touchUserLogin to fill users.last_used_ip (migration 254). Existing session binding fingerprint and revocation logic is unchanged.",
       "next_step": "On upstream merges keep ClientIPFromContext reading the same SessionBinding context value; if upstream renames that context, update the helper rather than adding a second IP source."
+    },
+    {
+      "paths": [
+        "backend/internal/handler/channel_monitor_v2_handler.go",
+        "backend/internal/handler/channel_monitor_v2_handler_test.go",
+        "backend/internal/handler/channel_monitor_v2_probe_handler.go",
+        "backend/internal/service/channel_monitor_v2.go",
+        "backend/internal/service/channel_monitor_v2_probe.go",
+        "backend/internal/service/channel_monitor_v2_probe_runner.go",
+        "backend/internal/service/channel_monitor_v2_probe_test.go",
+        "frontend/src/features/channel-monitor-v2/MonitorProbePanel.vue",
+        "frontend/src/features/channel-monitor-v2/RelayPulseMatrix.vue",
+        "frontend/src/features/channel-monitor-v2/__tests__/MonitorProbePanel.spec.ts",
+        "frontend/src/features/channel-monitor-v2/__tests__/RelayPulseMatrix.probe.spec.ts",
+        "frontend/src/features/channel-monitor-v2/__tests__/RelayPulseMatrix.spec.ts"
+      ],
+      "owners": [
+        "shared-infrastructure"
+      ],
+      "kind": "shared-host",
+      "evidence": "Channel monitor V2 active probe (主动检测): a separate low-token prober, unrelated to the V1 monitor. When a configured group x model had no traffic from other users within the probe interval, the leader-locked runner sends one streaming chat completion (prompt 'hi', max_tokens 1) through this server's own gateway with the probe account's managed key ([渠道探测] 分组 #id) and stores the outcome in channel_monitor_v2_probe_results (migration 258). Outcomes split into ok / fail / setup; setup (probe account balance, key, group access, model setup) never counts toward channel health and is hidden from users. The V2 read service only gains SetProbeOverlay plus optional probe fields on snapshot/model/matrix rows; passive aggregation SQL is unchanged, and the probe account is dropped from the user ranking. Admin routes /admin/channel-monitor-v2/probe* sit behind the existing feature guard.",
+      "next_step": "On upstream merges keep the four probe overlay call sites in ChannelMonitorV2Service (Snapshot, Models, Matrix, Users) and the optional `probe` JSON fields; if upstream changes matrix bucket alignment, keep channel_monitor_v2_probe_repo.go on the same date_bin origin and scope helpers."
     }
   ]
 }

@@ -881,6 +881,12 @@ func registerChannelMonitorV2Routes(admin *gin.RouterGroup, h *handler.Handlers,
 		{
 			config.GET("/config", h.ChannelMonitorV2.GetConfig)
 			config.PUT("/config", h.ChannelMonitorV2.UpdateConfig)
+			// Active probe (主动检测): configurable before switching to V2,
+			// like the V2 config itself; the scheduler only runs in V2 mode.
+			config.GET("/probe", h.ChannelMonitorV2.GetProbeStatus)
+			config.PUT("/probe/config", h.ChannelMonitorV2.UpdateProbeConfig)
+			config.POST("/probe/run", h.ChannelMonitorV2.RunProbe)
+			config.GET("/probe/group-models", h.ChannelMonitorV2.ProbeGroupModels)
 		}
 		reads := monitor.Group("")
 		reads.Use(modeV2Guard)

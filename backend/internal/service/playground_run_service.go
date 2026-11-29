@@ -46,7 +46,9 @@ const (
 )
 
 type PlaygroundRunRequest struct {
-	CanvasKey        *APIKey `json:"-"`
+	CanvasKey *APIKey `json:"-"`
+	// Trace carries ledger metadata resolved by the handler (never from JSON).
+	Trace            PlaygroundTraceMeta `json:"-"`
 	canvasCharge     *CanvasCharge
 	canvasToken      string
 	ID               string                     `json:"id"`
@@ -173,6 +175,8 @@ type PlaygroundRun struct {
 	UpdatedAt      time.Time            `json:"updatedAt"`
 	CompletedAt    *time.Time           `json:"completedAt,omitempty"`
 	DurationMs     int64                `json:"durationMs,omitempty"`
+	// Trace is the run ledger diagnosis, set when the run finishes.
+	Trace *PlaygroundRunTraceSummary `json:"trace,omitempty"`
 
 	cancel      context.CancelFunc
 	cancelCause context.CancelCauseFunc
@@ -181,6 +185,8 @@ type PlaygroundRun struct {
 
 type PlaygroundRunService struct {
 	canvasBilling        *CanvasBillingService
+	traces               *PlaygroundTraceRecorder
+	loopbackHeaders      func(http.Header)
 	stopBilling          chan struct{}
 	stopBillingOnce      sync.Once
 	mu                   sync.RWMutex
@@ -200,9 +206,13 @@ func NewPlaygroundRunService() *PlaygroundRunService {
 
 // ProvidePlaygroundRunService keeps completed Playground tasks available when a
 // browser refreshes or a subsequent request lands on a different API instance.
-func ProvidePlaygroundRunService(rdb *redis.Client, videoAssetRepo PlaygroundVideoAssetRepository, imageStorage *ImageStorageSettingService, billing *CanvasBillingService) *PlaygroundRunService {
+func ProvidePlaygroundRunService(rdb *redis.Client, videoAssetRepo PlaygroundVideoAssetRepository, imageStorage *ImageStorageSettingService, billing *CanvasBillingService, traceRepo PlaygroundTraceRepository) *PlaygroundRunService {
 	s := newPlaygroundRunService(rdb, videoAssetRepo)
 	s.canvasBilling = billing
+	if traceRepo != nil {
+		s.traces = NewPlaygroundTraceRecorder(traceRepo)
+		s.traces.Start()
+	}
 	if billing != nil {
 		s.stopBilling = make(chan struct{})
 		go s.recoverCanvasCharges()
@@ -228,6 +238,9 @@ func newPlaygroundRunService(rdb *redis.Client, videoAssetRepo PlaygroundVideoAs
 	}
 }
 
+// Start validates and launches a run. Rejections after the caller's identity
+// is known are written to the run ledger with the stage that refused them, so
+// they show up in the user's usage records as "not sent upstream".
 func (s *PlaygroundRunService) Start(userID int64, request PlaygroundRunRequest, baseURL string) (*PlaygroundRun, error) {
 	if s == nil {
 		return nil, errors.New("playground run service is not available")
@@ -239,46 +252,66 @@ func (s *PlaygroundRunService) Start(userID int64, request PlaygroundRunRequest,
 	if request.ID == "" {
 		request.ID = "run-" + uuid.NewString()
 	}
-	if len(request.ID) > 128 {
-		return nil, errors.New("run id is too long")
-	}
 	request.Mode = strings.TrimSpace(request.Mode)
+	request.Model = strings.TrimSpace(request.Model)
+	run, stage, err := s.start(userID, request, baseURL)
+	if err != nil && stage != "" {
+		s.traces.RecordStartFailure(userID, request, stage, err)
+	}
+	return run, err
+}
+
+// RecordStartFailure lets handlers ledger a run they rejected before Start
+// (model not available in the group, managed key provisioning, ...).
+func (s *PlaygroundRunService) RecordStartFailure(userID int64, request PlaygroundRunRequest, stage string, cause error) {
+	if s == nil {
+		return
+	}
+	request.ID = strings.TrimSpace(request.ID)
+	request.Mode = strings.TrimSpace(request.Mode)
+	request.Model = strings.TrimSpace(request.Model)
+	s.traces.RecordStartFailure(userID, request, stage, cause)
+}
+
+func (s *PlaygroundRunService) start(userID int64, request PlaygroundRunRequest, baseURL string) (*PlaygroundRun, string, error) {
+	if len(request.ID) > 128 {
+		return nil, "", errors.New("run id is too long")
+	}
 	if request.Mode != "chat" && request.Mode != "image" && request.Mode != "video" && request.Mode != "audio" {
-		return nil, errors.New("unsupported playground run mode")
+		return nil, "", errors.New("unsupported playground run mode")
 	}
 	request.APIKey = strings.TrimSpace(request.APIKey)
 	if request.APIKey == "" {
-		return nil, errors.New("api key is required")
+		return nil, PlaygroundStageValidation, errors.New("api key is required")
 	}
-	request.Model = strings.TrimSpace(request.Model)
 	if request.Model == "" {
-		return nil, errors.New("model is required")
+		return nil, PlaygroundStageValidation, errors.New("model is required")
 	}
 	if request.Mode == "video" {
 		if err := normalizePlaygroundVideoRequest(&request); err != nil {
-			return nil, err
+			return nil, PlaygroundStageValidation, err
 		}
 	}
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
-		return nil, errors.New("request base url is required")
+		return nil, PlaygroundStageValidation, errors.New("request base url is required")
 	}
 
 	if request.CanvasKey != nil {
 		if request.CanvasKey.UserID != userID {
-			return nil, ErrCanvasChargeUnavailable
+			return nil, PlaygroundStageBilling, ErrCanvasChargeUnavailable
 		}
 		reserveCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		charge, token, created, err := s.canvasBilling.reserve(reserveCtx, request.CanvasKey, request)
 		cancel()
 		if err != nil {
-			return nil, err
+			return nil, PlaygroundStageBilling, err
 		}
 		if !created {
 			if existing, ok := s.Get(userID, request.ID); ok {
-				return existing, nil
+				return existing, "", nil
 			}
-			return canvasRecoveredRun(charge), nil
+			return canvasRecoveredRun(charge), "", nil
 		}
 		request.canvasCharge, request.canvasToken = charge, token
 	}
@@ -291,7 +324,7 @@ func (s *PlaygroundRunService) Start(userID int64, request PlaygroundRunRequest,
 		if request.canvasCharge != nil {
 			_, _ = s.canvasBilling.finish(request.canvasCharge.ID, false)
 		}
-		return out, nil
+		return out, "", nil
 	}
 	s.mu.Unlock()
 
@@ -315,14 +348,14 @@ func (s *PlaygroundRunService) Start(userID int64, request PlaygroundRunRequest,
 			if _, settleErr := s.canvasBilling.finishWithDiagnostics(run.chargeID, false, CanvasRunDiagnostics{Phase: "task_persist", Error: message}); settleErr != nil {
 				log.Printf("canvas startup settlement pending run=%s: %s", request.ID, sanitizeCanvasRunError(settleErr.Error()))
 			}
-			return nil, fmt.Errorf("%s（任务 %s）", message, request.ID)
+			return nil, PlaygroundStageTaskPersist, fmt.Errorf("%s（任务 %s）", message, request.ID)
 		}
 		log.Printf("playground run persistence unavailable for user %d run %s: %v", userID, request.ID, err)
 	} else if !claimed {
 		if request.canvasCharge != nil {
 			_, _ = s.canvasBilling.finish(request.canvasCharge.ID, false)
 		}
-		return existing, nil
+		return existing, "", nil
 	}
 
 	s.mu.Lock()
@@ -332,7 +365,7 @@ func (s *PlaygroundRunService) Start(userID int64, request PlaygroundRunRequest,
 		if request.canvasCharge != nil {
 			_, _ = s.canvasBilling.finish(request.canvasCharge.ID, false)
 		}
-		return out, nil
+		return out, "", nil
 	}
 	// Canvas jobs can legitimately outlive a browser session or a fixed proxy
 	// timeout. Explicit cancellation, shutdown and billing lease loss stop them.
@@ -346,9 +379,11 @@ func (s *PlaygroundRunService) Start(userID int64, request PlaygroundRunRequest,
 	out := clonePlaygroundRunForClient(run)
 	s.mu.Unlock()
 
+	ctx = withPlaygroundLoopbackOrigin(ctx, baseURL)
+	ctx = withPlaygroundTrace(ctx, s.traces.Begin(userID, request))
 	go s.execute(ctx, key, request, baseURL)
 
-	return out, nil
+	return out, "", nil
 }
 
 func (s *PlaygroundRunService) Get(userID int64, id string) (*PlaygroundRun, bool) {
@@ -714,6 +749,7 @@ func (s *PlaygroundRunService) execute(ctx context.Context, key string, request 
 			run.CompletedAt = &completed
 			run.DurationMs = completed.Sub(started).Milliseconds()
 		})
+		s.finishRunTrace(ctx, key, err)
 		return
 	}
 
@@ -731,6 +767,38 @@ func (s *PlaygroundRunService) execute(ctx context.Context, key string, request 
 		run.UpdatedAt = completed
 		run.CompletedAt = &completed
 		run.DurationMs = completed.Sub(started).Milliseconds()
+	})
+	s.finishRunTrace(ctx, key, nil)
+}
+
+// finishRunTrace closes the run ledger with the run's final status (a user
+// cancel may have won the race against the producer) and attaches the
+// diagnosis to the run payload.
+func (s *PlaygroundRunService) finishRunTrace(ctx context.Context, key string, runErr error) {
+	handle := playgroundTraceFrom(ctx)
+	if handle == nil {
+		return
+	}
+	status := PlaygroundRunFailed
+	outputs := 0
+	s.mu.RLock()
+	if run := s.runs[key]; run != nil {
+		status = run.Status
+		outputs = len(run.Images) + len(run.Videos) + len(run.Audios)
+		if run.Mode == "chat" && strings.TrimSpace(run.Content) != "" {
+			outputs = 1
+		}
+	}
+	s.mu.RUnlock()
+	if status == PlaygroundRunCanceled && runErr == nil {
+		runErr = context.Canceled
+	}
+	if status != PlaygroundRunSucceeded && status != PlaygroundRunCanceled {
+		status = PlaygroundRunFailed
+	}
+	summary := handle.Finish(status, runErr, outputs)
+	s.update(key, func(run *PlaygroundRun) {
+		run.Trace = summary
 	})
 }
 
@@ -782,7 +850,7 @@ func (s *PlaygroundRunService) executeAudio(ctx context.Context, key string, req
 	}
 	httpRequest.Header.Set("Authorization", "Bearer "+request.APIKey)
 	httpRequest.Header.Set("Content-Type", "application/json")
-	response, err := s.httpClient.Do(httpRequest)
+	response, err := s.tracedDo(httpRequest, PlaygroundAttemptAudio)
 	if err != nil {
 		return nil, err
 	}
@@ -857,7 +925,7 @@ func (s *PlaygroundRunService) executeChat(ctx context.Context, key string, requ
 	req.Header.Set("Authorization", "Bearer "+request.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.tracedDo(req, PlaygroundAttemptChat)
 	if err != nil {
 		return nil, err
 	}
@@ -1545,7 +1613,7 @@ func (s *PlaygroundRunService) executePlaygroundVideoJSON(ctx context.Context, m
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.tracedDo(req, playgroundVideoAttemptKind(method))
 	if err != nil {
 		return nil, err
 	}
@@ -1938,7 +2006,7 @@ func (s *PlaygroundRunService) downloadPlaygroundAsset(ctx context.Context, asse
 	// Go 默认 UA（Go-http-client/1.1）并回一个没有正文的 403，这里补齐浏览器式请求头。
 	req.Header.Set("User-Agent", playgroundAssetUserAgent)
 	req.Header.Set("Accept", playgroundAssetAccept(assetKind))
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.tracedDo(req, PlaygroundAttemptAssetDownload)
 	if err != nil {
 		return nil, "", err
 	}
@@ -2101,7 +2169,7 @@ func (s *PlaygroundRunService) executeGeminiImageRequest(ctx context.Context, en
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.tracedDo(req, PlaygroundAttemptImage)
 	if err != nil {
 		return nil, err
 	}
@@ -2233,8 +2301,18 @@ func (s *PlaygroundRunService) executeParallelImageRequests(
 	}
 
 	allImages := make([]PlaygroundRunImage, 0, imageCount)
+	needsDownload := false
 	for _, result := range results {
 		allImages = append(allImages, result.images...)
+		for _, image := range result.images {
+			if len(image.data) == 0 {
+				needsDownload = true
+			}
+		}
+	}
+	if needsDownload {
+		// Downloading provider URLs is a separate failure point from generation.
+		s.setRunPhase(key, "result_store", "")
 	}
 	if err := s.materializePlaygroundImages(requestCtx, request, baseURL, allImages); err != nil {
 		return nil, err
@@ -2272,7 +2350,7 @@ func (s *PlaygroundRunService) executeImageRequest(
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.tracedDo(req, PlaygroundAttemptImage)
 	if err != nil {
 		return nil, err
 	}

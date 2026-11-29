@@ -95,6 +95,9 @@
               <Select v-model="errorFilter.status_code" :options="errorStatusOptions" @change="applyErrorFilters" />
             </div>
           </div>
+          <div v-else-if="activeTab === 'playground'" class="flex flex-1 items-center text-sm text-gray-500 dark:text-gray-400">
+            {{ t('playgroundRecords.tabIntro') }}
+          </div>
           <div v-else class="flex flex-1 flex-wrap items-end gap-4">
             <div class="w-full sm:w-auto sm:min-w-[220px]">
               <label class="input-label">{{ t('usage.apiKeyFilter') }}</label>
@@ -137,7 +140,7 @@
             <button type="button" @click="resetFilters" class="btn btn-secondary">
               {{ t('common.reset') }}
             </button>
-            <div class="relative" ref="columnDropdownRef">
+            <div v-if="activeTab !== 'playground'" class="relative" ref="columnDropdownRef">
               <button
                 type="button"
                 data-testid="usage-column-settings"
@@ -165,19 +168,28 @@
                 </button>
               </div>
             </div>
-            <button v-if="activeTab !== 'errors'" type="button" @click="exportToCSV" :disabled="exporting" class="btn btn-primary">
+            <button v-if="activeTab === 'usage'" type="button" @click="exportToCSV" :disabled="exporting" class="btn btn-primary">
               {{ exporting ? t('usage.exporting') : t('usage.exportCsv') }}
             </button>
           </div>
         </div>
       </div>
 
-      <div v-if="errorViewEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
+      <div v-if="errorViewEnabled || playgroundRecordsEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
         <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
           {{ t('usage.tabs.usage') }}
         </button>
-        <button class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
+        <button v-if="errorViewEnabled" class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
           {{ t('usage.tabs.errors') }}
+        </button>
+        <button
+          v-if="playgroundRecordsEnabled"
+          class="tab"
+          data-testid="usage-tab-playground"
+          :class="{ 'tab-active': activeTab === 'playground' }"
+          @click="activeTab = 'playground'"
+        >
+          {{ t('usage.tabs.playground') }}
         </button>
       </div>
 
@@ -205,6 +217,15 @@
         />
       </template>
 
+      <PlaygroundRunRecords
+        v-else-if="activeTab === 'playground' && playgroundRecordsEnabled"
+        ref="playgroundRecordsRef"
+        :start-date="startDate"
+        :end-date="endDate"
+        :api-keys="apiKeys"
+        :show-source-filter="canvasRecordsEnabled"
+      />
+
       <UserErrorRequestsTable
         v-else-if="errorViewEnabled"
         :rows="errorRows"
@@ -224,9 +245,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
+import { useExtensionStore } from '@/extensions/store'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -241,6 +264,8 @@ import EndpointDistributionChart from '@/components/charts/EndpointDistributionC
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
+// Playground / canvas run ledger (体验中心记录), owned by the playground extension.
+const PlaygroundRunRecords = defineAsyncComponent(() => import('@/extensions/modules/playground/records/PlaygroundRunRecords.vue'))
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { formatReasoningEffort } from '@/utils/format'
 import { getBillingModeLabel, getDisplayBillingMode } from '@/utils/billingMode'
@@ -262,6 +287,7 @@ import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const extensionStore = useExtensionStore()
 
 type DistributionMetric = 'tokens' | 'actual_cost'
 type EndpointSource = 'inbound' | 'upstream' | 'path'
@@ -360,8 +386,13 @@ const modelDistributionMetric = ref<DistributionMetric>('tokens')
 const groupDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionSource = ref<EndpointSource>('inbound')
-const activeTab = ref<'usage' | 'errors'>('usage')
+const activeTab = ref<'usage' | 'errors' | 'playground'>('usage')
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
+// Run records stay visible regardless of the error-request switch: they are
+// the user's own playground / canvas runs with sanitized diagnostics.
+const canvasRecordsEnabled = computed(() => extensionStore.enabled('infinite-canvas'))
+const playgroundRecordsEnabled = computed(() => extensionStore.enabled('playground') || canvasRecordsEnabled.value)
+const playgroundRecordsRef = ref<{ reload: () => Promise<void>; resetFilters: () => void } | null>(null)
 
 const filters = ref<UsageQueryParams>({
   start_date: startDate.value,
@@ -566,6 +597,7 @@ const refreshData = () => {
   void loadModelStats()
   void loadChartData()
   if (activeTab.value === 'errors') void loadErrors()
+  if (activeTab.value === 'playground') void playgroundRecordsRef.value?.reload()
 }
 
 const resetFilters = () => {
@@ -587,6 +619,7 @@ const resetFilters = () => {
     errorFilter.value = { model: '', category: '', api_key_id: null, status_code: null }
     applyErrorFilters()
   }
+  if (activeTab.value === 'playground') playgroundRecordsRef.value?.resetFilters()
 }
 
 const onDateRangeChange = (range: { startDate: string; endDate: string; preset: string | null }) => {
@@ -794,6 +827,7 @@ const errAllColumns = computed<Column[]>(() => [
   { key: 'type', label: t('usage.type') },
   { key: 'platform', label: t('usage.errors.platform') },
   { key: 'category', label: t('usage.errors.category') },
+  { key: 'upstream_state', label: t('usage.upstreamState.title') },
   { key: 'status', label: t('usage.errors.status') },
   { key: 'message', label: t('usage.errors.message') },
   { key: 'created_at', label: t('usage.errors.time') },
@@ -926,7 +960,20 @@ const switchToErrors = () => {
   if (errorRows.value.length === 0) void loadErrors()
 }
 
+// Deep links such as /usage?tab=playground (from a failed playground run).
+const route = useRoute()
+const applyTabFromRoute = () => {
+  const tab = route.query.tab
+  if (tab === 'playground' && playgroundRecordsEnabled.value) activeTab.value = 'playground'
+  else if (tab === 'errors' && errorViewEnabled.value) switchToErrors()
+}
+watch(() => route.query.tab, applyTabFromRoute)
+watch(playgroundRecordsEnabled, (enabled) => {
+  if (enabled && route.query.tab === 'playground') activeTab.value = 'playground'
+})
+
 onMounted(() => {
+  applyTabFromRoute()
   loadSavedColumns()
   loadSavedErrColumns()
   document.addEventListener('click', handleColumnClickOutside)

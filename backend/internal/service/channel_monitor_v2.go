@@ -206,14 +206,17 @@ type ChannelMonitorV2TrendPoint struct {
 	BucketStart time.Time              `json:"bucket_start"`
 	Metrics     ChannelMonitorV2Metric `json:"metrics"`
 	Health      ChannelMonitorV2Health `json:"health"`
+	// Probe summarises active-probe results in this bucket (主动检测).
+	Probe *ChannelMonitorV2ProbeSummary `json:"probe,omitempty"`
 }
 
 type ChannelMonitorV2Snapshot struct {
-	Config   ChannelMonitorV2Config       `json:"config"`
-	Coverage ChannelMonitorV2Coverage     `json:"coverage"`
-	Metrics  ChannelMonitorV2Metric       `json:"metrics"`
-	Health   ChannelMonitorV2Health       `json:"health"`
-	Trend    []ChannelMonitorV2TrendPoint `json:"trend"`
+	Config   ChannelMonitorV2Config        `json:"config"`
+	Coverage ChannelMonitorV2Coverage      `json:"coverage"`
+	Metrics  ChannelMonitorV2Metric        `json:"metrics"`
+	Health   ChannelMonitorV2Health        `json:"health"`
+	Trend    []ChannelMonitorV2TrendPoint  `json:"trend"`
+	Probe    *ChannelMonitorV2ProbeSummary `json:"probe,omitempty"`
 }
 
 type ChannelMonitorV2Dimension struct {
@@ -237,20 +240,22 @@ type ChannelMonitorV2Dimensions struct {
 }
 
 type ChannelMonitorV2ModelRow struct {
-	Platform string                 `json:"platform"`
-	Model    string                 `json:"model"`
-	Metrics  ChannelMonitorV2Metric `json:"metrics"`
-	Health   ChannelMonitorV2Health `json:"health"`
+	Platform string                        `json:"platform"`
+	Model    string                        `json:"model"`
+	Metrics  ChannelMonitorV2Metric        `json:"metrics"`
+	Health   ChannelMonitorV2Health        `json:"health"`
+	Probe    *ChannelMonitorV2ProbeSummary `json:"probe,omitempty"`
 }
 
 type ChannelMonitorV2MatrixRow struct {
-	Platform  string                       `json:"platform"`
-	GroupID   *int64                       `json:"group_id,omitempty"`
-	GroupName string                       `json:"group_name,omitempty"`
-	Model     string                       `json:"model,omitempty"`
-	Metrics   ChannelMonitorV2Metric       `json:"metrics"`
-	Health    ChannelMonitorV2Health       `json:"health"`
-	Buckets   []ChannelMonitorV2TrendPoint `json:"buckets"`
+	Platform  string                        `json:"platform"`
+	GroupID   *int64                        `json:"group_id,omitempty"`
+	GroupName string                        `json:"group_name,omitempty"`
+	Model     string                        `json:"model,omitempty"`
+	Metrics   ChannelMonitorV2Metric        `json:"metrics"`
+	Health    ChannelMonitorV2Health        `json:"health"`
+	Buckets   []ChannelMonitorV2TrendPoint  `json:"buckets"`
+	Probe     *ChannelMonitorV2ProbeSummary `json:"probe,omitempty"`
 }
 
 type ChannelMonitorV2Matrix struct {
@@ -378,6 +383,7 @@ func ChannelMonitorV2BootstrapProgress(now, coveredFrom time.Time, hasData bool)
 type ChannelMonitorV2Service struct {
 	repo     ChannelMonitorV2Repository
 	settings channelMonitorRuntimeReader
+	probe    channelMonitorV2ProbeOverlay
 	now      func() time.Time
 }
 
@@ -391,6 +397,14 @@ func (s *ChannelMonitorV2Service) SetRuntimeReader(r channelMonitorRuntimeReader
 		return
 	}
 	s.settings = r
+}
+
+// SetProbeOverlay attaches active-probe results to snapshot/models/matrix.
+func (s *ChannelMonitorV2Service) SetProbeOverlay(overlay channelMonitorV2ProbeOverlay) {
+	if s == nil {
+		return
+	}
+	s.probe = overlay
 }
 
 func (s *ChannelMonitorV2Service) hideThroughputForViewer(ctx context.Context, admin bool) bool {
@@ -493,6 +507,9 @@ func (s *ChannelMonitorV2Service) Snapshot(ctx context.Context, filter ChannelMo
 	if err != nil {
 		return nil, err
 	}
+	if s.probe != nil && snap != nil {
+		s.probe.OverlaySnapshot(ctx, filter, *cfg, snap, admin)
+	}
 	if !admin && snap != nil {
 		redactChannelMonitorV2Snapshot(snap, s.hideThroughputForViewer(ctx, admin))
 	}
@@ -507,6 +524,9 @@ func (s *ChannelMonitorV2Service) Models(ctx context.Context, filter ChannelMoni
 	list, err := s.repo.GetModels(ctx, filter, *cfg, admin)
 	if err != nil {
 		return nil, err
+	}
+	if s.probe != nil && list != nil {
+		s.probe.OverlayModels(ctx, filter, *cfg, list, admin)
 	}
 	if !admin && list != nil {
 		hideTP := s.hideThroughputForViewer(ctx, admin)
@@ -528,6 +548,9 @@ func (s *ChannelMonitorV2Service) Matrix(ctx context.Context, filter ChannelMoni
 	matrix, err := s.repo.GetMatrix(ctx, filter, *cfg, groupBy, admin)
 	if err != nil {
 		return nil, err
+	}
+	if s.probe != nil && matrix != nil {
+		s.probe.OverlayMatrix(ctx, filter, *cfg, matrix, admin)
 	}
 	if !admin && matrix != nil {
 		hideTP := s.hideThroughputForViewer(ctx, admin)
@@ -673,6 +696,10 @@ func (s *ChannelMonitorV2Service) Users(ctx context.Context, filter ChannelMonit
 	}
 	if result == nil {
 		result = &ChannelMonitorV2List[ChannelMonitorV2UserRow]{}
+	}
+	if s.probe != nil {
+		// Probe traffic is not user traffic: keep the probe account off the ranking.
+		result.Items = s.probe.ExcludeProbeUsers(ctx, result.Items)
 	}
 	selfIndex := -1
 	for i := range result.Items {

@@ -16,7 +16,7 @@ import (
 func TestCanvasDiagnosticsSurviveRefundAndRedisLoss(t *testing.T) {
 	r := &canvasRepoStub{}
 	billing, key := canvasTestBilling(r)
-	s := ProvidePlaygroundRunService(nil, nil, nil, billing)
+	s := ProvidePlaygroundRunService(nil, nil, nil, billing, nil)
 	defer s.Stop()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -55,7 +55,7 @@ func TestCanvasDiagnosticsRedisStartupFailure(t *testing.T) {
 	cache.Close()
 	r := &canvasRepoStub{}
 	billing, key := canvasTestBilling(r)
-	s := ProvidePlaygroundRunService(client, nil, nil, billing)
+	s := ProvidePlaygroundRunService(client, nil, nil, billing, nil)
 	defer s.Stop()
 	_, err := s.Start(7, PlaygroundRunRequest{CanvasKey: key, ID: "redis-failure", Mode: "video", Model: "video-model", APIKey: key.Key}, "http://127.0.0.1:1")
 	require.ErrorContains(t, err, "Redis")
@@ -69,7 +69,7 @@ func TestCanvasDiagnosticsRedisStartupFailure(t *testing.T) {
 func TestCanvasDiagnosticsBrokenStorageNeverSubmits(t *testing.T) {
 	r := &canvasRepoStub{}
 	billing, key := canvasTestBilling(r)
-	s := ProvidePlaygroundRunService(nil, nil, nil, billing)
+	s := ProvidePlaygroundRunService(nil, nil, nil, billing, nil)
 	defer s.Stop()
 	s.videoStorageResolver = func() (*ImageResultUploader, bool, error) {
 		return nil, false, errors.New("bucket configuration missing")

@@ -129,6 +129,21 @@ export interface PlaygroundVideoResult {
   localFileName?: string
 }
 
+/**
+ * Run ledger diagnosis attached by the backend when a run finishes: where it
+ * stopped and whether the request reached an upstream provider.
+ */
+export interface PlaygroundRunTraceSummary {
+  traceId?: number
+  stage?: string
+  failureStage?: string
+  upstreamState?: 'pending' | 'reached' | 'not_sent' | 'network' | 'unknown'
+  gatewayStatus?: number
+  upstreamStatus?: number
+  errorCategory?: string
+  requestCount?: number
+}
+
 export interface PlaygroundRun {
   id: string
   mode: 'chat' | 'image' | 'video' | 'audio'
@@ -143,6 +158,7 @@ export interface PlaygroundRun {
   updatedAt?: string
   completedAt?: string
   durationMs?: number
+  trace?: PlaygroundRunTraceSummary
 }
 
 function normalizeImageGenerationSize(size: string): string {

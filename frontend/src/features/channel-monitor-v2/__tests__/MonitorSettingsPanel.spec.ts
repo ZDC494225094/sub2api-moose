@@ -18,6 +18,8 @@ vi.mock('@/api/channelMonitorV2', () => ({
   MONITOR_ERROR_CATEGORIES: ['authentication', 'network'],
 }))
 vi.mock('@/api/admin', () => ({ adminAPI: { groups: { getAllIncludingInactive: mocks.groups } } }))
+// The active-probe card has its own spec; keep this one on the V2 settings form.
+vi.mock('../MonitorProbePanel.vue', () => ({ default: { name: 'MonitorProbePanel', template: '<div data-testid="probe-panel-stub" />' } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({
   cachedPublicSettings: { channel_monitor_enabled: true },
   showError: mocks.showError,

@@ -44,6 +44,14 @@
           </span>
         </template>
 
+        <template #cell-upstream_state="{ row }">
+          <span
+            class="inline-flex items-center whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ring-1 ring-inset"
+            :class="upstreamStateBadgeClass(row.upstream_state)"
+            :title="t(upstreamStateHintKey(row.upstream_state))"
+          >{{ t(upstreamStateLabelKey(row.upstream_state)) }}</span>
+        </template>
+
         <template #cell-category="{ row }">
           <span class="text-sm text-gray-900 dark:text-white">{{ t('usage.errors.categories.' + row.category) }}</span>
         </template>
@@ -130,6 +138,7 @@ import UserErrorDetailModal from '@/components/user/UserErrorDetailModal.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
 import { formatDateTime } from '@/utils/format'
+import { upstreamStateBadgeClass, upstreamStateHintKey, upstreamStateLabelKey } from '@/utils/usageUpstreamState'
 import {
   mapErrorSortKey,
   numericRequestTypeKind,
@@ -174,6 +183,7 @@ const allColumns = computed<Column[]>(() => [
   { key: 'type', label: t('usage.type') },
   { key: 'platform', label: t('usage.errors.platform') },
   { key: 'category', label: t('usage.errors.category') },
+  { key: 'upstream_state', label: t('usage.upstreamState.title') },
   { key: 'status', label: t('usage.errors.status'), sortable: true },
   { key: 'message', label: t('usage.errors.message') },
   { key: 'created_at', label: t('usage.errors.time'), sortable: true },

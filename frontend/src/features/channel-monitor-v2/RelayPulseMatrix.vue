@@ -57,8 +57,13 @@
             :class="showThroughput ? 'matrix-row--with-tps' : ''"
           >
             <div class="dimension-cell flex min-w-0 items-center gap-2 bg-white dark:bg-dark-800" :title="rowLabel(entry.row)">
-              <span :class="['status-dot', cellClass(entry.row.health, entry.row.metrics.request_count)]"></span>
+              <span :class="['status-dot', rowClass(entry.row)]"></span>
               <strong class="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">{{ rowLabel(entry.row) }}</strong>
+              <span
+                v-if="entry.row.probe && entry.row.probe.count > 0"
+                class="probe-badge shrink-0"
+                :title="probeSummaryLine(entry.row.probe)"
+              >{{ t('channelMonitorV2.probe.rowBadge') }}</span>
             </div>
             <strong class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300">
               {{ successRate(entry.row.metrics) }}
@@ -87,8 +92,9 @@
                 :key="slot.start"
                 class="pulse-cell relative rounded-sm border-0 p-0 outline-offset-1"
                 :class="[
-                  slot.bucket ? cellClass(slot.bucket.health, slot.bucket.metrics.request_count) : 'health-unknown',
+                  slot.bucket ? bucketClass(slot.bucket) : 'health-unknown',
                   slot.bucket ? 'has-data' : 'is-empty',
+                  slot.bucket && probePainted(slot.bucket) ? 'is-probe' : '',
                 ]"
                 tabindex="0"
                 role="img"
@@ -111,6 +117,7 @@
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(slot.bucket.metrics.error_rate) }) }}</span>
                     <span v-if="showThroughput" class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.rpmValue', { value: formatRate(slot.bucket.metrics.rpm) }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.durationValue', { value: latencyPrivacy(slot.bucket.metrics.duration) }) }}</span>
+                    <span v-if="slot.bucket.probe" class="pulse-tooltip-line">{{ probeSummaryLine(slot.bucket.probe) }}</span>
                   </template>
                   <template v-else>
                     <span class="pulse-tooltip-line pulse-tooltip-title">{{ formatBucketRange(slot.start) }}</span>
@@ -140,6 +147,9 @@
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score6"></i>{{ t('channelMonitorV2.matrix.warningLegend') }}</span>
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score2"></i>{{ t('channelMonitorV2.matrix.criticalLegend') }}</span>
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-unknown"></i>{{ t('channelMonitorV2.matrix.unknownLegend') }}</span>
+          <span class="inline-flex items-center gap-1.5" :title="t('channelMonitorV2.probe.legendHint')">
+            <i class="probe-legend-swatch health-score10"></i>{{ t('channelMonitorV2.probe.legend') }}
+          </span>
         </div>
       </div>
     </div>
@@ -174,6 +184,7 @@ import type {
   MonitorMatrixBucket,
   MonitorMatrixRow,
   MonitorMetric,
+  MonitorProbeSummary,
 } from '@/api/channelMonitorV2'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -347,6 +358,67 @@ function cellClass(health: MonitorHealth, requestCount: number): string {
   return healthScoreClass(health, props.healthMode, requestCount)
 }
 
+// Active probe (主动检测): when real traffic is too thin to score a cell, its
+// colour comes from probe results instead and the cell carries a dot marker.
+// Probes say nothing about cache rate or a TTFT budget, so those modes keep
+// the passive colour.
+function probeUsable(probe?: MonitorProbeSummary | null): probe is MonitorProbeSummary {
+  return Boolean(probe && probe.count > 0 && probe.status !== 'unknown' && (props.healthMode === 'overall' || props.healthMode === 'success'))
+}
+
+function probeStatusClass(status: MonitorProbeSummary['status']): string {
+  switch (status) {
+    case 'healthy':
+      return 'health-score10'
+    case 'warning':
+      return 'health-score5'
+    case 'critical':
+      return 'health-score1'
+    default:
+      return 'health-unknown'
+  }
+}
+
+function probePainted(bucket: MonitorMatrixBucket): boolean {
+  return probeUsable(bucket.probe) && cellClass(bucket.health, bucket.metrics.request_count) === 'health-unknown'
+}
+
+function bucketClass(bucket: MonitorMatrixBucket): string {
+  if (probePainted(bucket)) return probeStatusClass(bucket.probe!.status)
+  return cellClass(bucket.health, bucket.metrics.request_count)
+}
+
+function rowClass(row: MonitorMatrixRow): string {
+  const passive = cellClass(row.health, row.metrics.request_count)
+  if (passive === 'health-unknown' && probeUsable(row.probe)) return probeStatusClass(row.probe.status)
+  return passive
+}
+
+function probeSummaryLine(probe: MonitorProbeSummary): string {
+  return t('channelMonitorV2.probe.cellTitle', { count: probe.count, success: probe.success, failure: probe.failure })
+}
+
+function probeTooltipLines(probe: MonitorProbeSummary): string[] {
+  const lines = [probeSummaryLine(probe)]
+  if (probe.avg_ttft_ms != null || probe.avg_duration_ms != null) {
+    lines.push(
+      t('channelMonitorV2.probe.cellLatency', {
+        ttft: probe.avg_ttft_ms != null ? formatMs(Math.round(probe.avg_ttft_ms)) : '-',
+        duration: probe.avg_duration_ms != null ? formatMs(Math.round(probe.avg_duration_ms)) : '-',
+      }),
+    )
+  }
+  if (probe.last_at && probe.last_outcome) {
+    lines.push(
+      t('channelMonitorV2.probe.cellLast', {
+        time: formatAxisTime(probe.last_at),
+        outcome: t('channelMonitorV2.probe.outcomes.' + probe.last_outcome),
+      }),
+    )
+  }
+  return lines
+}
+
 function rowLabel(row: MonitorMatrixRow): string {
   const parts = [row.platform]
   if (row.group_name || row.group_id) parts.push(row.group_name || `#${row.group_id}`)
@@ -396,6 +468,9 @@ function bucketTooltipLines(bucket: MonitorMatrixBucket): string[] {
     lines.push(t('channelMonitorV2.metrics.rpmValue', { value: formatRate(metrics.rpm) }))
   }
   lines.push(t('channelMonitorV2.metrics.durationValue', { value: latencyPrivacy(metrics.duration) }))
+  if (bucket.probe && bucket.probe.count > 0) {
+    lines.push(...probeTooltipLines(bucket.probe))
+  }
   return lines
 }
 function emptyTooltipLines(start: string): string[] {
@@ -545,6 +620,50 @@ function formatBucketRange(value: string) {
 }
 .pulse-cell.has-data {
   cursor: help;
+}
+/* Cell coloured by the active probe: a small centre dot tells it apart. */
+.pulse-cell.is-probe::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 4px;
+  width: 4px;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.92);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.probe-legend-swatch {
+  position: relative;
+  display: inline-block;
+  height: 0.75rem;
+  width: 0.5rem;
+  border-radius: 2px;
+}
+.probe-legend-swatch::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 3px;
+  width: 3px;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.92);
+  transform: translate(-50%, -50%);
+}
+.probe-badge {
+  border-radius: 9999px;
+  background: rgb(14 165 233 / 0.12);
+  padding: 0 0.375rem;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.1rem;
+  color: rgb(3 105 161);
+}
+:global(.dark) .probe-badge {
+  background: rgb(56 189 248 / 0.15);
+  color: rgb(125 211 252);
 }
 .pulse-cell.is-empty {
   opacity: 0.55;

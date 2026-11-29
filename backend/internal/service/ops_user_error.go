@@ -26,6 +26,26 @@ type UserErrorRequest struct {
 	RequestType     *int16    `json:"request_type,omitempty"`
 	Stream          bool      `json:"stream"`
 	UserAgent       string    `json:"user_agent,omitempty"`
+	// UpstreamState says whether the failed request reached an upstream
+	// provider: reached | network | not_sent | unknown (see UpstreamState*).
+	UpstreamState string `json:"upstream_state"`
+}
+
+// UserErrorUpstreamState derives the upstream state of an error row from its
+// standardized phase. upstreamStatus (detail only) is authoritative when set.
+func UserErrorUpstreamState(phase string, upstreamStatus *int) string {
+	if upstreamStatus != nil && *upstreamStatus > 0 {
+		return UpstreamStateReached
+	}
+	switch phase {
+	case "upstream", "account_auth":
+		return UpstreamStateReached
+	case "network":
+		return UpstreamStateNetwork
+	case "request", "auth", "routing":
+		return UpstreamStateNotSent
+	}
+	return UpstreamStateUnknown
 }
 
 // UserErrorRequestList 是用户错误请求分页结果。
@@ -118,6 +138,7 @@ func ToUserErrorRequest(e *OpsErrorLog) *UserErrorRequest {
 		RequestType:     e.RequestType,
 		Stream:          e.Stream,
 		UserAgent:       e.UserAgent,
+		UpstreamState:   UserErrorUpstreamState(e.Phase, nil),
 	}
 }
 
@@ -136,6 +157,7 @@ func ToUserErrorRequestDetail(e *OpsErrorLogDetail) *UserErrorRequestDetail {
 		return nil
 	}
 	base := ToUserErrorRequest(&e.OpsErrorLog)
+	base.UpstreamState = UserErrorUpstreamState(e.Phase, e.UpstreamStatusCode)
 	return &UserErrorRequestDetail{
 		UserErrorRequest:   *base,
 		ErrorBody:          e.ErrorBody,

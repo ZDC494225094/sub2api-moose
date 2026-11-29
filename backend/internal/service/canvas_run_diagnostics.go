@@ -113,6 +113,7 @@ func (s *PlaygroundRunService) setRunPhase(key, phase, upstreamTaskID string) {
 		chargeID = run.chargeID
 		diagnostic = CanvasRunDiagnostics{Phase: run.Phase, UpstreamTaskID: run.UpstreamTaskID}
 	})
+	s.traces.stageFor(key, phase, upstreamTaskID)
 	if err := s.writeCanvasDiagnostics(chargeID, diagnostic); err != nil {
 		log.Printf("canvas diagnostics write failed run=%s phase=%s: %s", key, phase, sanitizeCanvasRunError(err.Error()))
 	}

@@ -15,6 +15,7 @@ func (s *PlaygroundRunService) Stop() {
 		if s.stopBilling != nil {
 			close(s.stopBilling)
 		}
+		s.traces.Stop()
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 		for _, r := range s.runs {

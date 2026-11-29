@@ -124,7 +124,7 @@ func TestCanvasStartPrechargesBeforeUpstreamAndRefundsFailure(t *testing.T) {
 		t.Run(map[bool]string{true: "upstream_failure", false: "upstream_success"}[fail], func(t *testing.T) {
 			r := &canvasRepoStub{}
 			billing, key := canvasTestBilling(r)
-			s := ProvidePlaygroundRunService(nil, nil, nil, billing)
+			s := ProvidePlaygroundRunService(nil, nil, nil, billing, nil)
 			defer s.Stop()
 			reached := make(chan struct{})
 			release := make(chan struct{})
@@ -180,7 +180,7 @@ func TestCanvasStartPrechargesBeforeUpstreamAndRefundsFailure(t *testing.T) {
 func TestCanvasInsufficientFundsDoNotDispatch(t *testing.T) {
 	r := &canvasRepoStub{reserveErr: ErrInsufficientBalance}
 	billing, key := canvasTestBilling(r)
-	s := ProvidePlaygroundRunService(nil, nil, nil, billing)
+	s := ProvidePlaygroundRunService(nil, nil, nil, billing, nil)
 	defer s.Stop()
 	_, err := s.Start(7, PlaygroundRunRequest{CanvasKey: key, ID: "run", Mode: "image", APIKey: key.Key, Model: "gpt-image-2"}, "http://127.0.0.1:1")
 	require.ErrorIs(t, err, ErrInsufficientBalance)

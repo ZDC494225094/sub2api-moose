@@ -348,6 +348,12 @@
                       <p class="text-xs leading-5" :class="task.message.error ? 'text-red-600 dark:text-red-300' : 'text-slate-500 dark:text-dark-300'">
                         {{ task.message.progress || task.message.content || t('playground.generatingImages') }}
                       </p>
+                      <RunDiagnosisStrip
+                        v-if="task.message.error && task.message.diagnosis"
+                        :diagnosis="task.message.diagnosis"
+                        :show-link="false"
+                        class="justify-center"
+                      />
                     </div>
 
                     <div class="image-board-card-overlay">
@@ -501,6 +507,12 @@
                     <p :class="task.message.error ? 'text-red-500 dark:text-red-300' : ''">
                       {{ task.message.progress || task.message.content || t('playground.generatingVideo') }}
                     </p>
+                    <RunDiagnosisStrip
+                      v-if="task.message.error && task.message.diagnosis"
+                      :diagnosis="task.message.diagnosis"
+                      :show-link="false"
+                      class="justify-center"
+                    />
                     <div
                       v-if="task.message.videoDownloadProgress !== undefined"
                       class="video-download-progress"
@@ -646,6 +658,11 @@
                     <span class="spinner h-3 w-3"></span>
                     {{ message.progress || t('playground.streaming') }}
                   </div>
+                  <RunDiagnosisStrip
+                    v-if="message.error && message.diagnosis"
+                    :diagnosis="message.diagnosis"
+                    class="mt-2"
+                  />
 
                   <div v-if="message.attachments?.length" class="mt-3 flex flex-wrap gap-2">
                     <button
@@ -1659,6 +1676,11 @@
             <Icon v-else-if="imageBoardDetailTask.message.error" name="exclamationCircle" size="xl" class="mx-auto text-red-400" />
             <Icon v-else name="sparkles" size="xl" class="mx-auto text-slate-300 dark:text-dark-600" />
             <p class="mt-3 text-sm leading-6 text-slate-500 dark:text-dark-300">{{ imageBoardDetailTask.message.progress || imageBoardDetailTask.message.content || t('playground.generatingImages') }}</p>
+            <RunDiagnosisStrip
+              v-if="imageBoardDetailTask.message.error && imageBoardDetailTask.message.diagnosis"
+              :diagnosis="imageBoardDetailTask.message.diagnosis"
+              class="mt-3 justify-center"
+            />
           </div>
         </div>
 
@@ -1777,6 +1799,12 @@
             <p class="mt-4 text-sm leading-6" :class="videoBoardDetailTask.message.error ? 'text-red-300' : 'text-slate-300'">
               {{ videoBoardDetailTask.message.progress || videoBoardDetailTask.message.content || t('playground.generatingVideo') }}
             </p>
+            <RunDiagnosisStrip
+              v-if="videoBoardDetailTask.message.error && videoBoardDetailTask.message.diagnosis"
+              :diagnosis="videoBoardDetailTask.message.diagnosis"
+              tone="dark"
+              class="mt-3 justify-center"
+            />
             <div
               v-if="videoBoardDetailTask.message.videoDownloadProgress !== undefined"
               class="video-download-progress mt-4"
@@ -1862,152 +1890,7 @@
       </section>
     </div>
 
-    <div v-if="doodleEditor" class="fixed inset-0 z-[80] flex items-center justify-center bg-black/60" :class="doodleEditorFullscreen ? 'p-0' : 'p-2 sm:p-4'" @click.self="closeDoodleEditor()">
-      <section
-        class="flex w-full flex-col overflow-hidden bg-white shadow-2xl dark:bg-dark-900"
-        :class="doodleEditorFullscreen ? 'h-[100dvh] max-w-none rounded-none border-0' : 'h-[min(92vh,900px)] max-w-6xl rounded-lg border border-slate-200 dark:border-dark-700'"
-        :aria-busy="doodleSaving"
-      >
-        <header class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-dark-700">
-          <div class="min-w-0">
-            <h2 class="text-sm font-semibold text-slate-900 dark:text-white">{{ t('playground.doodleEditor') }}</h2>
-            <p class="mt-0.5 truncate text-xs text-slate-500 dark:text-dark-400">{{ doodleEditor.name }}</p>
-          </div>
-          <div class="flex items-center gap-1">
-            <button
-              type="button"
-              class="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-wait disabled:opacity-50 dark:text-dark-300 dark:hover:bg-dark-800 dark:hover:text-white"
-              :title="doodleEditorFullscreen ? t('playground.doodleExitFullscreen') : t('playground.doodleEnterFullscreen')"
-              :aria-label="doodleEditorFullscreen ? t('playground.doodleExitFullscreen') : t('playground.doodleEnterFullscreen')"
-              :aria-pressed="doodleEditorFullscreen"
-              :disabled="doodleSaving"
-              @click="toggleDoodleEditorFullscreen"
-            >
-              <Icon :name="doodleEditorFullscreen ? 'shrink' : 'expand'" size="md" />
-            </button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-wait disabled:opacity-50 dark:text-dark-300 dark:hover:bg-dark-800 dark:hover:text-white" :title="t('common.close')" :disabled="doodleSaving" @click="closeDoodleEditor()">
-              <Icon name="x" size="md" />
-            </button>
-          </div>
-        </header>
-
-        <div class="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-dark-700">
-          <div class="inline-flex overflow-hidden rounded-lg border border-slate-200 dark:border-dark-700">
-            <button type="button" class="doodle-tool-button" :class="doodleTool === 'brush' ? 'is-active' : ''" :title="t('playground.doodleBrush')" :disabled="doodleSaving" @click="doodleTool = 'brush'">
-              <Icon name="edit" size="sm" />
-            </button>
-            <button type="button" class="doodle-tool-button" :class="doodleTool === 'eraser' ? 'is-active' : ''" :title="t('playground.doodleEraser')" :disabled="doodleSaving" @click="doodleTool = 'eraser'">
-              <Icon name="eraser" size="sm" />
-            </button>
-            <button type="button" class="doodle-tool-button" :class="doodleTool === 'sticker' ? 'is-active' : ''" :title="t('playground.doodleStickers')" :disabled="doodleSaving" @click="toggleDoodleStickerPanel">
-              <Icon name="sparkles" size="sm" />
-            </button>
-            <button type="button" class="doodle-tool-button" :class="doodleTool === 'pan' ? 'is-active' : ''" :title="t('playground.doodlePan')" :disabled="doodleSaving" @click="doodleTool = 'pan'">
-              <Icon name="move" size="sm" />
-            </button>
-          </div>
-
-          <div class="flex items-center gap-1.5" :aria-label="t('playground.doodleColor')">
-            <button
-              v-for="color in doodleColors"
-              :key="color"
-              type="button"
-              class="h-6 w-6 rounded-full border-2 shadow-sm transition hover:scale-110 disabled:cursor-wait disabled:opacity-50"
-              :class="doodleColor === color ? 'border-sky-500 ring-2 ring-sky-200 dark:ring-sky-900' : 'border-white dark:border-dark-600'"
-              :style="{ backgroundColor: color }"
-              :title="color"
-              :aria-label="color"
-              :aria-pressed="doodleColor === color"
-              :disabled="doodleSaving"
-              @click="selectDoodleColor(color)"
-            ></button>
-          </div>
-
-          <label class="flex min-w-[150px] flex-1 items-center gap-2 text-xs font-medium text-slate-500 dark:text-dark-300">
-            <span class="shrink-0">{{ t('playground.doodleSize') }}</span>
-            <input v-model.number="doodleBrushSize" type="range" min="2" max="48" step="1" class="min-w-[80px] flex-1 accent-sky-500 disabled:cursor-wait disabled:opacity-50" :disabled="doodleSaving">
-            <span class="w-7 text-right tabular-nums">{{ doodleBrushSize }}</span>
-          </label>
-
-          <label class="flex min-w-[160px] flex-1 items-center gap-2 text-xs font-medium text-slate-500 dark:text-dark-300">
-            <span class="shrink-0">{{ t('playground.doodleOpacity') }}</span>
-            <input v-model.number="doodleBrushOpacity" type="range" min="0.1" max="1" step="0.05" class="min-w-[80px] flex-1 accent-sky-500 disabled:cursor-wait disabled:opacity-50" :disabled="doodleSaving || doodleTool === 'eraser' || doodleTool === 'sticker'">
-            <span class="w-9 text-right tabular-nums">{{ Math.round(doodleBrushOpacity * 100) }}%</span>
-          </label>
-
-          <div class="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 dark:border-dark-700" :aria-label="t('playground.doodleZoom')">
-            <button type="button" class="doodle-tool-button" :title="t('playground.doodleZoomOut')" :disabled="doodleSaving || doodleZoom <= 0.02" @click="adjustDoodleZoom(-0.25)">
-              <Icon name="minus" size="sm" />
-            </button>
-            <span class="min-w-12 px-1 text-center text-xs font-medium tabular-nums text-slate-500 dark:text-dark-300">{{ Math.round(doodleZoom * 100) }}%</span>
-            <button type="button" class="doodle-tool-button" :title="t('playground.doodleZoomIn')" :disabled="doodleSaving" @click="adjustDoodleZoom(0.25)">
-              <Icon name="plus" size="sm" />
-            </button>
-          </div>
-
-          <div class="ml-auto flex items-center gap-1">
-            <button type="button" class="doodle-action-button" :disabled="doodleSaving || doodleStrokes.length === 0" :title="t('playground.doodleUndo')" @click="undoDoodleStroke">
-              <Icon name="undo" size="sm" />
-            </button>
-            <button type="button" class="doodle-action-button" :disabled="doodleSaving || doodleRedoStrokes.length === 0" :title="t('playground.doodleRedo')" @click="redoDoodleStroke">
-              <Icon name="redo" size="sm" />
-            </button>
-            <button type="button" class="doodle-action-button hover:!text-red-500" :disabled="doodleSaving || doodleStrokes.length === 0" :title="t('playground.doodleClear')" @click="clearDoodleStrokes">
-              <Icon name="trash" size="sm" />
-            </button>
-            <button type="button" class="doodle-action-button hover:!text-red-500" :disabled="doodleSaving || !selectedDoodleStickerId" :title="t('playground.doodleDeleteSticker')" @click="deleteSelectedDoodleSticker">
-              <Icon name="x" size="sm" />
-            </button>
-          </div>
-        </div>
-
-        <div v-if="doodleStickerPanelOpen" class="doodle-sticker-panel border-b border-slate-200 px-3 py-2 dark:border-dark-700">
-          <p class="mb-1.5 text-xs font-medium text-slate-500 dark:text-dark-300">{{ t('playground.doodleStickers') }}</p>
-          <div class="flex flex-wrap gap-1">
-            <button
-              v-for="sticker in doodleStickers"
-              :key="sticker"
-              type="button"
-              class="doodle-sticker-button"
-              :class="doodleSelectedSticker === sticker ? 'is-active' : ''"
-              :title="sticker"
-              :aria-label="sticker"
-              :aria-pressed="doodleSelectedSticker === sticker"
-              :disabled="doodleSaving"
-              @click="selectDoodleSticker(sticker)"
-            >
-              {{ sticker }}
-            </button>
-          </div>
-        </div>
-
-        <div ref="doodleCanvasViewport" class="doodle-canvas-stage relative min-h-0 flex-1 touch-none overflow-hidden p-3 sm:p-5">
-          <canvas
-            ref="doodleCanvas"
-            class="pointer-events-auto absolute left-1/2 top-1/2 block max-w-none touch-none rounded border border-slate-300 bg-white shadow-sm will-change-transform dark:border-dark-600"
-            :class="[doodleCanvasPanning ? 'transition-none' : 'transition-transform duration-100', doodleSaving ? 'pointer-events-none cursor-wait' : doodleCanvasCursorClass]"
-            :style="{ width: `${doodleCanvasBaseSize.width}px`, height: `${doodleCanvasBaseSize.height}px`, transform: `translate(calc(-50% + ${doodlePanX}px), calc(-50% + ${doodlePanY}px)) scale(${doodleZoom})` }"
-            :aria-label="t('playground.doodleCanvas')"
-            @pointerdown="handleDoodlePointerDown"
-            @pointermove="handleDoodlePointerMove"
-            @pointerup="handleDoodlePointerUp"
-            @pointercancel="handleDoodlePointerUp"
-            @wheel.prevent="handleDoodleCanvasWheel"
-            @dblclick="fitDoodleCanvas"
-          ></canvas>
-        </div>
-
-        <footer class="flex justify-end gap-2 border-t border-slate-200 px-4 py-3 dark:border-dark-700">
-          <button type="button" class="h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-wait disabled:opacity-50 dark:border-dark-700 dark:text-dark-200 dark:hover:bg-dark-800" :disabled="doodleSaving" @click="closeDoodleEditor()">
-            {{ t('common.cancel') }}
-          </button>
-          <button type="button" class="inline-flex h-10 items-center gap-2 rounded-lg bg-sky-500 px-4 text-sm font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-60" :disabled="doodleSaving" @click="saveDoodleAttachment">
-            <Icon :name="doodleSaving ? 'refresh' : 'check'" size="sm" :class="doodleSaving ? 'animate-spin' : ''" />
-            {{ t('playground.doodleApply') }}
-          </button>
-        </footer>
-      </section>
-    </div>
+    <DoodleEditorDialog ref="doodleDialog" :commit="commitDoodleAttachment" />
 
     <div
       v-if="imagePreview"
@@ -2116,31 +1999,33 @@ import {
   type PlaygroundChatMessage,
   type PlaygroundImageInput,
   type PlaygroundImageResult,
-  type PlaygroundVideoInput,
   type PlaygroundVideoResult,
   type PlaygroundModel,
   type PlaygroundRun,
   type PlaygroundRunRequest
 } from '@/api/playground'
+import RunDiagnosisStrip from '@/extensions/modules/playground/components/RunDiagnosisStrip.vue'
+import DoodleEditorDialog, { type DoodleSaveResult } from '@/extensions/modules/playground/components/DoodleEditorDialog.vue'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
-import { formatDateOnly, formatRelativeTime, formatTime } from '@/utils/format'
 import { platformIconClass, platformLabel } from '@/utils/platformColors'
 import {
   buildImageBoardTasksFromThreads,
   buildVideoBoardTasksFromThreads,
-  imageBoardRectsIntersect,
-  type ImageBoardThreadTask,
-  type VideoBoardThreadTask
+  imageBoardRectsIntersect
 } from '@/utils/playgroundBoardTools'
-import { firstActualImageSize, firstImageDescription, gptImage2SizeFor, isGptImage2Model, mapClientPointToCanvas, wrapGalleryIndex } from '@/utils/playgroundImageTools'
+import {
+  firstActualImageSize,
+  firstImageDescription,
+  gptImage2SizeFor,
+  isGptImage2Model,
+  wrapGalleryIndex
+} from '@/utils/playgroundImageTools'
 import { toCloneablePlaygroundState } from '@/utils/playgroundPersistence'
 import {
   normalizePlaygroundVideoDuration,
-  playgroundVideoModelKind,
   playgroundVideoModelRule,
-  validateGeminiOmniPrompt,
-  type PlaygroundVideoResolution
+  validateGeminiOmniPrompt
 } from '@/utils/playgroundVideoModelRules'
 import {
   isRecoverablePlaygroundError,
@@ -2150,303 +2035,141 @@ import {
 } from '@/utils/playgroundRunTools'
 import type { ApiKey, GroupPlatform } from '@/types'
 
-type PlaygroundMode = 'chat' | 'image' | 'video' | 'audio'
-type MessageRole = 'user' | 'assistant'
-type AttachmentKind = 'image' | 'video' | 'text' | 'file'
-type PlaygroundVideoFrameRole = 'first' | 'last' | 'reference'
-type IconName = InstanceType<typeof Icon>['$props']['name']
-type ImageSizeMode = 'auto' | 'ratio' | 'custom'
-type ImageResolution = '1K' | '2K' | '4K'
-type VideoResolution = PlaygroundVideoResolution
-type ImagePromptStyle = 'auto' | 'photo' | 'illustration' | 'anime' | 'cinematic' | 'product' | 'poster' | 'watercolor' | 'pixel'
-type DoodleDrawingTool = 'brush' | 'eraser'
-type DoodleTool = DoodleDrawingTool | 'sticker' | 'pan'
-type ImageWorkspaceMode = 'chat' | 'board'
-type BoardColumnCount = 3 | 4 | 5
-type ComposerPanel = 'model' | 'image' | 'video'
-type PlaygroundKeySource = 'saved' | 'manual'
-type PlaygroundRestorableRunRequest = Omit<PlaygroundRunRequest, 'apiKey'>
-
-interface PlaygroundKeyState {
-  selectedKeyId: string
-  keySourceMode: PlaygroundKeySource
-  manualApiKey: string
-}
-
-interface DoodlePoint {
-  x: number
-  y: number
-}
-
-interface DoodleStroke {
-  kind: 'stroke'
-  tool: DoodleDrawingTool
-  color: string
-  size: number
-  opacity: number
-  points: DoodlePoint[]
-}
-
-interface DoodleSticker {
-  kind: 'sticker'
-  id: string
-  emoji: string
-  size: number
-  point: DoodlePoint
-}
-
-type DoodleOperation = DoodleStroke | DoodleSticker
-
-interface DoodleEditorState {
-  attachmentId: string
-  name: string
-  naturalWidth: number
-  naturalHeight: number
-}
-
-interface PlaygroundAttachment {
-  id: string
-  name: string
-  type: string
-  size: number
-  kind: AttachmentKind
-  dataUrl?: string
-  chatDataUrl?: string
-  storageId?: string
-  thumbnailUrl?: string
-  durationSeconds?: number
-  videoFrameRole?: PlaygroundVideoFrameRole
-  text?: string
-}
-
-interface PlaygroundMessage {
-  id: string
-  role: MessageRole
-  content: string
-  createdAt: number
-  model?: string
-  platform?: GroupPlatform
-  attachments?: PlaygroundAttachment[]
-  images?: PlaygroundStoredImageResult[]
-  videos?: PlaygroundVideoResult[]
-  imageConfig?: PlaygroundImageConfig
-  videoConfig?: PlaygroundVideoConfig
-  raw?: unknown
-  pending?: boolean
-  progress?: string
-  runId?: string
-  runStarted?: boolean
-  runKeyId?: string
-  runRequest?: PlaygroundRestorableRunRequest
-  durationMs?: number
-  error?: boolean
-  favorite?: boolean
-  videoDownloadProgress?: number | null
-  videoRestoreUnavailable?: boolean
-}
-
-interface PlaygroundPersistedPayload {
-  version: number
-  savedAt: number
-  activeThreadId: string
-  mode: PlaygroundMode
-  selectedKeyId: string
-  keySourceMode?: PlaygroundKeySource
-  manualApiKey?: string
-  keySelectionsByMode?: Partial<Record<PlaygroundMode, PlaygroundKeyState>>
-  selectedModel: string
-  selectedModelsByMode?: Partial<Record<PlaygroundMode, string>>
-  systemPrompt: string
-  temperature: number
-  topP: number
-  maxTokens: number | null
-  presencePenalty: number
-  frequencyPenalty: number
-  imageSizeMode: ImageSizeMode
-  imageResolution: ImageResolution
-  imageRatio: string
-  customImageWidth: number
-  customImageHeight: number
-  imageQuality: string
-  imageCount: number
-  outputFormat: string
-  imagePromptStyle: ImagePromptStyle
-  imageWorkspaceMode?: ImageWorkspaceMode
-  imageBoardColumns?: BoardColumnCount
-  videoBoardColumns?: BoardColumnCount
-  videoDuration?: number
-  videoResolution?: VideoResolution
-  videoAspectRatio?: string
-  promptOptimizerKeyId?: string
-  promptOptimizerModel: string
-  showComposerConfig: boolean
-  composerInputHeight: number
-  composerInputHeightCustomized?: boolean
-  threads: PlaygroundThread[]
-}
-
-interface PlaygroundThread {
-  id: string
-  mode: PlaygroundMode
-  title: string
-  messages: PlaygroundMessage[]
-  createdAt: number
-  updatedAt: number
-  draftPrompt: string
-  pendingAttachments: PlaygroundAttachment[]
-  lastPrompt: string
-  running?: boolean
-  lastRunError?: string
-  unreadCount?: number
-}
-
-type PlaygroundImageBoardTask = ImageBoardThreadTask<PlaygroundMessage, PlaygroundThread>
-type PlaygroundVideoBoardTask = VideoBoardThreadTask<PlaygroundMessage, PlaygroundThread>
-
-interface ImageBoardSelection {
-  startX: number
-  startY: number
-  currentX: number
-  currentY: number
-}
-
-interface ImageBoardSelectionState {
-  pointerId: number
-  taskId: string | null
-  additive: boolean
-  initialSelectedIds: Set<string>
-  startX: number
-  startY: number
-  didDrag: boolean
-}
-
-interface PlaygroundRunContext {
-  mode: PlaygroundMode
-  keyId: string
-  apiKey: string
-  model: string
-  platform?: GroupPlatform
-  temperature: number
-  topP: number
-  maxTokens: number | null
-  presencePenalty: number
-  frequencyPenalty: number
-  imageSize: string
-  imageCount: number
-  imageQuality: string
-  outputFormat: string
-  videoDuration: number
-  videoResolution: VideoResolution
-  videoAspectRatio: string
-}
-
-interface PlaygroundImageConfig {
-  sizeMode: ImageSizeMode
-  resolution: ImageResolution
-  ratio: string
-  customWidth: number
-  customHeight: number
-  size: string
-  quality: string
-  outputFormat: string
-  count: number
-}
-
-interface PlaygroundVideoConfig {
-  duration: number
-  resolution: VideoResolution
-  aspectRatio: string
-  firstFrame?: boolean
-  lastFrame?: boolean
-}
-
-interface PlaygroundStoredImageResult extends PlaygroundImageResult {
-  storageId?: string
-  mimeType?: string
-  thumbnailUrl?: string
-}
-
-interface PlaygroundPersistedImage {
-  id: string
-  blob?: Blob
-  thumbnailBlob?: Blob
-  url?: string
-  mimeType?: string
-  revisedPrompt?: string
-  savedAt: number
-}
-
-interface PlaygroundFileSystemWritable {
-  write(data: Blob): Promise<void>
-  close(): Promise<void>
-}
-
-interface PlaygroundFileSystemFileHandle {
-  getFile(): Promise<File>
-  createWritable(): Promise<PlaygroundFileSystemWritable>
-}
-
-type PlaygroundPermissionState = 'granted' | 'denied' | 'prompt'
-
-interface PlaygroundFileSystemDirectoryHandle {
-  readonly name: string
-  getFileHandle(name: string, options?: { create?: boolean }): Promise<PlaygroundFileSystemFileHandle>
-  queryPermission?(options?: { mode: 'readwrite' }): Promise<PlaygroundPermissionState>
-  requestPermission?(options?: { mode: 'readwrite' }): Promise<PlaygroundPermissionState>
-}
-
-type PlaygroundDirectoryPermission = PlaygroundPermissionState | 'unsupported'
-
-interface PlaygroundImagePersistBatch {
-  records: PlaygroundPersistedImage[]
-  applyThumbnails: () => void
-}
-
-interface PlaygroundAttachmentPersistBatch {
-  records: PlaygroundPersistedImage[]
-  persistedIds: string[]
-  applyThumbnails: () => void
-  markPersisted: () => void
-}
-
-interface PlaygroundRunHandle {
-  controller: AbortController
-  mode: PlaygroundMode
-  threadId: string
-  runId?: string
-}
-
-interface PlaygroundConversationExportImage {
-  id: string
-  dataUrl?: string
-  url?: string
-  mimeType?: string
-  revisedPrompt?: string
-  width?: number
-  height?: number
-}
-
-interface PlaygroundConversationExportPayload {
-  type: 'sub2api-playground-conversations'
-  version: number
-  exportedAt: number
-  mode: PlaygroundMode
-  threads: PlaygroundThread[]
-  images?: PlaygroundConversationExportImage[]
-}
-
-interface PlaygroundImagePreview {
-  url: string
-  title: string
-  downloadName: string
-  mimeType: string
-  revisedPrompt?: string
-  messageId: string
-  index: number
-  total: number
-  ownsObjectUrl?: boolean
-}
-
+import {
+  imageBoardTaskDate,
+  playVideoBoardPreview,
+  primeVideoBoardPreview,
+  stopVideoBoardPreview,
+  toggleImageBoardTaskFavorite,
+  videoBoardSizeLabel,
+  videoDownloadProgressPercent
+} from '@/extensions/modules/playground/lib/board'
+import {
+  GPT_IMAGE_2_MAX_DIMENSION,
+  PLAYGROUND_COMPOSER_MIN_HEIGHT,
+  PLAYGROUND_DB_NAME,
+  PLAYGROUND_DB_VERSION,
+  PLAYGROUND_HANDLE_STORE,
+  PLAYGROUND_IMAGE_FETCH_MAX_ATTEMPTS,
+  PLAYGROUND_IMAGE_STORE,
+  PLAYGROUND_IMAGE_URL_PREFIX,
+  PLAYGROUND_RUN_NOT_FOUND_MAX_ATTEMPTS,
+  PLAYGROUND_RUN_POLL_INTERVAL_MS,
+  PLAYGROUND_RUN_POLL_MAX_MS,
+  PLAYGROUND_RUN_RECOVERY_BASE_MS,
+  PLAYGROUND_RUN_RECOVERY_MAX_ATTEMPTS,
+  PLAYGROUND_RUN_RECOVERY_MAX_MS,
+  PLAYGROUND_RUN_START_MAX_ATTEMPTS,
+  PLAYGROUND_STATE_STORE,
+  PLAYGROUND_STATE_UPDATED_EVENT,
+  PLAYGROUND_STORAGE_VERSION,
+  boardColumnOptions,
+  imageBoardPageSize,
+  imageResolutionOptions,
+  outputFormatSegmentOptions
+} from '@/extensions/modules/playground/lib/constants'
+import {
+  ensureClipboardImageName,
+  imageBoardBatchFileName,
+  imageFileExtension,
+  imageLocalFileName,
+  imagePreviewDownloadName,
+  triggerPlaygroundBlobDownload,
+  videoDownloadName,
+  videoLocalFileName
+} from '@/extensions/modules/playground/lib/files'
+import {
+  clampComposerInputHeight,
+  handleComposerDragOver,
+  isAudioModel,
+  isGroupPlatform,
+  isPlaygroundMode,
+  isRecord,
+  modeIcon,
+  optionPlatform,
+  stripPromptOptimizerFences,
+  uid
+} from '@/extensions/modules/playground/lib/helpers'
+import {
+  attachmentChatImageUrl,
+  attachmentPreviewUrl,
+  blobToDataURL,
+  buildImageEditInputs,
+  buildVideoReferenceInput,
+  calculateImageSize,
+  clampImageDimension,
+  createChatImageBlob,
+  createChatImageDataURL,
+  createImageThumbnailBlob,
+  dataURLToBlob,
+  formatImageGenerationDuration,
+  imageInputToReusableAttachment,
+  isImageModel,
+  isImagePromptStyle,
+  isRecoverablePendingImageMessage,
+  isVideoModel,
+  normalizeImageDataURLHeader,
+  normalizeImageMimeType,
+  runVideoRestoreTasks,
+  videoInputToReusableAttachment
+} from '@/extensions/modules/playground/lib/media'
+import {
+  isHandledRunError,
+  isTerminalPlaygroundRun,
+  markRunErrorHandled,
+  playgroundRequestStatus,
+  runDiagnosisFromError,
+  sleep,
+  stripRunAPIKey
+} from '@/extensions/modules/playground/lib/runs'
+import {
+  ensureAttachmentStorageId,
+  serializeAttachmentForPersistence,
+  storedImageIdFromURL,
+  storedImagePlaceholder,
+  stripAttachmentDataForLocalStorage,
+  stripRunRequestImageDataForLocalStorage
+} from '@/extensions/modules/playground/lib/storage'
+import {
+  cloneThreadForTransfer,
+  formatMessageTime,
+  formatThreadDate
+} from '@/extensions/modules/playground/lib/threads'
+import type {
+  BoardColumnCount,
+  ComposerPanel,
+  IconName,
+  ImageBoardSelection,
+  ImageBoardSelectionState,
+  ImagePromptStyle,
+  ImageResolution,
+  ImageSizeMode,
+  ImageWorkspaceMode,
+  PlaygroundAttachment,
+  PlaygroundAttachmentPersistBatch,
+  PlaygroundConversationExportImage,
+  PlaygroundConversationExportPayload,
+  PlaygroundDirectoryPermission,
+  PlaygroundFileSystemDirectoryHandle,
+  PlaygroundImageBoardTask,
+  PlaygroundImageConfig,
+  PlaygroundImagePersistBatch,
+  PlaygroundImagePreview,
+  PlaygroundKeySource,
+  PlaygroundKeyState,
+  PlaygroundMessage,
+  PlaygroundMode,
+  PlaygroundPermissionState,
+  PlaygroundPersistedImage,
+  PlaygroundPersistedPayload,
+  PlaygroundRunContext,
+  PlaygroundRunHandle,
+  PlaygroundStoredImageResult,
+  PlaygroundThread,
+  PlaygroundVideoBoardTask,
+  PlaygroundVideoFrameRole,
+  VideoResolution
+} from '@/extensions/modules/playground/types'
 const { t } = useI18n()
 const router = useRouter()
 const appStore = useAppStore()
@@ -2528,6 +2251,7 @@ const threads = ref<PlaygroundThread[]>([])
 const activeThreadId = ref('')
 const historySearch = ref('')
 const mobileHistoryOpen = ref(false)
+const doodleDialog = ref<InstanceType<typeof DoodleEditorDialog> | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const videoFrameInput = ref<HTMLInputElement | null>(null)
 const composerTextarea = ref<HTMLTextAreaElement | null>(null)
@@ -2564,30 +2288,6 @@ const imagePreviewNaturalHeight = ref(0)
 const imagePreviewViewportWidth = ref(0)
 const imagePreviewViewportHeight = ref(0)
 const suppressNextImagePreviewBackdropClick = ref(false)
-const doodleEditor = ref<DoodleEditorState | null>(null)
-const doodleEditorFullscreen = ref(false)
-const doodleCanvas = ref<HTMLCanvasElement | null>(null)
-const doodleCanvasViewport = ref<HTMLElement | null>(null)
-const doodleTool = ref<DoodleTool>('brush')
-const doodleCanvasPanning = ref(false)
-const doodleCtrlPanning = ref(false)
-const doodleStickerResizing = ref(false)
-const doodleColor = ref('#ef4444')
-const doodleBrushSize = ref(12)
-const doodleBrushOpacity = ref(0.5)
-const doodleZoom = ref(1)
-const doodlePanX = ref(0)
-const doodlePanY = ref(0)
-const doodleCanvasWidth = ref(0)
-const doodleCanvasHeight = ref(0)
-const doodleCanvasViewportWidth = ref(0)
-const doodleCanvasViewportHeight = ref(0)
-const doodleStickerPanelOpen = ref(false)
-const doodleSelectedSticker = ref('😀')
-const selectedDoodleStickerId = ref<string | null>(null)
-const doodleStrokes = ref<DoodleOperation[]>([])
-const doodleRedoStrokes = ref<DoodleOperation[]>([])
-const doodleSaving = ref(false)
 let modelAbortController: AbortController | null = null
 let manualKeyModelLoadTimer: number | undefined
 let promptOptimizerModelAbortController: AbortController | null = null
@@ -2606,17 +2306,9 @@ let persistenceReady = false
 let playgroundViewMounted = false
 let composerResizeObserver: ResizeObserver | null = null
 let imagePreviewResizeObserver: ResizeObserver | null = null
-let doodleResizeObserver: ResizeObserver | null = null
 let composerDragDepth = 0
 let imagePreviewDragState: { pointerId: number; startX: number; startY: number; panX: number; panY: number } | null = null
 let imagePreviewLoadToken = 0
-let doodleSourceImage: HTMLImageElement | null = null
-let doodleOverlayCanvas: HTMLCanvasElement | null = null
-let doodlePointerId: number | null = null
-let doodleStickerDragState: { pointerId: number; stickerId: string; offsetX: number; offsetY: number } | null = null
-let doodleStickerResizeState: { pointerId: number; stickerId: string; startSize: number; startDistance: number } | null = null
-let doodleCanvasPanState: { pointerId: number; startX: number; startY: number; panX: number; panY: number } | null = null
-let doodleRenderFrame: number | null = null
 let composerInputResizeState: { pointerId: number; startY: number; height: number } | null = null
 let imageBoardSelectionState: ImageBoardSelectionState | null = null
 let suppressImageBoardCardClickUntil = 0
@@ -2625,40 +2317,7 @@ const imageObjectURLs = new Set<string>()
 const persistedAttachmentStorageIds = new Set<string>()
 const attachmentThumbnailBlobCache = new Map<string, Blob>()
 
-const PLAYGROUND_STORAGE_VERSION = 1
-const PLAYGROUND_DB_NAME = 'sub2api-playground'
-const PLAYGROUND_DB_VERSION = 3
-const PLAYGROUND_STATE_STORE = 'states'
-const PLAYGROUND_IMAGE_STORE = 'images'
-const PLAYGROUND_HANDLE_STORE = 'handles'
-const PLAYGROUND_IMAGE_URL_PREFIX = 'playground-image://'
-const PLAYGROUND_STATE_UPDATED_EVENT = 'sub2api:playground-state-updated'
-const PLAYGROUND_PENDING_IMAGE_TTL_MS = 60 * 60 * 1000
-const PLAYGROUND_RUN_POLL_INTERVAL_MS = 900
-const PLAYGROUND_RUN_POLL_MAX_MS = 45 * 60 * 1000
-const PLAYGROUND_RUN_START_MAX_ATTEMPTS = 6
-const PLAYGROUND_RUN_NOT_FOUND_MAX_ATTEMPTS = 10
-const PLAYGROUND_IMAGE_FETCH_MAX_ATTEMPTS = 6
-const PLAYGROUND_VIDEO_RESTORE_CONCURRENCY = 3
-const PLAYGROUND_RUN_RECOVERY_BASE_MS = 5000
-const PLAYGROUND_RUN_RECOVERY_MAX_MS = 60000
-const PLAYGROUND_RUN_RECOVERY_MAX_ATTEMPTS = 3
-const PLAYGROUND_CHAT_IMAGE_MAX_BYTES = 3.5 * 1024 * 1024
-const PLAYGROUND_CHAT_IMAGE_EDGE_STEPS = [1568, 1280, 1024, 768]
-const PLAYGROUND_CHAT_IMAGE_QUALITY_STEPS = [0.82, 0.72, 0.62, 0.52]
-const PLAYGROUND_DOODLE_MAX_DISPLAY_EDGE = 1600
-const PLAYGROUND_DOODLE_STICKER_MIN_SIZE = 24
-const PLAYGROUND_DOODLE_STICKER_MAX_SIZE = 480
-const PLAYGROUND_COMPOSER_MIN_HEIGHT = 64
-const doodleColors = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#0ea5e9', '#8b5cf6', '#ffffff', '#111827']
-const doodleStickers = ['😀', '😍', '🤩', '😎', '🥳', '🔥', '✨', '⭐', '💥', '💯', '❤️', '👍', '👋', '🎨', '🎯', '🚀', '🌈', '🍀', '🌸', '💡', '🎉', '🎈', '🪄', '👑']
 const playgroundInstanceId = `playground-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-const imageResolutionEdges: Record<ImageResolution, number> = {
-  '1K': 1024,
-  '2K': 2048,
-  '4K': 4096
-}
-const GPT_IMAGE_2_MAX_DIMENSION = 3840
 const supportsDirectoryStorage = typeof window !== 'undefined' && typeof (window as Window & {
   showDirectoryPicker?: (options?: { mode?: 'readwrite' }) => Promise<PlaygroundFileSystemDirectoryHandle>
 }).showDirectoryPicker === 'function'
@@ -2682,9 +2341,6 @@ const imageSizeModeOptions = computed<Array<{ value: ImageSizeMode; label: strin
   { value: 'ratio', label: t('playground.sizeByRatio') },
   { value: 'custom', label: t('playground.customWidthHeight') }
 ])
-
-const imageResolutionOptions: ImageResolution[] = ['1K', '2K', '4K']
-const boardColumnOptions: BoardColumnCount[] = [3, 4, 5]
 
 const activeKeys = computed(() => apiKeys.value.filter((key) => String(key.status).toLowerCase() === 'active'))
 const keySelectOptions = computed<SelectOption[]>(() => activeKeys.value.map((key) => ({
@@ -2712,7 +2368,6 @@ const activeThread = computed(() => threads.value.find((thread) => thread.id ===
 const currentMessages = computed(() => activeThread.value?.messages || [])
 const imageBoardTasks = computed<PlaygroundImageBoardTask[]>(() => buildImageBoardTasksFromThreads(threads.value))
 const videoBoardTasks = computed<PlaygroundVideoBoardTask[]>(() => buildVideoBoardTasksFromThreads(threads.value))
-const imageBoardPageSize = 18
 const imageBoardPageCount = computed(() => Math.max(1, Math.ceil(imageBoardTasks.value.length / imageBoardPageSize)))
 const paginatedImageBoardTasks = computed(() => {
   const start = (imageBoardPage.value - 1) * imageBoardPageSize
@@ -2862,32 +2517,6 @@ const imagePreviewCursorClass = computed(() => {
   if (imagePreviewIsDragging.value) return 'cursor-grabbing'
   return imagePreviewCanPan.value ? 'cursor-grab' : 'cursor-zoom-in'
 })
-const doodleCanvasBaseSize = computed(() => {
-  const canvasWidth = doodleCanvasWidth.value || 1
-  const canvasHeight = doodleCanvasHeight.value || 1
-  const viewportWidth = Math.max(doodleCanvasViewportWidth.value, 1)
-  const viewportHeight = Math.max(doodleCanvasViewportHeight.value, 1)
-  const fitScale = Math.min(viewportWidth / canvasWidth, viewportHeight / canvasHeight, 1)
-  return {
-    width: Math.max(1, Math.round(canvasWidth * fitScale)),
-    height: Math.max(1, Math.round(canvasHeight * fitScale))
-  }
-})
-const doodleCanvasDisplaySize = computed(() => ({
-  width: Math.max(1, Math.round(doodleCanvasBaseSize.value.width * doodleZoom.value)),
-  height: Math.max(1, Math.round(doodleCanvasBaseSize.value.height * doodleZoom.value))
-}))
-const doodleCanvasCanPan = computed(() => {
-  return doodleCanvasDisplaySize.value.width > doodleCanvasViewportWidth.value ||
-    doodleCanvasDisplaySize.value.height > doodleCanvasViewportHeight.value
-})
-const doodleCanvasCursorClass = computed(() => {
-  if (doodleStickerResizing.value) return 'cursor-se-resize'
-  if (doodleCanvasPanning.value) return 'cursor-grabbing'
-  return doodleCtrlPanning.value || doodleTool.value === 'pan' || doodleCanvasCanPan.value
-    ? 'cursor-grab'
-    : 'cursor-crosshair'
-})
 const selectedKeyPlatform = computed<GroupPlatform | ''>(() => (
   usingManualApiKey.value ? '' : (selectedKey.value?.platform || selectedKey.value?.group?.platform || '')
 ))
@@ -2978,12 +2607,6 @@ const videoAspectRatioSelectOptions = computed<SelectOption[]>(() => videoModelR
   label: ratio
 })))
 
-const outputFormatSegmentOptions = [
-  { value: 'png', label: 'PNG' },
-  { value: 'webp', label: 'WEBP' },
-  { value: 'jpeg', label: 'JPEG' }
-] as const
-
 const imagePromptStyleSelectOptions = computed<SelectOption[]>(() => [
   { value: 'auto', label: `${t('playground.promptStyle')}：${t('playground.promptStyleAuto')}` },
   { value: 'photo', label: `${t('playground.promptStyle')}：${t('playground.promptStylePhoto')}` },
@@ -3039,106 +2662,6 @@ const modeHint = computed(() => {
   return t('playground.chatInputHint')
 })
 
-function uid(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function dataURLToBlob(dataUrl: string): Blob | null {
-  const match = dataUrl.match(/^data:([^;,]+)?(;base64)?,(.*)$/)
-  if (!match) return null
-  const mimeType = match[1] || 'application/octet-stream'
-  const isBase64 = Boolean(match[2])
-  const data = match[3] || ''
-  try {
-    const binary = isBase64 ? atob(data) : decodeURIComponent(data)
-    const bytes = new Uint8Array(binary.length)
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index)
-    }
-    return new Blob([bytes], { type: mimeType })
-  } catch {
-    return null
-  }
-}
-
-function normalizeImageMimeType(mimeType: string): string {
-  const normalized = mimeType.trim().toLowerCase()
-  return normalized === 'image/jpg' ? 'image/jpeg' : normalized
-}
-
-function detectImageMimeTypeFromBytes(bytes: Uint8Array): string {
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) return 'image/png'
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return 'image/jpeg'
-  }
-  const ascii = String.fromCharCode(...bytes.slice(0, Math.min(bytes.length, 12)))
-  if (ascii.startsWith('GIF87a') || ascii.startsWith('GIF89a')) return 'image/gif'
-  if (bytes.length >= 12 && ascii.slice(0, 4) === 'RIFF' && ascii.slice(8, 12) === 'WEBP') {
-    return 'image/webp'
-  }
-  return ''
-}
-
-function detectBase64ImageMimeType(base64Data: string): string {
-  const prefix = base64Data.replace(/\s/g, '').slice(0, 64)
-  if (!prefix) return ''
-  const padded = prefix.padEnd(Math.ceil(prefix.length / 4) * 4, '=')
-  try {
-    const binary = atob(padded)
-    const bytes = new Uint8Array(binary.length)
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index)
-    }
-    return detectImageMimeTypeFromBytes(bytes)
-  } catch {
-    return ''
-  }
-}
-
-function normalizeImageDataURLHeader(dataUrl: string): string {
-  const match = dataUrl.match(/^data:([^;,]+)?;base64,/i)
-  if (!match) return dataUrl
-  const declaredMimeType = normalizeImageMimeType(match[1] || '')
-  if (!declaredMimeType.startsWith('image/')) return dataUrl
-  const dataStart = match[0].length
-  const actualMimeType = detectBase64ImageMimeType(dataUrl.slice(dataStart))
-  if (!actualMimeType || actualMimeType === declaredMimeType) return dataUrl
-  return `data:${actualMimeType};base64,${dataUrl.slice(dataStart)}`
-}
-
-function isPreferredChatImageDataURL(dataUrl: string): boolean {
-  return /^data:image\/(?:jpeg|png);base64,/i.test(dataUrl)
-}
-
-function blobToDataURL(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(normalizeImageDataURLHeader(String(reader.result || '')))
-    reader.onerror = () => reject(reader.error || new Error('Failed to read image data'))
-    reader.readAsDataURL(blob)
-  })
-}
-
-function storedImagePlaceholder(storageId: string): string {
-  return `${PLAYGROUND_IMAGE_URL_PREFIX}${storageId}`
-}
-
-function storedImageIdFromURL(url: string): string {
-  return url.startsWith(PLAYGROUND_IMAGE_URL_PREFIX)
-    ? url.slice(PLAYGROUND_IMAGE_URL_PREFIX.length)
-    : ''
-}
-
 function ensureImageStorageIds() {
   for (const thread of threads.value) {
     thread.pendingAttachments?.forEach((attachment) => {
@@ -3154,12 +2677,6 @@ function ensureImageStorageIds() {
         }
       })
     }
-  }
-}
-
-function ensureAttachmentStorageId(attachment: PlaygroundAttachment) {
-  if ((attachment.kind === 'image' || attachment.kind === 'video') && !attachment.storageId) {
-    attachment.storageId = uid(`upload-${attachment.id || attachment.kind}`)
   }
 }
 
@@ -3199,152 +2716,8 @@ function revokeAllImageObjectURLs() {
   imageObjectURLs.clear()
 }
 
-async function createImageThumbnailBlob(blob: Blob, maxEdge = 640): Promise<Blob> {
-  const image = await loadImageElement(blob)
-  return renderImageBlob(image, blob, {
-    maxEdge,
-    mimeType: 'image/webp',
-    quality: 0.82
-  })
-}
-
-function loadImageElement(blob: Blob): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(blob)
-    const element = new Image()
-    element.onload = () => {
-      URL.revokeObjectURL(objectUrl)
-      resolve(element)
-    }
-    element.onerror = () => {
-      URL.revokeObjectURL(objectUrl)
-      reject(new Error('Failed to load image data'))
-    }
-    element.src = objectUrl
-  })
-}
-
-function renderImageBlob(
-  image: HTMLImageElement,
-  fallbackBlob: Blob,
-  options: {
-    maxEdge: number
-    mimeType: string
-    quality: number
-    fillStyle?: string
-  }
-): Promise<Blob> {
-  const ratio = image.naturalWidth > 0 && image.naturalHeight > 0
-    ? Math.min(1, options.maxEdge / Math.max(image.naturalWidth, image.naturalHeight))
-    : 1
-  const width = Math.max(1, Math.round((image.naturalWidth || options.maxEdge) * ratio))
-  const height = Math.max(1, Math.round((image.naturalHeight || options.maxEdge) * ratio))
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const context = canvas.getContext('2d')
-  if (!context) return Promise.resolve(fallbackBlob)
-  if (options.fillStyle) {
-    context.fillStyle = options.fillStyle
-    context.fillRect(0, 0, width, height)
-  }
-  context.drawImage(image, 0, 0, width, height)
-  return new Promise((resolve) => {
-    canvas.toBlob((resized) => resolve(resized || fallbackBlob), options.mimeType, options.quality)
-  })
-}
-
-async function createChatImageBlob(blob: Blob): Promise<Blob> {
-  const image = await loadImageElement(blob)
-  let bestBlob: Blob | null = null
-  for (const maxEdge of PLAYGROUND_CHAT_IMAGE_EDGE_STEPS) {
-    for (const quality of PLAYGROUND_CHAT_IMAGE_QUALITY_STEPS) {
-      const candidate = await renderImageBlob(image, blob, {
-        maxEdge,
-        mimeType: 'image/jpeg',
-        quality,
-        fillStyle: '#fff'
-      })
-      if (!bestBlob || candidate.size < bestBlob.size) {
-        bestBlob = candidate
-      }
-      if (candidate.size <= PLAYGROUND_CHAT_IMAGE_MAX_BYTES) {
-        return candidate
-      }
-    }
-  }
-  return bestBlob || blob
-}
-
-async function createChatImageDataURL(blob: Blob, fallbackDataUrl = ''): Promise<string> {
-  const chatBlob = await createChatImageBlob(blob)
-  if (chatBlob === blob && fallbackDataUrl.startsWith('data:')) {
-    return normalizeImageDataURLHeader(fallbackDataUrl)
-  }
-  return blobToDataURL(chatBlob)
-}
-
-function clampImageDimension(value: number, maxDimension = 4096): number {
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed)) return 1024
-  return Math.min(Math.max(Math.round(parsed), 256), maxDimension)
-}
-
-function clampComposerInputHeight(value: number): number {
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed)) return PLAYGROUND_COMPOSER_MIN_HEIGHT
-  return Math.min(Math.max(Math.round(parsed), PLAYGROUND_COMPOSER_MIN_HEIGHT), 360)
-}
-
-function calculateImageSize(resolution: ImageResolution, ratio: string, model: string): string {
-  if (isGptImage2Model(model)) {
-    return gptImage2SizeFor(resolution, ratio) || gptImage2SizeFor('2K', ratio) || '2048x2048'
-  }
-  const edge = imageResolutionEdges[resolution] || imageResolutionEdges['2K']
-  const [rawW, rawH] = ratio.split(':').map((item) => Number(item))
-  if (!rawW || !rawH || ratio === '1:1') {
-    return `${edge}x${edge}`
-  }
-  if (rawW >= rawH) {
-    const height = Math.max(256, Math.round(edge * rawH / rawW))
-    return `${edge}x${height}`
-  }
-  const width = Math.max(256, Math.round(edge * rawW / rawH))
-  return `${width}x${edge}`
-}
-
 function isImageResolutionSupported(resolution: ImageResolution): boolean {
   return !isGptImage2Model(effectiveModel.value) || gptImage2SizeFor(resolution, imageRatio.value) !== null
-}
-
-function isImagePromptStyle(value: unknown): value is ImagePromptStyle {
-  return value === 'auto' ||
-    value === 'photo' ||
-    value === 'illustration' ||
-    value === 'anime' ||
-    value === 'cinematic' ||
-    value === 'product' ||
-    value === 'poster' ||
-    value === 'watercolor' ||
-    value === 'pixel'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
-}
-
-function isPlaygroundMode(value: unknown): value is PlaygroundMode {
-  return value === 'chat' || value === 'image' || value === 'video' || value === 'audio'
-}
-
-function isGroupPlatform(value: unknown): value is GroupPlatform {
-  return value === 'anthropic' || value === 'openai' || value === 'gemini' || value === 'antigravity' || value === 'grok'
-}
-
-function optionPlatform(option: SelectOption | Record<string, unknown> | null): GroupPlatform | undefined {
-  if (!option || typeof option !== 'object') return undefined
-  const platform = option.platform
-  return isGroupPlatform(platform) ? platform : undefined
 }
 
 function platformForModel(modelID: string, owner?: string, fallbackPlatform: GroupPlatform | '' = selectedKeyPlatform.value): GroupPlatform | undefined {
@@ -3360,20 +2733,6 @@ function platformForModel(modelID: string, owner?: string, fallbackPlatform: Gro
 function messagePlatform(message: PlaygroundMessage): GroupPlatform | undefined {
   if (message.platform) return message.platform
   return platformForModel(message.model || '')
-}
-
-function isImageModel(model: string): boolean {
-  return !isVideoModel(model) && (/(^|[-_])(image|dall-e|flux|sd|midjourney)(?:$|[-_])/i.test(model) || /^gpt-image-/i.test(model))
-}
-
-function isVideoModel(model: string): boolean {
-  return playgroundVideoModelKind(model) !== 'default'
-    || /(^|[-_])(video|sora|gen-|veo-|seedance|doubao|kling|keling)/i.test(model)
-    || /grok-imagine-video|gemini-omni-flash/i.test(model)
-}
-
-function isAudioModel(model: string): boolean {
-  return /(^|[-_])(audio|tts|whisper|speech)/i.test(model)
 }
 
 function modelAvailable(modelID: string): boolean {
@@ -3408,16 +2767,6 @@ function normalizeRestoredMessageContent(message: PlaygroundMessage): string {
   return content
 }
 
-function isRecoverablePendingImageMessage(message: Partial<PlaygroundMessage>): boolean {
-  if (message.pending && message.runId) return true
-  return Boolean(
-    message.pending &&
-    message.imageConfig &&
-    typeof message.createdAt === 'number' &&
-    Date.now() - message.createdAt < PLAYGROUND_PENDING_IMAGE_TTL_MS
-  )
-}
-
 function normalizeThread(thread: Partial<PlaygroundThread>): PlaygroundThread {
   const normalized = createEmptyThread(isPlaygroundMode(thread.mode) ? thread.mode : 'chat')
   normalized.id = typeof thread.id === 'string' && thread.id ? thread.id : normalized.id
@@ -3448,10 +2797,6 @@ function normalizeThread(thread: Partial<PlaygroundThread>): PlaygroundThread {
   normalized.running = normalized.messages.some((message) => Boolean(message.pending && message.runId))
   normalized.lastRunError = typeof thread.lastRunError === 'string' ? thread.lastRunError : ''
   return normalized
-}
-
-function cloneThreadForTransfer(thread: PlaygroundThread): PlaygroundThread {
-  return JSON.parse(JSON.stringify(thread)) as PlaygroundThread
 }
 
 async function rewriteImportedThreadIds(
@@ -3779,15 +3124,6 @@ function serializeMessageForPersistence(message: PlaygroundMessage): PlaygroundM
   }
 }
 
-function serializeAttachmentForPersistence(attachment: PlaygroundAttachment): PlaygroundAttachment {
-  if (attachment.kind !== 'image' && attachment.kind !== 'video') return attachment
-  return {
-    ...attachment,
-    dataUrl: attachment.storageId ? storedImagePlaceholder(attachment.storageId) : attachment.dataUrl,
-    thumbnailUrl: undefined
-  }
-}
-
 async function hydratePersistedImages() {
   const restoreJobs: Array<Promise<void>> = []
   for (const thread of threads.value) {
@@ -3831,18 +3167,6 @@ async function hydratePersistedImages() {
       }
     }
   }
-}
-
-async function runVideoRestoreTasks(tasks: Array<() => Promise<void>>) {
-  let nextTask = 0
-  const workerCount = Math.min(PLAYGROUND_VIDEO_RESTORE_CONCURRENCY, tasks.length)
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextTask < tasks.length) {
-      const taskIndex = nextTask
-      nextTask += 1
-      await tasks[taskIndex]()
-    }
-  }))
 }
 
 async function hydratePersistedVideos(signal?: AbortSignal) {
@@ -3981,16 +3305,6 @@ async function restoreVideoDirectoryHandle() {
   }
 }
 
-function localAssetBaseName(kind: 'image' | 'video', id: string, assetIndex: number): string {
-  const fallback = kind === 'image' ? 'image' : 'video'
-  const safeID = id.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || fallback
-  return `mooseApi-${kind}-${safeID}-${assetIndex + 1}`
-}
-
-function imageLocalFileName(message: PlaygroundMessage, assetIndex: number, mimeType: string): string {
-  return `${localAssetBaseName('image', message.runId || message.id, assetIndex)}.${imageFileExtension(normalizeImageMimeType(mimeType))}`
-}
-
 async function saveImageBlobToDirectory(blob: Blob, fileName: string): Promise<boolean> {
   const handle = imageDirectoryHandle.value
   if (!handle || await queryImageDirectoryPermission(handle) !== 'granted') return false
@@ -4024,17 +3338,6 @@ async function persistLoadedImagesToSelectedDirectory() {
     .filter((message) => message.images?.length)
     .map((message) => persistMessageImagesToSelectedDirectory(message)))
   await Promise.all(jobs)
-}
-
-function videoFileExtension(mimeType: string): string {
-  const normalized = mimeType.toLowerCase()
-  if (normalized.includes('webm')) return 'webm'
-  if (normalized.includes('quicktime')) return 'mov'
-  return 'mp4'
-}
-
-function videoLocalFileName(runId: string, assetIndex: number, mimeType: string): string {
-  return `${localAssetBaseName('video', runId, assetIndex)}.${videoFileExtension(mimeType)}`
 }
 
 async function saveVideoBlobToDirectory(blob: Blob, fileName: string): Promise<boolean> {
@@ -4395,32 +3698,6 @@ function buildLocalStoragePayload(payload: PlaygroundPersistedPayload): Playgrou
   }
 }
 
-function stripAttachmentDataForLocalStorage(attachment: PlaygroundAttachment): PlaygroundAttachment {
-  if (attachment.kind !== 'image' && attachment.kind !== 'video') return attachment
-  return {
-    ...attachment,
-    dataUrl: attachment.storageId ? storedImagePlaceholder(attachment.storageId) : undefined,
-    thumbnailUrl: undefined
-  }
-}
-
-function stripRunRequestImageDataForLocalStorage(request?: PlaygroundRestorableRunRequest): PlaygroundRestorableRunRequest | undefined {
-  if (!request) return request
-  return {
-    ...request,
-    images: request.images?.map((image) => ({
-      ...image,
-      dataUrl: image.storageId ? storedImagePlaceholder(image.storageId) : ''
-    })),
-    referenceVideo: request.referenceVideo
-      ? {
-          ...request.referenceVideo,
-          dataUrl: request.referenceVideo.storageId ? storedImagePlaceholder(request.referenceVideo.storageId) : ''
-        }
-      : undefined
-  }
-}
-
 function applyPlaygroundPayload(payload: Record<string, unknown>) {
   if (payload.version !== PLAYGROUND_STORAGE_VERSION) return
 
@@ -4669,13 +3946,6 @@ function handlePlaygroundStateUpdated(event: Event) {
   void refreshPlaygroundStateFromStorage()
 }
 
-function modeIcon(value: PlaygroundMode): IconName {
-  if (value === 'image') return 'sparkles'
-  if (value === 'video') return 'play'
-  if (value === 'audio') return 'cloud'
-  return 'chat'
-}
-
 function modeLabel(value: PlaygroundMode): string {
   return modeOptions.value.find((item) => item.value === value)?.label || value
 }
@@ -4685,24 +3955,6 @@ function threadPreview(thread: PlaygroundThread): string {
   if (!last) return t('playground.emptyConversation')
   if (last.images?.length) return t('playground.imageResultCount', { count: last.images.length })
   return last.content
-}
-
-function formatThreadDate(timestamp: number): string {
-  const date = new Date(timestamp)
-  const now = new Date()
-  if (date.toDateString() === now.toDateString()) {
-    return formatRelativeTime(date)
-  }
-  return formatDateOnly(date)
-}
-
-function formatMessageTime(timestamp: number): string {
-  return formatTime(new Date(timestamp))
-}
-
-function imageBoardTaskDate(timestamp: number): string {
-  const date = new Date(timestamp)
-  return `${formatDateOnly(date)} ${formatMessageTime(timestamp)}`
 }
 
 function renderMessageMarkdown(content: string): string {
@@ -4717,17 +3969,6 @@ function imageMessageSizeLabel(message: PlaygroundMessage, image?: PlaygroundIma
   const size = message.imageConfig?.size?.trim()
   if (size) return size
   return message.images?.length ? t('playground.imageResultCount', { count: message.images.length }) : '-'
-}
-
-function formatImageGenerationDuration(durationMs?: number): string {
-  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) return '-'
-  if (durationMs < 1000) return `${Math.max(1, Math.round(durationMs))}ms`
-  const seconds = durationMs / 1000
-  if (seconds < 10) return `${seconds.toFixed(1)}s`
-  if (seconds < 60) return `${Math.round(seconds)}s`
-  const minutes = Math.floor(seconds / 60)
-  const restSeconds = Math.round(seconds % 60)
-  return `${minutes}m ${restSeconds}s`
 }
 
 function imagePromptStyleLabel(style: ImagePromptStyle = imagePromptStyle.value): string {
@@ -4881,10 +4122,6 @@ function imageBoardTaskSource(task: PlaygroundImageBoardTask): string {
   return platform ? platformLabel(platform) : task.thread.title
 }
 
-function toggleImageBoardTaskFavorite(task: PlaygroundImageBoardTask) {
-  task.message.favorite = !task.message.favorite
-}
-
 function toggleImageBoardTaskSelection(taskId: string) {
   const task = imageBoardTasks.value.find((item) => item.message.id === taskId)
   if (!task || task.message.pending) return
@@ -4930,30 +4167,6 @@ async function confirmDeleteSelectedImageBoardTasks() {
   }
   clearImageBoardSelection()
   await writePlaygroundStateNow()
-}
-
-function triggerPlaygroundBlobDownload(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
-function imageBoardBatchFileName(
-  task: PlaygroundImageBoardTask,
-  imageIndex: number,
-  mimeType: string,
-  sequence: number
-): string {
-  const date = new Date(Number.isFinite(task.message.createdAt) ? task.message.createdAt : Date.now())
-  const stamp = date.toISOString().replace(/\D/g, '').slice(0, 14)
-  const taskID = task.message.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(-12) || 'image'
-  const extension = imageFileExtension(normalizeImageMimeType(mimeType))
-  return `mooseApi-image-${String(sequence).padStart(3, '0')}-${stamp}-${taskID}-${imageIndex + 1}.${extension}`
 }
 
 async function collectSelectedImageBoardDownloads(): Promise<Array<{ blob: Blob; fileName: string }>> {
@@ -5006,14 +4219,6 @@ function handleImageBoardCardClick(task: PlaygroundImageBoardTask) {
   imageBoardDetailImageIndex.value = 0
 }
 
-function videoBoardSizeLabel(message: PlaygroundMessage): string {
-  const video = message.videos?.[0]
-  if (video?.width && video.height) return `${video.width}x${video.height}`
-  const resolution = message.runRequest?.resolution || ''
-  const aspectRatio = message.runRequest?.aspectRatio || ''
-  return [resolution, aspectRatio].filter(Boolean).join(' / ') || '-'
-}
-
 function videoBoardDurationLabel(message: PlaygroundMessage): string {
   const duration = message.videos?.[0]?.duration ?? message.runRequest?.duration
   return typeof duration === 'number' && duration > 0
@@ -5026,28 +4231,9 @@ function videoBoardTaskSource(task: PlaygroundVideoBoardTask): string {
   return platform ? platformLabel(platform) : task.thread.title
 }
 
-function videoDownloadProgressPercent(message: PlaygroundMessage): number | null {
-  const progress = message.videoDownloadProgress
-  return typeof progress === 'number' && Number.isFinite(progress)
-    ? Math.min(100, Math.max(0, progress))
-    : null
-}
-
 function openVideoBoardDetail(task: PlaygroundVideoBoardTask, event: Event) {
   stopVideoBoardPreview(event)
   videoBoardDetailTask.value = task
-}
-
-function videoDownloadName(message: PlaygroundMessage, mimeType: string): string {
-  const date = new Date(Number.isFinite(message.createdAt) ? message.createdAt : Date.now())
-  const stamp = date.toISOString().replace(/\D/g, '').slice(0, 14)
-  const normalizedMimeType = mimeType.toLowerCase()
-  const extension = normalizedMimeType.includes('webm')
-    ? 'webm'
-    : normalizedMimeType.includes('quicktime')
-      ? 'mov'
-      : 'mp4'
-  return `mooseApi-video-${stamp}.${extension}`
 }
 
 function downloadVideoBoardDetail() {
@@ -5067,42 +4253,6 @@ function deleteVideoBoardDetailTask() {
   if (!task) return
   closeVideoBoardDetail()
   deleteVideoBoardTask(task)
-}
-
-function videoElementFromBoardEvent(event: Event): HTMLVideoElement | null {
-  return (event.currentTarget as HTMLElement | null)?.querySelector('video') || null
-}
-
-function playVideoBoardPreview(event: Event) {
-  const video = videoElementFromBoardEvent(event)
-  if (!video) return
-  video.muted = true
-  if (video.ended) video.currentTime = videoBoardPreviewTime(video)
-  void video.play().catch(() => undefined)
-}
-
-function stopVideoBoardPreview(event: Event) {
-  const video = videoElementFromBoardEvent(event)
-  if (!video) return
-  video.pause()
-  if (video.readyState > 0) video.currentTime = videoBoardPreviewTime(video)
-}
-
-function videoBoardPreviewTime(video: HTMLVideoElement): number {
-  const stored = Number(video.dataset.previewTime)
-  return Number.isFinite(stored) && stored >= 0 ? stored : 0
-}
-
-function primeVideoBoardPreview(event: Event) {
-  const video = event.currentTarget as HTMLVideoElement | null
-  if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return
-  const previewTime = Math.min(0.5, Math.max(0.08, video.duration * 0.02))
-  video.dataset.previewTime = String(previewTime)
-  try {
-    video.currentTime = previewTime
-  } catch {
-    video.dataset.previewTime = '0'
-  }
 }
 
 function deleteVideoBoardTask(task: PlaygroundVideoBoardTask) {
@@ -5418,34 +4568,6 @@ function findImageReuseSourceMessage(message: PlaygroundMessage): PlaygroundMess
   return null
 }
 
-function imageInputToReusableAttachment(image: PlaygroundImageInput, index: number): PlaygroundAttachment {
-  const storageId = image.storageId || storedImageIdFromURL(image.dataUrl || '')
-  return {
-    id: uid('file'),
-    name: image.name || `image-${index + 1}.png`,
-    type: image.type || '',
-    size: 0,
-    kind: 'image',
-    dataUrl: image.dataUrl,
-    videoFrameRole: image.frame,
-    storageId: storageId || undefined
-  }
-}
-
-function videoInputToReusableAttachment(video: PlaygroundVideoInput): PlaygroundAttachment {
-  const storageId = video.storageId || storedImageIdFromURL(video.dataUrl || '')
-  return {
-    id: uid('file'),
-    name: video.name || 'reference-video.mp4',
-    type: video.type || '',
-    size: 0,
-    kind: 'video',
-    dataUrl: video.dataUrl,
-    durationSeconds: video.durationSeconds,
-    storageId: storageId || undefined
-  }
-}
-
 async function cloneAttachmentForReuse(attachment: PlaygroundAttachment): Promise<PlaygroundAttachment> {
   const clone: PlaygroundAttachment = {
     ...attachment,
@@ -5525,13 +4647,6 @@ async function resolveGeneratedImageBlob(image: PlaygroundStoredImageResult): Pr
     }
   }
   return null
-}
-
-function imageFileExtension(mimeType: string): string {
-  if (mimeType === 'image/jpeg') return 'jpg'
-  if (mimeType === 'image/webp') return 'webp'
-  if (mimeType === 'image/gif') return 'gif'
-  return 'png'
 }
 
 async function redrawGeneratedImage(message: PlaygroundMessage, image: PlaygroundStoredImageResult, index: number) {
@@ -5843,12 +4958,6 @@ async function openAttachmentImagePreview(attachment: PlaygroundAttachment) {
   imagePreviewViewport.value?.focus({ preventScroll: true })
 }
 
-function imagePreviewDownloadName(createdAt: number, index: number, mimeType: string): string {
-  const date = new Date(Number.isFinite(createdAt) ? createdAt : Date.now())
-  const stamp = date.toISOString().replace(/\D/g, '').slice(0, 14)
-  return `mooseApi-image-${stamp}-${index + 1}.${imageFileExtension(normalizeImageMimeType(mimeType))}`
-}
-
 async function navigateImagePreview(direction: -1 | 1) {
   const current = imagePreview.value
   if (!current?.messageId || current.total <= 1) return
@@ -5857,10 +4966,6 @@ async function navigateImagePreview(direction: -1 | 1) {
   if (!message?.images?.length) return
   const nextIndex = wrapGalleryIndex(current.index, direction, message.images.length)
   await openImagePreview(message, nextIndex)
-}
-
-function attachmentPreviewUrl(attachment: PlaygroundAttachment): string {
-  return attachment.thumbnailUrl || (attachment.dataUrl?.startsWith('data:') ? attachment.dataUrl : '')
 }
 
 async function resolveAttachmentBlob(attachment: PlaygroundAttachment): Promise<Blob | null> {
@@ -5894,517 +4999,27 @@ async function openDoodleEditor(attachment: PlaygroundAttachment) {
   try {
     const blob = await resolveAttachmentBlob(attachment)
     if (!blob) throw new Error(t('playground.doodleLoadFailed'))
-    const image = await loadImageElement(blob)
-    doodleSourceImage = image
-    doodleStrokes.value = []
-    doodleRedoStrokes.value = []
-    doodleTool.value = 'brush'
-    doodleBrushOpacity.value = 0.5
-    doodleEditorFullscreen.value = false
-    doodleStickerResizing.value = false
-    doodleStickerPanelOpen.value = false
-    doodleEditor.value = {
-      attachmentId: attachment.id,
-      name: attachment.name,
-      naturalWidth: image.naturalWidth,
-      naturalHeight: image.naturalHeight
-    }
-    await nextTick()
-    const canvas = doodleCanvas.value
-    if (!canvas) throw new Error(t('playground.doodleLoadFailed'))
-    const ratio = Math.min(1, PLAYGROUND_DOODLE_MAX_DISPLAY_EDGE / Math.max(image.naturalWidth, image.naturalHeight))
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio))
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio))
-    doodleCanvasWidth.value = canvas.width
-    doodleCanvasHeight.value = canvas.height
-    doodleOverlayCanvas = document.createElement('canvas')
-    doodleOverlayCanvas.width = canvas.width
-    doodleOverlayCanvas.height = canvas.height
-    renderDoodleCanvas()
-    await nextTick()
-    updateDoodleCanvasViewportSize()
-    doodleResizeObserver?.disconnect()
-    if (doodleCanvasViewport.value) {
-      doodleResizeObserver = new ResizeObserver(updateDoodleCanvasViewportSize)
-      doodleResizeObserver.observe(doodleCanvasViewport.value)
-    }
-    fitDoodleCanvas()
+    await doodleDialog.value?.open(attachment, blob)
   } catch (error) {
-    closeDoodleEditor()
     appStore.showError((error as Error)?.message || t('playground.doodleLoadFailed'))
   }
 }
 
-function closeDoodleEditor(force = false) {
-  if (doodleSaving.value && !force) return
-  if (doodleRenderFrame !== null) {
-    cancelAnimationFrame(doodleRenderFrame)
-    doodleRenderFrame = null
-  }
-  doodlePointerId = null
-  doodleStickerDragState = null
-  doodleStickerResizeState = null
-  doodleCanvasPanState = null
-  doodleCanvasPanning.value = false
-  doodleCtrlPanning.value = false
-  doodleStickerResizing.value = false
-  doodleResizeObserver?.disconnect()
-  doodleResizeObserver = null
-  doodleSourceImage = null
-  doodleOverlayCanvas = null
-  doodleEditorFullscreen.value = false
-  doodleEditor.value = null
-  doodleStrokes.value = []
-  doodleRedoStrokes.value = []
-  doodleCanvasWidth.value = 0
-  doodleCanvasHeight.value = 0
-  doodleCanvasViewportWidth.value = 0
-  doodleCanvasViewportHeight.value = 0
-  doodleZoom.value = 1
-  doodlePanX.value = 0
-  doodlePanY.value = 0
-  doodleStickerPanelOpen.value = false
-  selectedDoodleStickerId.value = null
-  doodleSaving.value = false
-}
-
-async function toggleDoodleEditorFullscreen() {
-  if (doodleSaving.value) return
-  doodleEditorFullscreen.value = !doodleEditorFullscreen.value
-  await nextTick()
-  updateDoodleCanvasViewportSize()
-  clampDoodleCanvasPan()
-}
-
-function selectDoodleColor(color: string) {
-  doodleColor.value = color
-  doodleTool.value = 'brush'
-}
-
-function clampDoodleZoom(value: number): number {
-  if (!Number.isFinite(value)) return doodleZoom.value || 1
-  return Math.max(value, 0.02)
-}
-
-function adjustDoodleZoom(delta: number) {
-  doodleZoom.value = clampDoodleZoom(doodleZoom.value + delta)
-  clampDoodleCanvasPan()
-}
-
-function doodleCanvasPanLimit() {
-  const overflowX = Math.max(0, (doodleCanvasDisplaySize.value.width - doodleCanvasViewportWidth.value) / 2)
-  const overflowY = Math.max(0, (doodleCanvasDisplaySize.value.height - doodleCanvasViewportHeight.value) / 2)
-  return {
-    x: overflowX,
-    y: overflowY
-  }
-}
-
-function clampDoodleCanvasPan() {
-  const limit = doodleCanvasPanLimit()
-  doodlePanX.value = Math.min(Math.max(doodlePanX.value, -limit.x), limit.x)
-  doodlePanY.value = Math.min(Math.max(doodlePanY.value, -limit.y), limit.y)
-}
-
-function updateDoodleCanvasViewportSize() {
-  const viewport = doodleCanvasViewport.value
-  if (!viewport) return
-  doodleCanvasViewportWidth.value = viewport.clientWidth
-  doodleCanvasViewportHeight.value = viewport.clientHeight
-  clampDoodleCanvasPan()
-}
-
-function fitDoodleCanvas() {
-  doodleZoom.value = 1
-  doodlePanX.value = 0
-  doodlePanY.value = 0
-  doodleCanvasPanning.value = false
-}
-
-function toggleDoodleStickerPanel() {
-  doodleTool.value = 'sticker'
-  doodleStickerPanelOpen.value = !doodleStickerPanelOpen.value
-}
-
-function selectDoodleSticker(sticker: string) {
-  doodleSelectedSticker.value = sticker
-  doodleTool.value = 'sticker'
-  doodleStickerPanelOpen.value = true
-}
-
-function drawDoodleOperation(context: CanvasRenderingContext2D, operation: DoodleOperation) {
-  context.save()
-  if (operation.kind === 'sticker') {
-    context.font = `${operation.size}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`
-    context.textAlign = 'center'
-    context.textBaseline = 'middle'
-    context.fillText(operation.emoji, operation.point.x, operation.point.y)
-    context.restore()
-    return
-  }
-  if (operation.points.length === 0) {
-    context.restore()
-    return
-  }
-  context.globalCompositeOperation = operation.tool === 'eraser' ? 'destination-out' : 'source-over'
-  context.globalAlpha = operation.tool === 'brush' ? operation.opacity : 1
-  context.strokeStyle = operation.color
-  context.fillStyle = operation.color
-  context.lineWidth = operation.size
-  context.lineCap = 'round'
-  context.lineJoin = 'round'
-  if (operation.points.length === 1) {
-    const point = operation.points[0]
-    context.beginPath()
-    context.arc(point.x, point.y, operation.size / 2, 0, Math.PI * 2)
-    context.fill()
-  } else {
-    context.beginPath()
-    context.moveTo(operation.points[0].x, operation.points[0].y)
-    for (const point of operation.points.slice(1)) {
-      context.lineTo(point.x, point.y)
-    }
-    context.stroke()
-  }
-  context.restore()
-}
-
-function selectedDoodleSticker(): DoodleSticker | null {
-  const selectedId = selectedDoodleStickerId.value
-  if (!selectedId) return null
-  const operation = doodleStrokes.value.find((item) => item.kind === 'sticker' && item.id === selectedId)
-  return operation?.kind === 'sticker' ? operation : null
-}
-
-function findDoodleStickerAtPoint(point: DoodlePoint): DoodleSticker | null {
-  for (let index = doodleStrokes.value.length - 1; index >= 0; index -= 1) {
-    const operation = doodleStrokes.value[index]
-    if (operation.kind !== 'sticker') continue
-    const halfSize = operation.size / 2
-    if (Math.abs(point.x - operation.point.x) <= halfSize && Math.abs(point.y - operation.point.y) <= halfSize) {
-      return operation
-    }
-  }
-  return null
-}
-
-function doodleStickerResizeHandlePoint(sticker: DoodleSticker): DoodlePoint {
-  const halfSize = sticker.size / 2
-  return {
-    x: sticker.point.x + halfSize,
-    y: sticker.point.y + halfSize
-  }
-}
-
-function doodleStickerResizeHandleRadius(): number {
-  const canvas = doodleCanvas.value
-  if (!canvas) return 12
-  const rect = canvas.getBoundingClientRect()
-  if (!rect.width) return 12
-  return Math.max(8, 8 * canvas.width / rect.width)
-}
-
-function isDoodleStickerResizeHandle(point: DoodlePoint, sticker: DoodleSticker): boolean {
-  const handle = doodleStickerResizeHandlePoint(sticker)
-  return Math.hypot(point.x - handle.x, point.y - handle.y) <= doodleStickerResizeHandleRadius() * 1.8
-}
-
-function drawDoodleStickerSelection(context: CanvasRenderingContext2D) {
-  const sticker = selectedDoodleSticker()
-  if (!sticker) return
-  const halfSize = sticker.size / 2
-  const handle = doodleStickerResizeHandlePoint(sticker)
-  const handleRadius = doodleStickerResizeHandleRadius()
-  context.save()
-  context.strokeStyle = '#0ea5e9'
-  context.lineWidth = Math.max(1, sticker.size / 32)
-  context.setLineDash([context.lineWidth * 3, context.lineWidth * 2])
-  context.strokeRect(sticker.point.x - halfSize, sticker.point.y - halfSize, sticker.size, sticker.size)
-  context.setLineDash([])
-  context.beginPath()
-  context.arc(handle.x, handle.y, handleRadius, 0, Math.PI * 2)
-  context.fillStyle = '#0ea5e9'
-  context.fill()
-  context.strokeStyle = '#ffffff'
-  context.lineWidth = Math.max(1.5, handleRadius / 4)
-  context.stroke()
-  context.restore()
-}
-
-function renderDoodleCanvas() {
-  const canvas = doodleCanvas.value
-  const overlay = doodleOverlayCanvas
-  const image = doodleSourceImage
-  if (!canvas || !overlay || !image) return
-  const overlayContext = overlay.getContext('2d')
-  const context = canvas.getContext('2d')
-  if (!overlayContext || !context) return
-  overlayContext.clearRect(0, 0, overlay.width, overlay.height)
-  for (const operation of doodleStrokes.value) drawDoodleOperation(overlayContext, operation)
-  context.clearRect(0, 0, canvas.width, canvas.height)
-  context.drawImage(image, 0, 0, canvas.width, canvas.height)
-  context.drawImage(overlay, 0, 0)
-  drawDoodleStickerSelection(context)
-}
-
-function scheduleDoodleRender() {
-  if (doodleRenderFrame !== null) return
-  doodleRenderFrame = requestAnimationFrame(() => {
-    doodleRenderFrame = null
-    renderDoodleCanvas()
-  })
-}
-
-function doodlePointFromEvent(event: PointerEvent): DoodlePoint | null {
-  const canvas = doodleCanvas.value
-  if (!canvas) return null
-  const rect = canvas.getBoundingClientRect()
-  return mapClientPointToCanvas(event.clientX, event.clientY, rect, canvas.width, canvas.height)
-}
-
-function handleDoodleCanvasWheel(event: WheelEvent) {
-  if (doodleSaving.value) return
-  const viewport = doodleCanvasViewport.value
-  if (!viewport) return
-  const previousZoom = doodleZoom.value
-  const zoomFactor = event.deltaY < 0 ? 1.12 : 1 / 1.12
-  const nextZoom = clampDoodleZoom(Number((previousZoom * zoomFactor).toFixed(3)))
-  if (nextZoom === previousZoom) return
-
-  const rect = viewport.getBoundingClientRect()
-  const pointerX = event.clientX - rect.left - rect.width / 2
-  const pointerY = event.clientY - rect.top - rect.height / 2
-  const scaleRatio = nextZoom / previousZoom
-  doodlePanX.value = pointerX - (pointerX - doodlePanX.value) * scaleRatio
-  doodlePanY.value = pointerY - (pointerY - doodlePanY.value) * scaleRatio
-  doodleZoom.value = nextZoom
-  clampDoodleCanvasPan()
-}
-
-function startDoodleCanvasPan(event: PointerEvent) {
-  const canvas = doodleCanvas.value
-  const viewport = doodleCanvasViewport.value
-  if (!canvas || !viewport) return
-  event.preventDefault()
-  canvas.setPointerCapture(event.pointerId)
-  doodleCanvasPanState = {
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    panX: doodlePanX.value,
-    panY: doodlePanY.value
-  }
-  doodleCanvasPanning.value = true
-}
-
-function handleDoodlePointerDown(event: PointerEvent) {
-  if (doodleSaving.value || (event.button !== 0 && event.button !== 1) || doodlePointerId !== null || doodleStickerDragState || doodleStickerResizeState || doodleCanvasPanState) return
-  if (event.button === 1 || doodleTool.value === 'pan' || doodleCtrlPanning.value || event.ctrlKey) {
-    startDoodleCanvasPan(event)
-    return
-  }
-  const canvas = doodleCanvas.value
-  const point = doodlePointFromEvent(event)
-  if (!canvas || !point) return
-  event.preventDefault()
-  if (doodleTool.value === 'sticker') {
-    const selectedSticker = selectedDoodleSticker()
-    if (selectedSticker && isDoodleStickerResizeHandle(point, selectedSticker)) {
-      canvas.setPointerCapture(event.pointerId)
-      doodleStickerResizeState = {
-        pointerId: event.pointerId,
-        stickerId: selectedSticker.id,
-        startSize: selectedSticker.size,
-        startDistance: Math.max(1, Math.hypot(point.x - selectedSticker.point.x, point.y - selectedSticker.point.y))
-      }
-      doodleStickerResizing.value = true
-      return
-    }
-    const existingSticker = findDoodleStickerAtPoint(point)
-    if (existingSticker) {
-      selectedDoodleStickerId.value = existingSticker.id
-      canvas.setPointerCapture(event.pointerId)
-      doodleStickerDragState = {
-        pointerId: event.pointerId,
-        stickerId: existingSticker.id,
-        offsetX: point.x - existingSticker.point.x,
-        offsetY: point.y - existingSticker.point.y
-      }
-      scheduleDoodleRender()
-      return
-    }
-    doodleRedoStrokes.value = []
-    const sticker: DoodleSticker = {
-      kind: 'sticker',
-      id: uid('doodle-sticker'),
-      emoji: doodleSelectedSticker.value,
-      size: Math.min(160, Math.max(40, doodleBrushSize.value * 5)),
-      point
-    }
-    doodleStrokes.value = [...doodleStrokes.value, {
-      ...sticker
-    }]
-    selectedDoodleStickerId.value = sticker.id
-    scheduleDoodleRender()
-    return
-  }
-  selectedDoodleStickerId.value = null
-  doodleRedoStrokes.value = []
-  canvas.setPointerCapture(event.pointerId)
-  doodlePointerId = event.pointerId
-  const tool: DoodleDrawingTool = doodleTool.value === 'eraser' ? 'eraser' : 'brush'
-  doodleStrokes.value = [...doodleStrokes.value, {
-    kind: 'stroke',
-    tool,
-    color: doodleColor.value,
-    size: doodleBrushSize.value,
-    opacity: doodleBrushOpacity.value,
-    points: [point]
-  }]
-  scheduleDoodleRender()
-}
-
-function handleDoodlePointerMove(event: PointerEvent) {
-  const canvasPan = doodleCanvasPanState
-  if (canvasPan?.pointerId === event.pointerId) {
-    doodlePanX.value = canvasPan.panX + event.clientX - canvasPan.startX
-    doodlePanY.value = canvasPan.panY + event.clientY - canvasPan.startY
-    clampDoodleCanvasPan()
-    return
-  }
-  const stickerResize = doodleStickerResizeState
-  if (stickerResize?.pointerId === event.pointerId) {
-    const point = doodlePointFromEvent(event)
-    const sticker = doodleStrokes.value.find((item) => item.kind === 'sticker' && item.id === stickerResize.stickerId)
-    if (!point || !sticker || sticker.kind !== 'sticker') return
-    const distance = Math.hypot(point.x - sticker.point.x, point.y - sticker.point.y)
-    sticker.size = Math.min(
-      PLAYGROUND_DOODLE_STICKER_MAX_SIZE,
-      Math.max(PLAYGROUND_DOODLE_STICKER_MIN_SIZE, stickerResize.startSize * distance / stickerResize.startDistance)
-    )
-    scheduleDoodleRender()
-    return
-  }
-  const stickerDrag = doodleStickerDragState
-  if (stickerDrag?.pointerId === event.pointerId) {
-    const point = doodlePointFromEvent(event)
-    const sticker = doodleStrokes.value.find((item) => item.kind === 'sticker' && item.id === stickerDrag.stickerId)
-    if (!point || !sticker || sticker.kind !== 'sticker') return
-    sticker.point = {
-      x: point.x - stickerDrag.offsetX,
-      y: point.y - stickerDrag.offsetY
-    }
-    scheduleDoodleRender()
-    return
-  }
-  if (doodlePointerId !== event.pointerId) return
-  const point = doodlePointFromEvent(event)
-  const operation = doodleStrokes.value[doodleStrokes.value.length - 1]
-  if (!point || !operation || operation.kind !== 'stroke') return
-  operation.points.push(point)
-  scheduleDoodleRender()
-}
-
-function handleDoodlePointerUp(event: PointerEvent) {
-  const canvasPan = doodleCanvasPanState
-  if (canvasPan?.pointerId === event.pointerId) {
-    const canvas = doodleCanvas.value
-    if (canvas?.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
-    doodleCanvasPanState = null
-    doodleCanvasPanning.value = false
-    return
-  }
-  const stickerResize = doodleStickerResizeState
-  if (stickerResize?.pointerId === event.pointerId) {
-    const canvas = doodleCanvas.value
-    if (canvas?.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
-    doodleStickerResizeState = null
-    doodleStickerResizing.value = false
-    scheduleDoodleRender()
-    return
-  }
-  const stickerDrag = doodleStickerDragState
-  if (stickerDrag?.pointerId === event.pointerId) {
-    const canvas = doodleCanvas.value
-    if (canvas?.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
-    doodleStickerDragState = null
-    scheduleDoodleRender()
-    return
-  }
-  if (doodlePointerId !== event.pointerId) return
-  const canvas = doodleCanvas.value
-  if (canvas?.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
-  doodlePointerId = null
-  scheduleDoodleRender()
-}
-
-function undoDoodleStroke() {
-  const stroke = doodleStrokes.value[doodleStrokes.value.length - 1]
-  if (!stroke) return
-  doodleStrokes.value = doodleStrokes.value.slice(0, -1)
-  doodleRedoStrokes.value = [...doodleRedoStrokes.value, stroke]
-  if (stroke.kind === 'sticker' && stroke.id === selectedDoodleStickerId.value) selectedDoodleStickerId.value = null
-  scheduleDoodleRender()
-}
-
-function redoDoodleStroke() {
-  const stroke = doodleRedoStrokes.value[doodleRedoStrokes.value.length - 1]
-  if (!stroke) return
-  doodleRedoStrokes.value = doodleRedoStrokes.value.slice(0, -1)
-  doodleStrokes.value = [...doodleStrokes.value, stroke]
-  if (stroke.kind === 'sticker') selectedDoodleStickerId.value = stroke.id
-  scheduleDoodleRender()
-}
-
-function clearDoodleStrokes() {
-  doodleStrokes.value = []
-  doodleRedoStrokes.value = []
-  selectedDoodleStickerId.value = null
-  scheduleDoodleRender()
-}
-
-function deleteSelectedDoodleSticker() {
-  const selectedId = selectedDoodleStickerId.value
-  if (!selectedId) return
-  doodleStrokes.value = doodleStrokes.value.filter((operation) => operation.kind !== 'sticker' || operation.id !== selectedId)
-  doodleRedoStrokes.value = []
-  selectedDoodleStickerId.value = null
-  scheduleDoodleRender()
-}
-
-function canvasToPNGBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error(t('playground.doodleSaveFailed'))), 'image/png')
-  })
-}
-
-async function saveDoodleAttachment() {
-  const editor = doodleEditor.value
-  const sourceImage = doodleSourceImage
-  const overlay = doodleOverlayCanvas
-  if (!editor || !sourceImage || !overlay || doodleSaving.value) return
+// Replace the edited attachment with the doodle result. Throws after rolling
+// back so the editor stays open and reports the failure.
+async function commitDoodleAttachment(result: DoodleSaveResult) {
   let originalAttachment: PlaygroundAttachment | null = null
   let replacementAttachment: PlaygroundAttachment | null = null
-  doodleSaving.value = true
   try {
-    renderDoodleCanvas()
-    const output = document.createElement('canvas')
-    output.width = editor.naturalWidth
-    output.height = editor.naturalHeight
-    const context = output.getContext('2d')
-    if (!context) throw new Error(t('playground.doodleSaveFailed'))
-    context.drawImage(sourceImage, 0, 0, output.width, output.height)
-    context.drawImage(overlay, 0, 0, output.width, output.height)
-    const blob = await canvasToPNGBlob(output)
-    const baseName = editor.name.replace(/\.[^.]+$/, '') || 'image'
-    const replacement = await readFile(new File([blob], `${baseName}-doodle.png`, { type: 'image/png' }))
-    const oldAttachment = pendingAttachments.value.find((attachment) => attachment.id === editor.attachmentId)
+    const baseName = result.name.replace(/\.[^.]+$/, '') || 'image'
+    const replacement = await readFile(new File([result.blob], `${baseName}-doodle.png`, { type: 'image/png' }))
+    const oldAttachment = pendingAttachments.value.find((attachment) => attachment.id === result.attachmentId)
     if (!oldAttachment) throw new Error(t('playground.doodleSaveFailed'))
     const oldStorageId = oldAttachment.storageId
-    replacement.id = editor.attachmentId
+    replacement.id = result.attachmentId
     originalAttachment = oldAttachment
     replacementAttachment = replacement
-    pendingAttachments.value = pendingAttachments.value.map((attachment) => attachment.id === editor.attachmentId ? replacement : attachment)
+    pendingAttachments.value = pendingAttachments.value.map((attachment) => attachment.id === result.attachmentId ? replacement : attachment)
     await writePlaygroundStateNow(true)
     revokeAttachmentObjectURLs([oldAttachment])
     if (oldStorageId && !isPlaygroundImageStorageReferenced(oldStorageId)) {
@@ -6415,15 +5030,13 @@ async function saveDoodleAttachment() {
         console.warn('Failed to clean up replaced playground image:', error)
       }
     }
-    closeDoodleEditor(true)
-    appStore.showSuccess(t('playground.doodleSaved'))
   } catch (error) {
     if (originalAttachment && replacementAttachment) {
-      const currentAttachment = pendingAttachments.value.find((attachment) => attachment.id === editor.attachmentId)
+      const currentAttachment = pendingAttachments.value.find((attachment) => attachment.id === result.attachmentId)
       const isCurrentReplacement = currentAttachment?.storageId === replacementAttachment.storageId
       if (isCurrentReplacement) {
         pendingAttachments.value = pendingAttachments.value.map((attachment) => {
-          return attachment.id === editor.attachmentId ? originalAttachment as PlaygroundAttachment : attachment
+          return attachment.id === result.attachmentId ? originalAttachment as PlaygroundAttachment : attachment
         })
         revokeAttachmentObjectURLs([replacementAttachment])
         const replacementStorageId = replacementAttachment.storageId
@@ -6438,8 +5051,7 @@ async function saveDoodleAttachment() {
         persistPlaygroundState()
       }
     }
-    doodleSaving.value = false
-    appStore.showError((error as Error)?.message || t('playground.doodleSaveFailed'))
+    throw error
   }
 }
 
@@ -6461,33 +5073,7 @@ function handlePlaygroundGlobalKeydown(event: KeyboardEvent) {
     return
   }
 
-  if (doodleEditor.value) {
-    if (event.key === 'Control') {
-      doodleCtrlPanning.value = true
-      return
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      if (doodleEditorFullscreen.value) {
-        void toggleDoodleEditorFullscreen()
-      } else {
-        closeDoodleEditor()
-      }
-      return
-    }
-    if (selectedDoodleStickerId.value && (event.key === 'Delete' || event.key === 'Backspace')) {
-      event.preventDefault()
-      deleteSelectedDoodleSticker()
-      return
-    }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-      event.preventDefault()
-      if (doodleSaving.value) return
-      if (event.shiftKey) redoDoodleStroke()
-      else undoDoodleStroke()
-    }
-    return
-  }
+  if (doodleDialog.value?.handleKeydown(event)) return
   if (imageBoardDetailTask.value) {
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -6521,9 +5107,7 @@ function handlePlaygroundGlobalKeydown(event: KeyboardEvent) {
 }
 
 function handlePlaygroundGlobalKeyup(event: KeyboardEvent) {
-  if (event.key === 'Control') {
-    doodleCtrlPanning.value = false
-  }
+  doodleDialog.value?.handleKeyup(event)
 }
 
 function deleteMessage(messageId: string) {
@@ -6905,40 +5489,6 @@ function validatePromptOptimizer(): boolean {
   return true
 }
 
-function markRunErrorHandled(error: unknown, message: string): Error {
-  const handledError = error instanceof Error ? error : new Error(message)
-  Object.defineProperty(handledError, '__playgroundHandled', {
-    value: true,
-    configurable: true
-  })
-  return handledError
-}
-
-function isHandledRunError(error: unknown): boolean {
-  return Boolean(error && typeof error === 'object' && (error as Record<string, unknown>).__playgroundHandled)
-}
-
-function playgroundRequestStatus(error: unknown): number {
-  if (!error || typeof error !== 'object') return 0
-  const status = Number((error as Record<string, unknown>).status)
-  return Number.isFinite(status) ? status : 0
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
-  return new Promise((resolve, reject) => {
-    const timeout = window.setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    const onAbort = () => {
-      window.clearTimeout(timeout)
-      reject(new DOMException('Aborted', 'AbortError'))
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
 function apiKeyForRunMessage(message: PlaygroundMessage): string {
   const messageThread = threads.value.find((thread) => thread.messages.some((item) => item.id === message.id))
   const messageKeyState = playgroundKeyStates.value[messageThread?.mode || mode.value]
@@ -6950,12 +5500,12 @@ function apiKeyForRunMessage(message: PlaygroundMessage): string {
   return key?.key || ''
 }
 
-function isTerminalPlaygroundRun(run: PlaygroundRun): boolean {
-  return run.status === 'succeeded' || run.status === 'failed' || run.status === 'canceled'
-}
-
 function buildRunError(run: PlaygroundRun): Error {
-  return new Error(run.error || (run.status === 'canceled' ? t('playground.requestStopped') : t('playground.runFailed')))
+  const error = new Error(run.error || (run.status === 'canceled' ? t('playground.requestStopped') : t('playground.runFailed')))
+  if (run.trace) {
+    Object.defineProperty(error, '__playgroundTrace', { value: run.trace, configurable: true })
+  }
+  return error
 }
 
 function clearScheduledRunRecovery(runId?: string, resetAttempts = true) {
@@ -7066,17 +5616,6 @@ function buildImageRunRequest(
   }
 }
 
-function buildImageEditInputs(attachments: PlaygroundAttachment[]): PlaygroundImageInput[] {
-  return attachments
-    .filter((attachment) => attachment.kind === 'image' && typeof attachment.dataUrl === 'string' && attachment.dataUrl.startsWith('data:'))
-    .map((attachment) => ({
-      name: attachment.name || 'image.png',
-      type: attachment.type,
-      dataUrl: attachment.dataUrl || '',
-      storageId: attachment.storageId
-    }))
-}
-
 function videoFrameRoleForAttachment(attachment: PlaygroundAttachment): PlaygroundVideoFrameRole {
   if (attachment.videoFrameRole === 'first' || attachment.videoFrameRole === 'last' || attachment.videoFrameRole === 'reference') {
     return attachment.videoFrameRole
@@ -7155,23 +5694,6 @@ function buildVideoImageInputs(attachments: PlaygroundAttachment[], model: strin
     ...image,
     frame: videoFrameRoleForAttachment(imageAttachments[index])
   }))
-}
-
-function buildVideoReferenceInput(attachments: PlaygroundAttachment[]): PlaygroundVideoInput | undefined {
-  const attachment = attachments.find((item) => item.kind === 'video' && item.dataUrl?.startsWith('data:video/'))
-  if (!attachment?.dataUrl) return undefined
-  return {
-    name: attachment.name || 'reference-video.mp4',
-    type: attachment.type,
-    dataUrl: attachment.dataUrl,
-    durationSeconds: attachment.durationSeconds,
-    storageId: attachment.storageId
-  }
-}
-
-function stripRunAPIKey(request: PlaygroundRunRequest): PlaygroundRestorableRunRequest {
-  const { apiKey: _apiKey, ...rest } = request
-  return rest
 }
 
 async function ensureBackendPlaygroundRun(
@@ -7261,6 +5783,7 @@ async function applyCompletedChatRun(
     message.progress = ''
     message.error = true
     message.content = run.error || t('playground.runFailed')
+    message.diagnosis = run.trace
     thread.lastRunError = message.content
     thread.updatedAt = Date.now()
     await writePlaygroundStateNow()
@@ -7270,6 +5793,7 @@ async function applyCompletedChatRun(
   message.pending = false
   message.progress = ''
   message.error = false
+  message.diagnosis = undefined
   message.content = run.content || message.content || t('playground.emptyTextResponse')
   message.raw = run.raw
   message.durationMs = run.durationMs
@@ -7332,6 +5856,7 @@ async function applyCompletedImageRun(
     message.progress = ''
     message.error = true
     message.content = run.error || t('playground.runFailed')
+    message.diagnosis = run.trace
     thread.lastRunError = message.content
     thread.updatedAt = Date.now()
     await persistCompletedImageMessage(thread, message)
@@ -7341,6 +5866,7 @@ async function applyCompletedImageRun(
   message.pending = false
   message.progress = ''
   message.error = false
+  message.diagnosis = undefined
   message.durationMs = run.durationMs
   message.content = t('playground.imageGenerated')
   thread.updatedAt = Date.now()
@@ -7421,6 +5947,7 @@ async function resumePlaygroundRun(thread: PlaygroundThread, message: Playground
     message.progress = ''
     message.error = true
     message.content = (error as Error)?.message || t('playground.runFailed')
+    message.diagnosis = runDiagnosisFromError(error)
     thread.lastRunError = message.content
     thread.updatedAt = Date.now()
     if (message.imageConfig) {
@@ -7517,13 +6044,6 @@ async function optimizeImagePrompt() {
   }
 }
 
-function stripPromptOptimizerFences(value: string): string {
-  return value
-    .replace(/^```(?:text|markdown|prompt)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim()
-}
-
 function attachmentPrompt(attachments: PlaygroundAttachment[]): string {
   return attachments
     .filter((attachment) => attachment.kind !== 'image')
@@ -7532,18 +6052,6 @@ function attachmentPrompt(attachments: PlaygroundAttachment[]): string {
       return `\n\n[${attachment.name}] ${t('playground.binaryAttachmentNote')}`
     })
     .join('')
-}
-
-function attachmentChatImageUrl(attachment: PlaygroundAttachment): string {
-  const chatDataUrl = attachment.chatDataUrl?.startsWith('data:')
-    ? normalizeImageDataURLHeader(attachment.chatDataUrl)
-    : ''
-  const dataUrl = attachment.dataUrl?.startsWith('data:')
-    ? normalizeImageDataURLHeader(attachment.dataUrl)
-    : ''
-  if (isPreferredChatImageDataURL(chatDataUrl)) return chatDataUrl
-  if (isPreferredChatImageDataURL(dataUrl)) return dataUrl
-  return chatDataUrl || dataUrl
 }
 
 function buildUserMessageContent(prompt: string, attachments: PlaygroundAttachment[]): PlaygroundChatMessage['content'] {
@@ -7728,6 +6236,7 @@ async function runStreamingChat(
       assistantMessage.progress = ''
       assistantMessage.error = true
       assistantMessage.content = finalRun.error || t('playground.runFailed')
+      assistantMessage.diagnosis = finalRun.trace
       thread.lastRunError = assistantMessage.content
       thread.updatedAt = Date.now()
       await writePlaygroundStateNow()
@@ -7739,6 +6248,7 @@ async function runStreamingChat(
     assistantMessage.pending = false
     assistantMessage.progress = ''
     assistantMessage.error = false
+    assistantMessage.diagnosis = undefined
     assistantMessage.durationMs = finalRun.durationMs
     thread.updatedAt = Date.now()
     if (activeThreadId.value !== thread.id) {
@@ -7757,6 +6267,7 @@ async function runStreamingChat(
     assistantMessage.progress = ''
     assistantMessage.error = true
     assistantMessage.content = (error as Error)?.message || t('playground.runFailed')
+    assistantMessage.diagnosis = runDiagnosisFromError(error)
     thread.lastRunError = assistantMessage.content
     thread.updatedAt = Date.now()
     await writePlaygroundStateNow()
@@ -7819,6 +6330,7 @@ async function runImageGeneration(
     assistantMessage.progress = ''
     assistantMessage.error = true
     assistantMessage.content = (error as Error)?.message || t('playground.runFailed')
+    assistantMessage.diagnosis = runDiagnosisFromError(error)
     thread.lastRunError = assistantMessage.content
     thread.updatedAt = Date.now()
     if (activeThreadId.value !== thread.id) {
@@ -7901,6 +6413,7 @@ async function runVideoGeneration(
     assistantMessage.progress = ''
     assistantMessage.error = true
     assistantMessage.content = (error as Error)?.message || t('playground.runFailed')
+    assistantMessage.diagnosis = runDiagnosisFromError(error)
     thread.lastRunError = assistantMessage.content
     thread.updatedAt = Date.now()
     if (activeThreadId.value !== thread.id) {
@@ -7924,6 +6437,7 @@ async function applyCompletedVideoRun(
     message.videoDownloadProgress = undefined
     message.error = true
     message.content = run.error || t('playground.runFailed')
+    message.diagnosis = run.trace
     thread.lastRunError = message.content
     thread.updatedAt = Date.now()
     await writePlaygroundStateNow()
@@ -7934,6 +6448,7 @@ async function applyCompletedVideoRun(
   message.progress = t('playground.videoDownloading')
   message.videoDownloadProgress = null
   message.error = false
+  message.diagnosis = undefined
   message.videoRestoreUnavailable = false
   message.content = t('playground.videoDownloading')
   thread.lastRunError = ''
@@ -8225,10 +6740,6 @@ function handleComposerDragEnter(event: DragEvent) {
   composerDragActive.value = true
 }
 
-function handleComposerDragOver(event: DragEvent) {
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
-}
-
 function handleComposerDragLeave() {
   composerDragDepth = Math.max(0, composerDragDepth - 1)
   if (composerDragDepth === 0) composerDragActive.value = false
@@ -8249,18 +6760,6 @@ async function handleComposerPaste(event: ClipboardEvent) {
   if (pastedImages.length === 0) return
   event.preventDefault()
   await addAttachmentFiles(pastedImages)
-}
-
-function ensureClipboardImageName(file: File, index: number): File {
-  if (file.name && file.name !== 'image.png') return file
-  const extension = file.type === 'image/jpeg'
-    ? 'jpg'
-    : file.type === 'image/webp'
-      ? 'webp'
-      : file.type === 'image/gif'
-        ? 'gif'
-        : 'png'
-  return new File([file], `pasted-image-${Date.now()}-${index + 1}.${extension}`, { type: file.type })
 }
 
 function removeAttachment(id: string) {
@@ -8464,7 +6963,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   playgroundViewMounted = false
   cleanupImageBoardPointerSelection()
-  closeDoodleEditor(true)
+  doodleDialog.value?.close(true)
   closeImagePreview()
   revokeAllImageObjectURLs()
   composerResizeObserver?.disconnect()
@@ -8497,1982 +6996,4 @@ onBeforeUnmount(() => {
 })
 </script>
 
-<style scoped>
-.playground-composer-shell {
-  container-name: playground-composer;
-  container-type: inline-size;
-}
-
-.composer-control-panel {
-  margin-bottom: 0.75rem;
-  overflow: hidden;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.5rem;
-  background: rgb(255 255 255);
-  box-shadow: 0 14px 30px -24px rgb(15 23 42 / 0.42);
-}
-
-.composer-model-picker {
-  display: grid;
-  max-height: min(30rem, calc(100dvh - 8rem));
-  grid-template-columns: 18rem minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.composer-model-key {
-  display: flex;
-  min-height: 0;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.75rem;
-  overflow-y: auto;
-  border-right: 1px solid rgb(226 232 240);
-  background: rgb(248 250 252);
-  padding: 0.625rem;
-}
-
-.composer-panel-label {
-  margin: 0 0 0.375rem;
-  padding: 0 0.375rem;
-  color: rgb(100 116 139);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  line-height: 1rem;
-}
-
-.composer-key-source {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.25rem;
-  border: 1px solid rgb(203 213 225);
-  border-radius: 0.375rem;
-  background: rgb(226 232 240 / 0.72);
-  padding: 0.1875rem;
-}
-
-.composer-key-source button {
-  display: inline-flex;
-  min-width: 0;
-  min-height: 2rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  border-radius: 0.25rem;
-  padding: 0.375rem 0.5rem;
-  color: rgb(100 116 139);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  line-height: 1rem;
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
-}
-
-.composer-key-source button span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-key-source button:hover:not(:disabled) {
-  color: rgb(2 132 199);
-}
-
-.composer-key-source button.is-active {
-  background: rgb(255 255 255);
-  color: rgb(3 105 161);
-  box-shadow: 0 1px 2px rgb(15 23 42 / 0.12);
-}
-
-.composer-key-source button:disabled {
-  cursor: not-allowed;
-  opacity: 0.42;
-}
-
-.composer-manual-key-input {
-  width: 100%;
-  min-width: 0;
-  border: 1px solid rgb(203 213 225);
-  border-radius: 0.375rem;
-  background: rgb(255 255 255);
-  padding: 0.5rem 2rem 0.5rem 0.625rem;
-  color: rgb(15 23 42);
-  font-size: 0.75rem;
-  line-height: 1.25rem;
-  outline: none;
-}
-
-.composer-manual-key-input::placeholder {
-  color: rgb(148 163 184);
-}
-
-.composer-manual-key-input:focus {
-  border-color: rgb(14 165 233);
-  box-shadow: 0 0 0 2px rgb(125 211 252 / 0.35);
-}
-
-.composer-manual-key-clear {
-  position: absolute;
-  top: 50%;
-  right: 0.25rem;
-  display: inline-flex;
-  height: 1.5rem;
-  width: 1.5rem;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.25rem;
-  color: rgb(100 116 139);
-  transform: translateY(-50%);
-}
-
-.composer-manual-key-clear:hover {
-  background: rgb(226 232 240);
-  color: rgb(15 23 42);
-}
-
-.composer-manual-key-hint {
-  margin: -0.375rem 0 0;
-  color: rgb(148 163 184);
-  font-size: 0.6875rem;
-  line-height: 1rem;
-}
-
-.composer-model-option,
-.composer-more-action,
-.composer-toolbar-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  border-radius: 0.375rem;
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
-}
-
-.composer-model-results {
-  display: flex;
-  min-height: 0;
-  min-width: 0;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0.625rem;
-}
-
-.composer-model-search {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.375rem;
-  color: rgb(148 163 184);
-  padding: 0 0.625rem;
-}
-
-.composer-model-search:focus-within {
-  border-color: rgb(125 211 252);
-  box-shadow: 0 0 0 2px rgb(186 230 253 / 0.72);
-}
-
-.composer-model-search input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  background: transparent;
-  padding: 0.5rem 0;
-  color: rgb(30 41 59);
-  font-size: 0.75rem;
-  line-height: 1.25rem;
-  outline: 0;
-}
-
-.composer-model-list {
-  display: grid;
-  flex: 1 1 auto;
-  min-height: 0;
-  align-content: start;
-  gap: 0.125rem;
-  overscroll-behavior: contain;
-  overflow-y: auto;
-  padding-top: 0.5rem;
-}
-
-.composer-model-option {
-  min-height: 2.25rem;
-  padding: 0.5rem 0.625rem;
-  color: rgb(51 65 85);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.composer-model-option:hover,
-.composer-model-option.is-selected {
-  background: rgb(240 249 255);
-  color: rgb(3 105 161);
-}
-
-.composer-model-empty {
-  margin: auto 0;
-  padding: 1rem;
-  color: rgb(100 116 139);
-  font-size: 0.75rem;
-  text-align: center;
-}
-
-.composer-image-panel {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.5rem;
-  padding: 0.625rem;
-}
-
-.composer-image-panel > * {
-  min-width: 0;
-  width: 100%;
-}
-
-.composer-video-panel {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.video-option-field {
-  display: grid;
-  min-width: 0;
-  gap: 0.375rem;
-}
-
-.video-option-field > span {
-  overflow: hidden;
-  color: rgb(100 116 139);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  line-height: 1rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dark .video-option-field > span {
-  color: rgb(148 163 184);
-}
-
-.video-duration-slider {
-  width: 100%;
-  height: 1.125rem;
-  cursor: grab;
-  accent-color: rgb(14 165 233);
-}
-
-.video-duration-slider:active {
-  cursor: grabbing;
-}
-
-.composer-more-action {
-  min-height: 2.25rem;
-  padding: 0.5rem 0.625rem;
-  color: rgb(71 85 105);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.composer-more-action:hover:not(:disabled) {
-  background: rgb(240 249 255);
-  color: rgb(2 132 199);
-}
-
-.composer-more-action:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.composer-toolbar {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.125rem;
-  overflow-x: auto;
-  padding: 0.625rem 0.125rem 0.125rem;
-  scrollbar-width: none;
-}
-
-.composer-toolbar::-webkit-scrollbar {
-  display: none;
-}
-
-.composer-toolbar-button {
-  min-height: 2.125rem;
-  flex: 0 0 auto;
-  padding: 0.375rem 0.625rem;
-  color: rgb(71 85 105);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.composer-toolbar-button:hover,
-.composer-toolbar-button.is-active {
-  background: rgb(240 249 255);
-  color: rgb(2 132 199);
-}
-
-.composer-toolbar-icon-button {
-  width: 2.125rem;
-  justify-content: center;
-  padding: 0;
-}
-
-.composer-toolbar-model-button {
-  max-width: min(22rem, 52vw);
-}
-
-.composer-toolbar-divider {
-  height: 1.25rem;
-  width: 1px;
-  flex: 0 0 1px;
-  background: rgb(226 232 240);
-  margin: 0 0.25rem;
-}
-
-.dark .composer-control-panel {
-  border-color: rgb(51 65 85);
-  background: rgb(15 23 42);
-  box-shadow: 0 14px 30px -24px rgb(0 0 0 / 0.66);
-}
-
-.dark .composer-model-key {
-  border-color: rgb(51 65 85);
-  background: rgb(2 6 23 / 0.48);
-}
-
-.dark .composer-key-source {
-  border-color: rgb(51 65 85);
-  background: rgb(2 6 23 / 0.78);
-}
-
-.dark .composer-key-source button {
-  color: rgb(148 163 184);
-}
-
-.dark .composer-key-source button:hover:not(:disabled) {
-  color: rgb(125 211 252);
-}
-
-.dark .composer-key-source button.is-active {
-  background: rgb(30 41 59);
-  color: rgb(186 230 253);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
-}
-
-.dark .composer-manual-key-input {
-  border-color: rgb(51 65 85);
-  background: rgb(15 23 42);
-  color: rgb(241 245 249);
-}
-
-.dark .composer-manual-key-input:focus {
-  border-color: rgb(56 189 248);
-  box-shadow: 0 0 0 2px rgb(14 116 144 / 0.5);
-}
-
-.dark .composer-manual-key-clear {
-  color: rgb(148 163 184);
-}
-
-.dark .composer-manual-key-clear:hover {
-  background: rgb(51 65 85);
-  color: rgb(241 245 249);
-}
-
-.dark .composer-panel-label,
-.dark .composer-model-empty {
-  color: rgb(148 163 184);
-}
-
-.dark .composer-model-option,
-.dark .composer-more-action,
-.dark .composer-toolbar-button {
-  color: rgb(203 213 225);
-}
-
-.dark .composer-model-option:hover,
-.dark .composer-model-option.is-selected,
-.dark .composer-more-action:hover:not(:disabled),
-.dark .composer-toolbar-button:hover,
-.dark .composer-toolbar-button.is-active {
-  background: rgb(12 74 110 / 0.32);
-  color: rgb(125 211 252);
-}
-
-.dark .composer-model-search {
-  border-color: rgb(51 65 85);
-}
-
-.dark .composer-model-search:focus-within {
-  border-color: rgb(3 105 161);
-  box-shadow: 0 0 0 2px rgb(7 89 133 / 0.5);
-}
-
-.dark .composer-model-search input {
-  color: rgb(241 245 249);
-}
-
-.dark .composer-toolbar-divider {
-  background: rgb(51 65 85);
-}
-
-.composer-config-panel {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.composer-runtime-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.composer-runtime-grid {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-  grid-template-columns: minmax(10rem, 0.75fr) minmax(16rem, 1.75fr);
-  gap: 0.5rem;
-}
-
-.composer-runtime-grid > *,
-.composer-image-grid > * {
-  min-width: 0;
-  width: 100%;
-}
-
-.composer-config-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.composer-config-icon-button {
-  display: inline-flex;
-  height: 2.25rem;
-  width: 2.25rem;
-  flex: 0 0 2.25rem;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.5rem;
-  color: rgb(100 116 139);
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.composer-config-icon-button:hover {
-  background: rgb(248 250 252);
-  color: rgb(15 23 42);
-}
-
-.composer-config-icon-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.dark .composer-config-icon-button {
-  color: rgb(148 163 184);
-}
-
-.dark .composer-config-icon-button:hover {
-  background: rgb(30 41 59);
-  color: rgb(248 250 252);
-}
-
-.composer-image-grid {
-  display: grid;
-  grid-template-columns:
-    minmax(8.5rem, 0.82fr)
-    minmax(11.5rem, 1.05fr)
-    minmax(8rem, 0.72fr)
-    minmax(11rem, 1fr)
-    minmax(10.5rem, 0.95fr);
-  gap: 0.5rem;
-  align-items: stretch;
-  border-top: 1px solid rgb(226 232 240);
-  padding-top: 0.5rem;
-}
-
-.dark .composer-image-grid {
-  border-top-color: rgb(51 65 85);
-}
-
-.image-option-button {
-  display: inline-flex;
-  min-height: 2.25rem;
-  max-width: 100%;
-  align-items: center;
-  gap: 0.375rem;
-  border-radius: 0.5rem;
-  border: 1px solid rgb(226 232 240);
-  background: rgb(255 255 255);
-  padding: 0.375rem 0.625rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: rgb(71 85 105);
-  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
-}
-
-.image-option-button span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.image-option-button:hover {
-  border-color: rgb(125 211 252);
-  background: rgb(240 249 255);
-  color: rgb(2 132 199);
-}
-
-.image-option-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.image-option-button:disabled:hover {
-  border-color: rgb(226 232 240);
-  background: rgb(255 255 255);
-  color: rgb(71 85 105);
-}
-
-.image-option-button strong {
-  margin-left: auto;
-  flex-shrink: 0;
-  font-weight: 700;
-  color: rgb(37 99 235);
-}
-
-.image-count-control,
-.image-format-control {
-  display: inline-flex;
-  min-height: 2.25rem;
-  align-items: center;
-  gap: 0.375rem;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.5rem;
-  background: rgb(255 255 255);
-  padding: 0.25rem 0.25rem 0.25rem 0.625rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: rgb(71 85 105);
-}
-
-.image-count-control > span,
-.image-format-control > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.image-count-segments,
-.image-format-segments {
-  display: inline-grid;
-  flex: 0 0 auto;
-  margin-left: auto;
-  overflow: hidden;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.375rem;
-}
-
-.image-count-segments {
-  grid-template-columns: repeat(4, 1.75rem);
-}
-
-.image-format-segments {
-  grid-template-columns: repeat(3, minmax(2.75rem, 1fr));
-}
-
-.image-count-segments button,
-.image-format-segments button {
-  height: 1.75rem;
-  border-right: 1px solid rgb(226 232 240);
-  color: rgb(100 116 139);
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.image-count-segments button:last-child,
-.image-format-segments button:last-child {
-  border-right: 0;
-}
-
-.image-count-segments button:hover,
-.image-format-segments button:hover {
-  background: rgb(240 249 255);
-  color: rgb(2 132 199);
-}
-
-.image-count-segments button.is-active,
-.image-format-segments button.is-active {
-  background: rgb(14 165 233);
-  color: rgb(255 255 255);
-}
-
-.dark .image-count-control,
-.dark .image-format-control {
-  border-color: rgb(55 65 81);
-  background: rgb(15 23 42);
-  color: rgb(203 213 225);
-}
-
-.dark .image-count-segments,
-.dark .image-format-segments {
-  border-color: rgb(55 65 81);
-}
-
-.dark .image-count-segments button,
-.dark .image-format-segments button {
-  border-color: rgb(55 65 81);
-  color: rgb(203 213 225);
-}
-
-.dark .image-count-segments button:hover,
-.dark .image-format-segments button:hover {
-  background: rgb(12 74 110 / 0.32);
-  color: rgb(125 211 252);
-}
-
-.dark .image-count-segments button.is-active,
-.dark .image-format-segments button.is-active {
-  background: rgb(14 165 233);
-  color: rgb(255 255 255);
-}
-
-.dark .image-option-button {
-  border-color: rgb(55 65 81);
-  background: rgb(15 23 42);
-  color: rgb(203 213 225);
-}
-
-.dark .image-option-button:hover {
-  border-color: rgb(14 165 233);
-  background: rgb(12 74 110 / 0.32);
-  color: rgb(125 211 252);
-}
-
-.dark .image-option-button:disabled:hover {
-  border-color: rgb(55 65 81);
-  background: rgb(15 23 42);
-  color: rgb(203 213 225);
-}
-
-.dark .image-option-button strong {
-  color: rgb(147 197 253);
-}
-
-.image-workspace-switch {
-  display: inline-flex;
-  min-height: 2.25rem;
-  overflow: hidden;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.5rem;
-  background: rgb(255 255 255);
-}
-
-.image-workspace-switch button {
-  display: inline-flex;
-  min-width: 2.25rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  padding: 0.375rem 0.625rem;
-  color: rgb(100 116 139);
-  font-size: 0.75rem;
-  font-weight: 600;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.image-workspace-switch button + button {
-  border-left: 1px solid rgb(226 232 240);
-}
-
-.image-workspace-switch button:hover {
-  background: rgb(240 249 255);
-  color: rgb(2 132 199);
-}
-
-.image-workspace-switch button.is-active {
-  background: rgb(14 165 233);
-  color: rgb(255 255 255);
-}
-
-.dark .image-workspace-switch {
-  border-color: rgb(55 65 81);
-  background: rgb(15 23 42);
-}
-
-.dark .image-workspace-switch button {
-  color: rgb(203 213 225);
-}
-
-.dark .image-workspace-switch button + button {
-  border-color: rgb(55 65 81);
-}
-
-.dark .image-workspace-switch button:hover {
-  background: rgb(12 74 110 / 0.32);
-  color: rgb(125 211 252);
-}
-
-.image-board-root,
-.video-board-root {
-  position: relative;
-  min-height: 50vh;
-}
-
-.image-board-root {
-  user-select: none;
-}
-
-.board-toolbar {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-  border-bottom: 1px solid rgb(226 232 240);
-  padding-bottom: 0.75rem;
-}
-
-.dark .board-toolbar {
-  border-color: rgb(255 255 255 / 0.08);
-}
-
-.board-folder-status {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.5rem;
-  color: rgb(100 116 139);
-  font-size: 0.75rem;
-}
-
-.dark .board-folder-status {
-  color: rgb(148 163 184);
-}
-
-.board-toolbar-actions,
-.board-column-control {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.board-toolbar-actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.board-column-control {
-  color: rgb(100 116 139);
-}
-
-.board-column-switch {
-  display: inline-flex;
-  overflow: hidden;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.375rem;
-  background: white;
-}
-
-.board-column-switch button {
-  display: inline-flex;
-  width: 2rem;
-  height: 2rem;
-  align-items: center;
-  justify-content: center;
-  color: rgb(100 116 139);
-  font-size: 0.75rem;
-  font-weight: 700;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.board-column-switch button + button {
-  border-left: 1px solid rgb(226 232 240);
-}
-
-.board-column-switch button:hover {
-  background: rgb(240 249 255);
-  color: rgb(3 105 161);
-}
-
-.board-column-switch button.is-active {
-  background: rgb(14 165 233);
-  color: white;
-}
-
-.dark .board-column-switch {
-  border-color: rgb(255 255 255 / 0.1);
-  background: rgb(255 255 255 / 0.04);
-}
-
-.dark .board-column-switch button {
-  color: rgb(203 213 225);
-}
-
-.dark .board-column-switch button + button {
-  border-color: rgb(255 255 255 / 0.1);
-}
-
-.dark .board-column-switch button:hover {
-  background: rgb(12 74 110 / 0.32);
-  color: rgb(125 211 252);
-}
-
-.dark .board-column-switch button.is-active {
-  background: rgb(14 165 233);
-  color: white;
-}
-
-.board-folder-button {
-  display: inline-flex;
-  min-height: 2.25rem;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.375rem;
-  background: white;
-  padding: 0.375rem 0.75rem;
-  color: rgb(51 65 85);
-  font-size: 0.75rem;
-  font-weight: 600;
-  transition: border-color 150ms ease, color 150ms ease;
-}
-
-.board-folder-button:hover:not(:disabled) {
-  border-color: rgb(125 211 252);
-  color: rgb(3 105 161);
-}
-
-.board-folder-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.dark .board-folder-button {
-  border-color: rgb(255 255 255 / 0.1);
-  background: rgb(255 255 255 / 0.04);
-  color: rgb(226 232 240);
-}
-
-.dark .board-folder-button:hover:not(:disabled) {
-  border-color: rgb(14 165 233 / 0.5);
-  color: rgb(125 211 252);
-}
-
-.image-board-grid,
-.video-board-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
-  padding-bottom: 1.25rem;
-}
-
-.image-board-selection-toolbar {
-  position: sticky;
-  top: 0.5rem;
-  z-index: 20;
-  display: flex;
-  min-height: 3rem;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-bottom: 0.875rem;
-  border: 1px solid rgb(203 213 225 / 0.9);
-  border-radius: 0.5rem;
-  background: rgb(255 255 255 / 0.96);
-  padding: 0.5rem 0.75rem;
-  color: rgb(51 65 85);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  box-shadow: 0 8px 24px -16px rgb(15 23 42 / 0.5);
-  backdrop-filter: blur(10px);
-}
-
-.image-board-selection-toolbar > div {
-  margin-left: auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.image-board-selection-toolbar button {
-  display: inline-flex;
-  min-height: 2rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  border-radius: 0.375rem;
-  padding: 0.375rem 0.625rem;
-  color: rgb(71 85 105);
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.image-board-selection-toolbar button:hover {
-  background: rgb(241 245 249);
-  color: rgb(15 23 42);
-}
-
-.image-board-selection-toolbar button:disabled {
-  cursor: wait;
-  opacity: 0.5;
-}
-
-.image-board-selection-toolbar button.is-danger {
-  background: rgb(254 242 242);
-  color: rgb(220 38 38);
-}
-
-.image-board-selection-toolbar button.is-danger:hover {
-  background: rgb(254 226 226);
-}
-
-.image-board-card,
-.video-board-card {
-  position: relative;
-  aspect-ratio: 4 / 3;
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.5rem;
-  background: rgb(15 23 42);
-  cursor: pointer;
-  outline: none;
-  transition: box-shadow 180ms ease, border-color 180ms ease, transform 180ms ease;
-}
-
-.image-board-card:hover,
-.image-board-card:focus-visible,
-.video-board-card:hover,
-.video-board-card:focus-visible {
-  border-color: rgb(148 163 184);
-  box-shadow: 0 12px 24px -16px rgb(15 23 42 / 0.55);
-  transform: translateY(-1px);
-}
-
-.image-board-card.is-error,
-.video-board-card.is-error {
-  border-color: rgb(254 202 202);
-}
-
-.image-board-card.is-selected {
-  border-color: rgb(14 165 233);
-  box-shadow: 0 0 0 2px rgb(14 165 233 / 0.55);
-}
-
-.image-board-card-media {
-  position: relative;
-  height: 100%;
-  width: 100%;
-  overflow: hidden;
-  background: rgb(248 250 252);
-}
-
-.video-board-card-media {
-  display: block;
-  height: 100%;
-  width: 100%;
-  object-fit: cover;
-  pointer-events: none;
-}
-
-.video-board-card-placeholder {
-  display: flex;
-  height: 100%;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  background: rgb(248 250 252);
-  padding: 1.5rem;
-  color: rgb(100 116 139);
-  text-align: center;
-  font-size: 0.75rem;
-  line-height: 1.25rem;
-}
-
-.video-download-progress {
-  display: flex;
-  width: min(18rem, 100%);
-  min-height: 1rem;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.video-download-progress-track {
-  position: relative;
-  height: 0.375rem;
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  border-radius: 9999px;
-  background: rgb(148 163 184 / 0.3);
-}
-
-.video-download-progress-fill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: rgb(14 165 233);
-  transition: width 180ms ease-out;
-}
-
-.video-download-progress-fill.is-indeterminate {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 42%;
-  animation: video-download-indeterminate 1.15s ease-in-out infinite;
-}
-
-.video-download-progress-label {
-  width: 2.5rem;
-  flex: none;
-  color: currentColor;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  text-align: right;
-}
-
-@keyframes video-download-indeterminate {
-  from {
-    transform: translateX(-110%);
-  }
-  to {
-    transform: translateX(245%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .video-download-progress-fill.is-indeterminate {
-    left: 29%;
-    animation: none;
-  }
-}
-
-.image-board-result-count {
-  position: absolute;
-  left: 0.5rem;
-  top: 0.5rem;
-  z-index: 5;
-  border-radius: 0.25rem;
-  background: rgb(15 23 42 / 0.68);
-  padding: 0.125rem 0.375rem;
-  color: white;
-  font-size: 0.625rem;
-  font-weight: 700;
-  backdrop-filter: blur(6px);
-}
-
-.image-board-card-selected {
-  position: absolute;
-  right: 0.5rem;
-  top: 0.5rem;
-  z-index: 10;
-  display: inline-flex;
-  height: 1.25rem;
-  width: 1.25rem;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9999px;
-  background: rgb(59 130 246);
-  color: rgb(255 255 255);
-  box-shadow: 0 1px 3px rgb(15 23 42 / 0.24);
-}
-
-.image-board-selection-box {
-  position: fixed;
-  z-index: 30;
-  pointer-events: none;
-  border: 1px solid rgb(59 130 246 / 0.5);
-  background: rgb(59 130 246 / 0.2);
-}
-
-.image-board-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  padding-bottom: 2.5rem;
-}
-
-.image-board-pagination button {
-  display: inline-flex;
-  height: 2rem;
-  min-width: 2rem;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.5rem;
-  color: rgb(100 116 139);
-  font-size: 0.75rem;
-  font-weight: 600;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.image-board-pagination button:hover:not(:disabled) {
-  background: rgb(240 249 255);
-  color: rgb(2 132 199);
-}
-
-.image-board-pagination button.is-active {
-  background: rgb(14 165 233);
-  color: rgb(255 255 255);
-}
-
-.image-board-pagination button:disabled {
-  cursor: not-allowed;
-  opacity: 0.4;
-}
-
-.image-board-pagination span {
-  display: inline-flex;
-  height: 2rem;
-  min-width: 1rem;
-  align-items: center;
-  justify-content: center;
-  color: rgb(148 163 184);
-  font-size: 0.75rem;
-}
-
-.image-board-card-overlay,
-.video-board-card-overlay {
-  position: absolute;
-  inset: auto 0 0;
-  z-index: 6;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 0.75rem;
-  background: linear-gradient(to top, rgb(2 6 23 / 0.94), rgb(2 6 23 / 0.58) 58%, transparent);
-  padding: 4.5rem 0.625rem 0.625rem;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(0.375rem);
-  transition: opacity 180ms ease, transform 180ms ease;
-}
-
-.image-board-card:hover .image-board-card-overlay,
-.image-board-card:focus-within .image-board-card-overlay,
-.image-board-card.is-selected .image-board-card-overlay,
-.video-board-card:hover .video-board-card-overlay,
-.video-board-card:focus-within .video-board-card-overlay {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-.image-board-card-meta,
-.video-board-card-meta {
-  display: grid;
-  min-width: 0;
-  gap: 0.125rem;
-  color: rgb(255 255 255 / 0.78);
-  font-size: 0.6875rem;
-  line-height: 1rem;
-}
-
-.image-board-card-meta span,
-.video-board-card-meta span {
-  max-width: 10rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.image-board-card-meta span:first-child,
-.video-board-card-meta span:first-child {
-  color: white;
-  font-weight: 700;
-}
-
-.image-board-card-actions {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 0.25rem;
-  pointer-events: auto;
-}
-
-.image-board-card-action {
-  display: inline-flex;
-  height: 2.25rem;
-  width: 2.25rem;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgb(255 255 255 / 0.16);
-  border-radius: 0.375rem;
-  background: rgb(15 23 42 / 0.68);
-  color: white;
-  backdrop-filter: blur(8px);
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.image-board-card-action:hover {
-  background: rgb(255 255 255 / 0.2);
-}
-
-.image-board-card-action.is-danger:hover {
-  background: rgb(220 38 38 / 0.85);
-}
-
-.dark .image-board-selection-toolbar {
-  border-color: rgb(255 255 255 / 0.1);
-  background: rgb(17 24 39 / 0.94);
-  color: rgb(226 232 240);
-}
-
-.dark .image-board-selection-toolbar button {
-  color: rgb(203 213 225);
-}
-
-.dark .image-board-selection-toolbar button:hover {
-  background: rgb(255 255 255 / 0.08);
-  color: white;
-}
-
-.dark .image-board-card,
-.dark .video-board-card {
-  border-color: rgb(255 255 255 / 0.1);
-}
-
-.dark .image-board-pagination button {
-  color: rgb(203 213 225);
-}
-
-.dark .image-board-pagination button:hover:not(:disabled) {
-  background: rgb(12 74 110 / 0.32);
-  color: rgb(125 211 252);
-}
-
-.dark .image-board-pagination span {
-  color: rgb(148 163 184);
-}
-
-.dark .image-board-card-media {
-  background: rgb(0 0 0 / 0.2);
-}
-
-.dark .video-board-card-placeholder {
-  background: rgb(3 7 18);
-  color: rgb(148 163 184);
-}
-
-.image-board-detail-images {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-
-.image-board-detail-image {
-  position: relative;
-  aspect-ratio: 1;
-  overflow: hidden;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.5rem;
-  background: rgb(248 250 252);
-}
-
-.image-board-detail-parameters {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem 1rem;
-}
-
-.image-board-detail-parameters div {
-  min-width: 0;
-  border-bottom: 1px solid rgb(241 245 249);
-  padding-bottom: 0.5rem;
-}
-
-.image-board-detail-parameters dt {
-  color: rgb(100 116 139);
-  font-size: 0.6875rem;
-  line-height: 1rem;
-}
-
-.image-board-detail-parameters dd {
-  margin-top: 0.125rem;
-  overflow: hidden;
-  color: rgb(30 41 59);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1.25rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dark .image-board-detail-image {
-  border-color: rgb(55 65 81);
-  background: rgb(2 6 23);
-}
-
-.dark .image-board-detail-parameters div {
-  border-color: rgb(30 41 59);
-}
-
-.dark .image-board-detail-parameters dt {
-  color: rgb(148 163 184);
-}
-
-.dark .image-board-detail-parameters dd {
-  color: rgb(226 232 240);
-}
-
-.playground-image-strip {
-  display: flex;
-  width: max-content;
-  max-width: min(43.5rem, calc(100vw - 7rem));
-  gap: 0.5rem;
-  overflow-x: auto;
-  padding-bottom: 0.25rem;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-}
-
-.playground-image-thumbnail {
-  aspect-ratio: 1;
-  width: 10.5rem;
-  flex: 0 0 10.5rem;
-  overflow: hidden;
-  border: 1px solid rgb(226 232 240);
-  border-radius: 0.5rem;
-  background: rgb(248 250 252);
-}
-
-.dark .playground-image-thumbnail {
-  border-color: rgb(55 65 81);
-  background: rgb(15 23 42);
-}
-
-.doodle-canvas-stage {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgb(241 245 249);
-}
-
-.doodle-sticker-panel {
-  background: rgb(248 250 252);
-}
-
-.doodle-sticker-button {
-  display: inline-flex;
-  height: 2.125rem;
-  width: 2.125rem;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: 0.375rem;
-  background: rgb(255 255 255);
-  font-size: 1.125rem;
-  line-height: 1;
-  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
-}
-
-.doodle-sticker-button:hover:not(:disabled),
-.doodle-sticker-button.is-active {
-  border-color: rgb(125 211 252);
-  background: rgb(240 249 255);
-  transform: translateY(-1px);
-}
-
-.doodle-sticker-button:disabled {
-  cursor: wait;
-  opacity: 0.45;
-}
-
-.dark .doodle-canvas-stage {
-  background: rgb(2 6 23);
-}
-
-.dark .doodle-sticker-panel {
-  background: rgb(2 6 23 / 0.48);
-}
-
-.dark .doodle-sticker-button {
-  background: rgb(15 23 42);
-}
-
-.dark .doodle-sticker-button:hover:not(:disabled),
-.dark .doodle-sticker-button.is-active {
-  border-color: rgb(3 105 161);
-  background: rgb(12 74 110 / 0.32);
-}
-
-.doodle-tool-button,
-.doodle-action-button {
-  display: inline-flex;
-  height: 2.25rem;
-  width: 2.25rem;
-  align-items: center;
-  justify-content: center;
-  color: rgb(100 116 139);
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.doodle-tool-button + .doodle-tool-button {
-  border-left: 1px solid rgb(226 232 240);
-}
-
-.doodle-tool-button:hover,
-.doodle-action-button:hover {
-  background: rgb(240 249 255);
-  color: rgb(2 132 199);
-}
-
-.doodle-tool-button.is-active {
-  background: rgb(14 165 233);
-  color: white;
-}
-
-.doodle-action-button {
-  border-radius: 0.5rem;
-}
-
-.doodle-action-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.35;
-}
-
-.dark .doodle-tool-button,
-.dark .doodle-action-button {
-  color: rgb(203 213 225);
-}
-
-.dark .doodle-tool-button + .doodle-tool-button {
-  border-color: rgb(55 65 81);
-}
-
-.dark .doodle-tool-button:hover,
-.dark .doodle-action-button:hover {
-  background: rgb(12 74 110 / 0.32);
-  color: rgb(125 211 252);
-}
-
-.dark .doodle-tool-button.is-active {
-  background: rgb(14 165 233);
-  color: white;
-}
-
-@media (max-width: 767px) {
-  .playground-mobile-header {
-    position: fixed;
-    top: 4rem;
-    left: 0;
-    right: 0;
-    z-index: 20;
-    background: rgb(248 250 252);
-    box-shadow: 0 1px 0 rgb(15 23 42 / 0.08), 0 10px 18px -18px rgb(15 23 42 / 0.34);
-  }
-
-  .dark .playground-mobile-header {
-    background: rgb(3 7 18);
-    box-shadow: 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 18px -18px rgb(0 0 0 / 0.72);
-  }
-
-  .playground-mobile-scroller {
-    padding-top: 6rem;
-  }
-
-  .playground-mobile-composer {
-    position: fixed;
-    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
-  }
-
-  .composer-model-picker {
-    max-height: min(26rem, calc(100svh - 10rem));
-  }
-}
-
-@media (max-width: 640px) {
-  .board-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .board-toolbar-actions {
-    justify-content: space-between;
-  }
-
-  .playground-image-strip {
-    max-width: calc(100vw - 5.5rem);
-  }
-
-  .playground-image-thumbnail {
-    width: 9rem;
-    flex-basis: 9rem;
-  }
-
-  .image-board-detail-images {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (min-width: 640px) {
-  .image-board-grid,
-  .video-board-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1024px) {
-  .image-board-grid,
-  .video-board-grid {
-    grid-template-columns: repeat(var(--board-columns, 3), minmax(0, 1fr));
-  }
-}
-
-@media (hover: none) {
-  .image-board-card-overlay,
-  .video-board-card-overlay {
-    opacity: 1;
-    transform: translateY(0);
-  }
-
-  .playground-thumbnail-actions {
-    align-items: flex-start;
-    justify-content: flex-end;
-    padding: 0.375rem;
-    background: transparent;
-    opacity: 1;
-  }
-
-  .playground-thumbnail-actions button:last-child {
-    display: none;
-  }
-
-  .playground-attachment-edit {
-    opacity: 1;
-    pointer-events: auto;
-    background: rgb(15 23 42 / 0.38);
-  }
-}
-
-.playground-attachment-chip,
-.playground-pending-attachment {
-  display: inline-flex;
-  max-width: 100%;
-  align-items: center;
-  gap: 0.25rem;
-  border-radius: 9999px;
-  border: 1px solid rgb(226 232 240);
-  background: rgb(248 250 252);
-  padding: 0.25rem 0.5rem;
-  font-size: 0.75rem;
-  color: rgb(100 116 139);
-}
-
-.playground-pending-attachment {
-  position: relative;
-  background: rgb(255 255 255);
-}
-
-.playground-attachment-chip-image,
-.playground-pending-attachment-image {
-  height: 3.5rem;
-  width: 3.5rem;
-  overflow: hidden;
-  border-radius: 0.5rem;
-  padding: 0;
-}
-
-.playground-attachment-edit {
-  position: absolute;
-  inset: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgb(15 23 42 / 0.46);
-  color: rgb(255 255 255);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease, background-color 150ms ease;
-}
-
-.playground-pending-attachment-image:hover .playground-attachment-edit,
-.playground-pending-attachment-image:focus-within .playground-attachment-edit {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.playground-attachment-edit:hover {
-  background: rgb(14 116 144 / 0.66);
-}
-
-.playground-attachment-chip-image {
-  cursor: zoom-in;
-}
-
-.playground-attachment-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: rgb(148 163 184);
-  transition: color 150ms ease;
-}
-
-.playground-pending-attachment-image .playground-attachment-remove {
-  position: absolute;
-  right: 0.125rem;
-  top: 0.125rem;
-  z-index: 20;
-  height: 1.125rem;
-  width: 1.125rem;
-  border-radius: 9999px;
-  background: rgb(15 23 42 / 0.72);
-  color: white;
-}
-
-.playground-attachment-remove:hover {
-  color: rgb(239 68 68);
-}
-
-.dark .playground-attachment-chip,
-.dark .playground-pending-attachment {
-  border-color: rgb(55 65 81);
-  background: rgb(30 41 59);
-  color: rgb(203 213 225);
-}
-
-.playground-markdown {
-  white-space: normal;
-}
-
-.playground-markdown :deep(p) {
-  margin: 0.45rem 0;
-}
-
-.playground-markdown :deep(p:first-child),
-.playground-markdown :deep(ul:first-child),
-.playground-markdown :deep(ol:first-child),
-.playground-markdown :deep(pre:first-child),
-.playground-markdown :deep(blockquote:first-child) {
-  margin-top: 0;
-}
-
-.playground-markdown :deep(p:last-child),
-.playground-markdown :deep(ul:last-child),
-.playground-markdown :deep(ol:last-child),
-.playground-markdown :deep(pre:last-child),
-.playground-markdown :deep(blockquote:last-child) {
-  margin-bottom: 0;
-}
-
-.playground-markdown :deep(ul),
-.playground-markdown :deep(ol) {
-  margin: 0.5rem 0;
-  padding-left: 1.25rem;
-}
-
-.playground-markdown :deep(ul) {
-  list-style: disc;
-}
-
-.playground-markdown :deep(ol) {
-  list-style: decimal;
-}
-
-.playground-markdown :deep(li) {
-  margin: 0.2rem 0;
-}
-
-.playground-markdown :deep(a) {
-  color: rgb(2 132 199);
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-
-.playground-markdown :deep(blockquote) {
-  margin: 0.65rem 0;
-  border-left: 3px solid rgb(203 213 225);
-  padding-left: 0.75rem;
-  color: rgb(100 116 139);
-}
-
-.playground-markdown :deep(code) {
-  border-radius: 0.375rem;
-  background: rgb(241 245 249);
-  padding: 0.1rem 0.35rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  font-size: 0.88em;
-}
-
-.playground-markdown :deep(pre) {
-  margin: 0.65rem 0;
-  max-width: 100%;
-  overflow-x: auto;
-  border-radius: 0.5rem;
-  background: rgb(15 23 42);
-  padding: 0.875rem;
-  color: rgb(226 232 240);
-}
-
-.playground-markdown :deep(pre code) {
-  background: transparent;
-  padding: 0;
-  color: inherit;
-}
-
-.playground-markdown :deep(table) {
-  margin: 0.65rem 0;
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.92em;
-}
-
-.playground-markdown :deep(th),
-.playground-markdown :deep(td) {
-  border: 1px solid rgb(226 232 240);
-  padding: 0.35rem 0.5rem;
-}
-
-.playground-markdown :deep(th) {
-  background: rgb(248 250 252);
-  font-weight: 700;
-}
-
-.dark .playground-markdown :deep(a) {
-  color: rgb(125 211 252);
-}
-
-.dark .playground-markdown :deep(blockquote) {
-  border-left-color: rgb(71 85 105);
-  color: rgb(148 163 184);
-}
-
-.dark .playground-markdown :deep(code) {
-  background: rgb(30 41 59);
-}
-
-.dark .playground-markdown :deep(th),
-.dark .playground-markdown :deep(td) {
-  border-color: rgb(51 65 85);
-}
-
-.dark .playground-markdown :deep(th) {
-  background: rgb(15 23 42);
-}
-
-.playground-select-value,
-.playground-select-option {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-.playground-select-value {
-  width: 100%;
-}
-
-.playground-select-option {
-  flex: 1;
-}
-
-.playground-platform-icon {
-  display: inline-flex;
-  height: 1.125rem;
-  width: 1.125rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9999px;
-  background: rgb(248 250 252);
-}
-
-.dark .playground-platform-icon {
-  background: rgb(15 23 42);
-}
-
-.playground-compact-select :deep(.select-trigger),
-.image-option-select :deep(.select-trigger) {
-  min-height: 2.25rem;
-  border-radius: 0.5rem;
-  padding: 0.375rem 0.625rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.playground-compact-select :deep(.select-trigger) {
-  height: 2.25rem;
-}
-
-.playground-key-select :deep(.select-trigger) {
-  height: auto;
-  align-items: flex-start;
-}
-
-.playground-key-select :deep(.select-value) {
-  overflow: visible;
-  white-space: normal;
-  text-overflow: clip;
-}
-
-.playground-key-select-value {
-  overflow-wrap: anywhere;
-}
-
-@container playground-composer (max-width: 860px) {
-  .composer-image-panel {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .composer-image-panel > :nth-child(n + 4) {
-    grid-column: span 1;
-  }
-
-  .composer-image-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .composer-image-grid > :nth-child(-n + 3) {
-    grid-column: span 2;
-  }
-
-  .composer-image-grid > :nth-child(n + 4) {
-    grid-column: span 3;
-  }
-}
-
-@container playground-composer (max-width: 640px) {
-  .composer-model-picker {
-    grid-template-columns: 9.5rem minmax(0, 1fr);
-  }
-
-  .playground-key-select :deep(.select-trigger) {
-    height: 2.5rem;
-    align-items: center;
-  }
-
-  .playground-key-select :deep(.select-value),
-  .playground-key-select-value {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .playground-key-select-value {
-    overflow-wrap: normal;
-  }
-
-  .playground-key-select-label {
-    min-width: 0;
-    flex: 1 1 0%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .composer-image-panel {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .composer-image-panel > :nth-child(n) {
-    grid-column: auto;
-  }
-
-  .composer-toolbar-button {
-    min-height: 2.5rem;
-  }
-
-  .composer-toolbar-icon-button {
-    width: 2.5rem;
-  }
-
-  .composer-runtime-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .composer-runtime-grid {
-    width: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .composer-config-actions {
-    order: -1;
-    align-self: flex-end;
-  }
-
-  .composer-config-icon-button,
-  .image-option-button,
-  .image-count-control,
-  .image-format-control {
-    min-height: 2.5rem;
-  }
-
-  .composer-config-icon-button {
-    height: 2.5rem;
-    width: 2.5rem;
-    flex-basis: 2.5rem;
-  }
-
-  .composer-image-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .composer-image-grid > :nth-child(1),
-  .composer-image-grid > :nth-child(3) {
-    grid-column: span 1;
-  }
-
-  .composer-image-grid > :nth-child(2),
-  .composer-image-grid > :nth-child(4),
-  .composer-image-grid > :nth-child(5) {
-    grid-column: 1 / -1;
-  }
-
-  .playground-compact-select :deep(.select-trigger),
-  .image-option-select :deep(.select-trigger) {
-    min-height: 2.5rem;
-  }
-
-  .playground-compact-select :deep(.select-trigger) {
-    height: 2.5rem;
-  }
-
-  .image-count-segments button,
-  .image-format-segments button {
-    height: 2rem;
-  }
-}
-
-@container playground-composer (max-width: 420px) {
-  .composer-model-picker {
-    grid-template-columns: 9rem minmax(0, 1fr);
-  }
-
-  .composer-model-option {
-    padding-left: 0.5rem;
-    padding-right: 0.5rem;
-  }
-
-  .composer-runtime-grid,
-  .composer-image-grid,
-  .composer-video-panel {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .composer-model-select,
-  .composer-image-grid > :nth-child(n) {
-    grid-column: auto;
-  }
-}
-
-:global(.select-dropdown-portal .playground-select-option) {
-  gap: 0.375rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-:global(.select-dropdown-portal .playground-select-option .playground-platform-icon) {
-  height: 1.125rem;
-  width: 1.125rem;
-}
-</style>
+<style scoped src="./PlaygroundView.css"></style>

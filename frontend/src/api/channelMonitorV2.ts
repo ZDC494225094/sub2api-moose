@@ -144,18 +144,38 @@ export const MONITOR_ERROR_CATEGORIES = [
 
 export type MonitorErrorCategory = (typeof MONITOR_ERROR_CATEGORIES)[number]
 
+/**
+ * Active probe (主动检测) results folded into a cell, row or window. Users
+ * never receive setup results (probe account / target misconfiguration).
+ */
+export interface MonitorProbeSummary {
+  count: number
+  success: number
+  failure: number
+  /** Admin only: probes that failed for probe-account reasons. */
+  setup?: number
+  status: HealthState
+  avg_ttft_ms?: number | null
+  avg_duration_ms?: number | null
+  last_at?: string
+  last_outcome?: MonitorProbeOutcome
+  last_category?: string
+}
+
 export interface MonitorSnapshot {
   config: MonitorConfig
   coverage: MonitorCoverage
   metrics: MonitorMetric
   health: MonitorHealth
-  trend: Array<{ bucket_start: string; metrics: MonitorMetric; health: MonitorHealth }>
+  trend: Array<{ bucket_start: string; metrics: MonitorMetric; health: MonitorHealth; probe?: MonitorProbeSummary }>
+  probe?: MonitorProbeSummary
 }
 
 export interface MonitorMatrixBucket {
   bucket_start: string
   metrics: MonitorMetric
   health: MonitorHealth
+  probe?: MonitorProbeSummary
 }
 
 export interface MonitorMatrixRow {
@@ -166,6 +186,7 @@ export interface MonitorMatrixRow {
   metrics: MonitorMetric
   health: MonitorHealth
   buckets: MonitorMatrixBucket[]
+  probe?: MonitorProbeSummary
 }
 
 export interface MonitorMatrixResponse {
@@ -180,7 +201,7 @@ export interface MonitorDimensions {
   models: Array<{ value: string; label: string; platform?: string; request_count: number }>
 }
 
-export interface MonitorModelRow { platform: string; model: string; metrics: MonitorMetric; health: MonitorHealth }
+export interface MonitorModelRow { platform: string; model: string; metrics: MonitorMetric; health: MonitorHealth; probe?: MonitorProbeSummary }
 export interface MonitorErrorRow {
   category: string
   count: number
@@ -268,4 +289,90 @@ export async function getConfig() {
 export async function updateConfig(config: MonitorConfig) {
   const { data } = await apiClient.put<MonitorConfig>('/admin/channel-monitor-v2/config', config)
   return data
+}
+
+// ---- Active probe (主动检测, admin) ----
+
+export type MonitorProbeOutcome = 'ok' | 'fail' | 'setup'
+export type MonitorProbeInactiveReason = 'disabled' | 'no_probe_user' | 'no_targets' | 'mode_not_v2' | 'v2_disabled'
+
+export interface MonitorProbeTarget {
+  group_id: number
+  model: string
+}
+
+export interface MonitorProbeConfig {
+  version: number
+  enabled: boolean
+  interval_minutes: number
+  probe_user_id: number | null
+  targets: MonitorProbeTarget[]
+  updated_at?: string
+  updated_by?: number | null
+}
+
+export interface MonitorProbeResult {
+  id: number
+  bucket_start: string
+  created_at: string
+  platform: string
+  group_id: number
+  model: string
+  trigger: 'schedule' | 'manual'
+  outcome: MonitorProbeOutcome
+  upstream_state: string
+  http_status?: number | null
+  upstream_status?: number | null
+  error_category?: string
+  error_message?: string
+  ttft_ms?: number | null
+  duration_ms?: number | null
+  input_tokens: number
+  output_tokens: number
+}
+
+export interface MonitorProbeTargetStatus {
+  group_id: number
+  group_name?: string
+  platform?: string
+  model: string
+  last?: MonitorProbeResult | null
+  recent: MonitorProbeResult[]
+  summary_24h?: MonitorProbeSummary | null
+  next_due_at?: string | null
+}
+
+export interface MonitorProbeStatus {
+  config: MonitorProbeConfig
+  active: boolean
+  inactive_reason?: MonitorProbeInactiveReason
+  intervals: number[]
+  targets: MonitorProbeTargetStatus[]
+  max_daily_probes: number
+  probe_key_name_prefix: string
+  last_tick_at?: string | null
+  max_output_tokens: number
+  probe_prompt: string
+}
+
+export async function getProbeStatus() {
+  const { data } = await apiClient.get<MonitorProbeStatus>('/admin/channel-monitor-v2/probe')
+  return data
+}
+
+export async function updateProbeConfig(config: MonitorProbeConfig) {
+  const { data } = await apiClient.put<MonitorProbeConfig>('/admin/channel-monitor-v2/probe/config', config)
+  return data
+}
+
+export async function runProbe(target: MonitorProbeTarget) {
+  const { data } = await apiClient.post<MonitorProbeResult>('/admin/channel-monitor-v2/probe/run', target, { timeout: 90000 })
+  return data
+}
+
+export async function getProbeGroupModels(groupId: number) {
+  const { data } = await apiClient.get<{ models: string[] }>('/admin/channel-monitor-v2/probe/group-models', {
+    params: { group_id: groupId },
+  })
+  return data.models || []
 }

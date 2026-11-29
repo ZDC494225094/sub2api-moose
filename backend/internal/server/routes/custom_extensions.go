@@ -29,6 +29,9 @@ func registerCustomUserRoutes(authenticated *gin.RouterGroup, h *handler.Handler
 	playground.GET("/runs/:id/videos/:index", h.Extensions.Playground.GetRunVideo)
 	playground.GET("/runs/:id/audio/:index", h.Extensions.Playground.GetRunAudio)
 	playground.DELETE("/runs/:id", h.Extensions.Playground.CancelRun)
+	// Run ledger stays readable while the extension is off, like run queries.
+	playground.GET("/traces", h.Extensions.Playground.ListTraces)
+	playground.GET("/traces/:id", h.Extensions.Playground.GetTrace)
 	canvas := authenticated.Group("/canvas")
 	canvas.GET("/config", extensions.Require("infinite-canvas"), h.Extensions.Playground.GetCanvasConfig)
 	canvas.POST("/runs", extensions.Require("infinite-canvas"), h.Extensions.Playground.StartCanvasRun)
@@ -139,11 +142,22 @@ func registerCustomPublicIQMonitorRoute(v1 *gin.RouterGroup, h *handler.Handlers
 }
 
 // customGatewayCapture archives gateway request/response bodies for the
-// gateway-log-archive extension. It is mounted after API key auth and before
-// composite rewriting; without the extension it is a pass-through.
+// gateway-log-archive extension and records the outcome of this server's own
+// loopback requests (playground runs, channel probes) for their run ledgers.
+// It is mounted after API key auth and before composite rewriting; without
+// the archive extension only the loopback capture remains.
 func customGatewayCapture(h *handler.Handlers) gin.HandlerFunc {
-	if h == nil || h.Extensions == nil || h.Extensions.GatewayLogArchive == nil {
-		return func(c *gin.Context) { c.Next() }
+	archive := func(c *gin.Context) { c.Next() }
+	if h != nil && h.Extensions != nil && h.Extensions.GatewayLogArchive != nil {
+		archive = h.Extensions.GatewayLogArchive.GatewayCapture()
 	}
-	return h.Extensions.GatewayLogArchive.GatewayCapture()
+	return func(c *gin.Context) {
+		if finish := handler.BeginLoopbackTraceCapture(c); finish != nil {
+			defer finish()
+		}
+		archive(c)
+		// Keep the remaining handlers inside this frame so the deferred
+		// capture sees their result; a no-op when archive already ran them.
+		c.Next()
+	}
 }

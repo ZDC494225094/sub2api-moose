@@ -247,6 +247,23 @@
         />
       </section>
 
+      <p
+        v-if="snapshot?.probe && snapshot.probe.count > 0"
+        class="-mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
+        data-testid="v2-probe-summary"
+        :title="t('channelMonitorV2.probe.legendHint')"
+      >
+        <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset" :class="probeTone(snapshot.probe.status)">
+          <span class="h-1.5 w-1.5 rounded-full bg-current"></span>
+          {{ t('channelMonitorV2.probe.snapshotTitle') }}
+        </span>
+        {{ t('channelMonitorV2.probe.snapshotValue', {
+          status: t('channelMonitorV2.probe.status.' + snapshot.probe.status),
+          success: snapshot.probe.success,
+          failure: snapshot.probe.failure,
+        }) }}
+      </p>
+
       <div class="relative min-h-[320px]">
         <MonitorTrendChart
           v-if="trendView === 'line'"
@@ -556,6 +573,20 @@ const matrixGroupBy = ref<MonitorMatrixGroupBy>(parseMatrixGroupBy(route.query.g
 const healthMode = ref<HealthMode>(parseHealthMode(route.query.health_mode))
 const trendView = ref<TrendView>(parseTrendView(route.query.trend_view))
 const dimensions = ref<MonitorDimensions>({ platforms: [], groups: [], models: [] })
+/** Tone for the active-probe summary pill (主动检测). */
+function probeTone(status: string): string {
+  switch (status) {
+    case 'healthy':
+      return 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/30'
+    case 'warning':
+      return 'bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/30'
+    case 'critical':
+      return 'bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-400/30'
+    default:
+      return 'bg-gray-100 text-gray-600 ring-gray-500/20 dark:bg-white/5 dark:text-gray-300 dark:ring-white/10'
+  }
+}
+
 const snapshot = ref<MonitorSnapshot | null>(null)
 const matrix = ref<MonitorMatrixResponse | null>(null)
 const modelRows = ref<MonitorModelRow[]>([])

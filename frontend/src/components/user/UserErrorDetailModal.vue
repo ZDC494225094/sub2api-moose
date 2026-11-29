@@ -49,6 +49,16 @@
           <p class="mt-0.5 text-gray-900 dark:text-dark-100">{{ detail.platform || '-' }}</p>
         </div>
         <!-- Upstream status code -->
+        <div>
+          <span class="font-medium text-gray-500 dark:text-dark-400">{{ t('usage.upstreamState.title') }}</span>
+          <p class="mt-0.5">
+            <span
+              class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ring-1 ring-inset"
+              :class="upstreamStateBadgeClass(detail.upstream_state)"
+              :title="t(upstreamStateHintKey(detail.upstream_state))"
+            >{{ t(upstreamStateLabelKey(detail.upstream_state)) }}</span>
+          </p>
+        </div>
         <div v-if="detail.upstream_status_code != null">
           <span class="font-medium text-gray-500 dark:text-dark-400">{{ t('usage.errors.detail.upstreamStatus') }}</span>
           <p class="mt-0.5 text-gray-900 dark:text-dark-100">{{ detail.upstream_status_code }}</p>
@@ -76,6 +86,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { getMyErrorDetail } from '@/api/usage'
 import { formatDateTime } from '@/utils/format'
+import { upstreamStateBadgeClass, upstreamStateHintKey, upstreamStateLabelKey } from '@/utils/usageUpstreamState'
 import type { UserErrorRequestDetail } from '@/types'
 
 const props = defineProps<{

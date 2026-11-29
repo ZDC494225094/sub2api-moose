@@ -192,7 +192,9 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	channelMonitorUserHandler := handler.NewChannelMonitorUserHandler(channelMonitorService, settingService)
 	channelMonitorV2Repository := repository.NewChannelMonitorV2Repository(db)
 	channelMonitorV2Service := service.ProvideChannelMonitorV2Service(channelMonitorV2Repository, settingService)
-	channelMonitorV2Handler := handler.NewChannelMonitorV2Handler(channelMonitorV2Service, apiKeyService)
+	channelMonitorV2ProbeRepository := repository.NewChannelMonitorV2ProbeRepository(db)
+	channelMonitorV2ProbeService := wiring.ProvideChannelMonitorV2Probe(channelMonitorV2ProbeRepository, channelMonitorV2Repository, channelMonitorV2Service, settingService, apiKeyService, gatewayService, db)
+	channelMonitorV2Handler := handler.NewChannelMonitorV2Handler(channelMonitorV2Service, apiKeyService, channelMonitorV2ProbeService)
 	dashboardAggregationRepository := repository.NewDashboardAggregationRepository(db)
 	dashboardStatsCache := repository.NewDashboardCache(redisClient, configConfig)
 	dashboardService := service.NewDashboardService(usageLogRepository, dashboardAggregationRepository, dashboardStatsCache, configConfig)
@@ -336,7 +338,8 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	operationsHandler := admin.NewOperationsHandler(operationsService, operationsMarketingEmailService, userBalanceSnapshotService)
 	playgroundVideoAssetRepository := repository.NewPlaygroundVideoAssetRepository(db)
 	canvasBillingService := service.NewCanvasBillingService(canvasBillingRepository, apiKeyService, subscriptionService, gatewayService, billingCacheService, configConfig)
-	playgroundRunService := service.ProvidePlaygroundRunService(redisClient, playgroundVideoAssetRepository, imageStorageSettingService, canvasBillingService)
+	playgroundTraceRepository := repository.NewPlaygroundTraceRepository(db)
+	playgroundRunService := wiring.ProvidePlaygroundRunService(redisClient, playgroundVideoAssetRepository, imageStorageSettingService, canvasBillingService, playgroundTraceRepository)
 	playgroundHandler := handler.NewPlaygroundHandler(playgroundRunService, apiKeyService, gatewayService)
 	rechargecampaignsHandler := wiring.ProvideRechargeCampaigns(client, affiliateService)
 	v6 := repository.NewLotteryActivityRepository(db)
@@ -398,7 +401,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	channelMonitorRunner := service.ProvideChannelMonitorRunner(channelMonitorService, settingService, channelMonitorQuotaFetcher)
 	channelMonitorV2Aggregator := service.ProvideChannelMonitorV2Aggregator(channelMonitorV2Repository, db, settingService)
 	userPlatformQuotaUsageFlusher := service.ProvideUserPlatformQuotaUsageFlusher(configConfig, billingCache, serviceUserPlatformQuotaRepository, timingWheelService)
-	v13 := provideCleanup(extensionHandlers, client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, apiKeyService, authCacheInvalidationWorker, schedulerSnapshotService, tokenRefreshService, accountExpiryService, cnProviderBalanceCheckService, openAICodexVersionSyncService, claudeCodeVersionSyncService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, geminiCachedContentService, batchImageCleanupService, batchImageWorkerRuntime, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, usageBillingLaneCombiner, balanceNotifyService, digestSessionStore, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, scheduledTestRunnerService, backupService, userBalanceSnapshotService, paymentOrderExpiryService, channelMonitorRunner, channelMonitorV2Aggregator, userPlatformQuotaUsageFlusher, upstreamBillingProbeService, ollamaCloudUsageService, openCodeGoUsageService, auditLogService, openAIQuotaAutoResetService, promptService, pluginManager, playgroundRunService)
+	v13 := provideCleanup(extensionHandlers, client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, apiKeyService, authCacheInvalidationWorker, schedulerSnapshotService, tokenRefreshService, accountExpiryService, cnProviderBalanceCheckService, openAICodexVersionSyncService, claudeCodeVersionSyncService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, geminiCachedContentService, batchImageCleanupService, batchImageWorkerRuntime, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, usageBillingLaneCombiner, balanceNotifyService, digestSessionStore, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, scheduledTestRunnerService, backupService, userBalanceSnapshotService, paymentOrderExpiryService, channelMonitorRunner, channelMonitorV2Aggregator, userPlatformQuotaUsageFlusher, upstreamBillingProbeService, ollamaCloudUsageService, openCodeGoUsageService, auditLogService, openAIQuotaAutoResetService, promptService, pluginManager, playgroundRunService, channelMonitorV2ProbeService)
 	application := &Application{
 		Server:        httpServer,
 		PromptAudit:   promptService,
@@ -491,8 +494,13 @@ func provideCleanup(
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 	playgroundRuns *service.PlaygroundRunService,
+	channelMonitorV2Probe *service.ChannelMonitorV2ProbeService,
 ) func() {
 	return func() {
+
+		if channelMonitorV2Probe != nil {
+			channelMonitorV2Probe.Stop()
+		}
 		if extensions != nil && extensions.BotNotify != nil {
 			extensions.BotNotify.Runtime.Stop()
 		}

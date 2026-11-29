@@ -67,7 +67,7 @@ export const customExtensionRoutes: RouteRecordRaw[] = [
   {
     path: '/playground',
     name: 'Playground',
-    component: () => import('@/views/user/PlaygroundView.vue'),
+    component: () => import('@/extensions/modules/playground/PlaygroundView.vue'),
     meta: {
       requiresAuth: true,
       requiresAdmin: false,

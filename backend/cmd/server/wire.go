@@ -139,8 +139,13 @@ func provideCleanup(
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 	playgroundRuns *service.PlaygroundRunService,
+	channelMonitorV2Probe *service.ChannelMonitorV2ProbeService,
 ) func() {
 	return func() {
+		// Stop the active probe first: it issues loopback gateway requests.
+		if channelMonitorV2Probe != nil {
+			channelMonitorV2Probe.Stop()
+		}
 		if extensions != nil && extensions.BotNotify != nil {
 			extensions.BotNotify.Runtime.Stop()
 		}

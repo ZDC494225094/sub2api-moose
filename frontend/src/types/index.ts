@@ -2335,6 +2335,8 @@ export interface UserErrorRequest {
   request_type?: number
   stream?: boolean
   user_agent?: string
+  /** reached | network | not_sent | unknown (whether an upstream provider was reached) */
+  upstream_state?: string
 }
 
 export interface UserErrorRequestDetail extends UserErrorRequest {
