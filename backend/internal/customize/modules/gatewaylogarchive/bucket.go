@@ -455,6 +455,56 @@ func (s *Store) ModelStats(ctx context.Context, bucketID int64) ([]ModelStat, er
 	return out, rows.Err()
 }
 
+// DayStat is the archived size of one capture day, split by upload state.
+type DayStat struct {
+	Day           string `json:"day"`
+	UploadedBytes int64  `json:"uploaded_bytes"`
+	// Sealed, uploading or failed: written but not yet in a bucket.
+	PendingBytes int64 `json:"pending_bytes"`
+	OpenBytes    int64 `json:"open_bytes"`
+	BundleCount  int64 `json:"bundle_count"`
+	EntryCount   int64 `json:"entry_count"`
+}
+
+// DayStats sums bundles by capture day from fromDay (YYYY-MM-DD) on, oldest
+// first. It reads the bundle index, so days past the index retention only
+// keep bundles that are not yet pruned.
+func (s *Store) DayStats(ctx context.Context, fromDay string) ([]DayStat, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT day, status, COUNT(*), COALESCE(SUM(entry_count), 0), COALESCE(SUM(size_bytes), 0)
+		FROM gateway_log_archive_bundles WHERE day >= $1 AND delete_requested_at IS NULL
+		GROUP BY day, status ORDER BY day`, fromDay)
+	if err != nil {
+		return nil, fmt.Errorf("gateway-log-archive: day stats: %w", err)
+	}
+	defer rows.Close()
+	out := []DayStat{}
+	for rows.Next() {
+		var day, status string
+		var bundles, entries, size int64
+		if err := rows.Scan(&day, &status, &bundles, &entries, &size); err != nil {
+			return nil, err
+		}
+		if n := len(out); n == 0 || out[n-1].Day != day {
+			out = append(out, DayStat{Day: day})
+		}
+		d := &out[len(out)-1]
+		d.BundleCount += bundles
+		d.EntryCount += entries
+		switch status {
+		case "uploaded":
+			d.UploadedBytes += size
+		case "open":
+			d.OpenBytes += size
+		default:
+			d.PendingBytes += size
+		}
+	}
+	return out, rows.Err()
+}
+
 // scanTime accepts PostgreSQL time values and the text SQLite returns for
 // aggregates (MAX loses the column type there).
 type scanTime struct{ t *time.Time }

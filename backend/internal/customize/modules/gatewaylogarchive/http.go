@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -29,12 +30,14 @@ func (h *Handler) Register(group *gin.RouterGroup, manager *customize.Manager) {
 	g.PUT("/buckets/:id", h.updateBucket)
 	g.DELETE("/buckets/:id", h.deleteBucket)
 	g.GET("/stats/models", h.modelStats)
+	g.GET("/stats/days", h.dayStats)
 	g.GET("/status", h.status)
 	g.POST("/flush", h.flush)
 	g.GET("/bundles", h.listBundles)
 	g.GET("/bundles/:id", h.getBundle)
 	g.POST("/bundles/:id/retry", h.retryBundle)
 	g.DELETE("/bundles/:id", h.deleteBundle)
+	g.POST("/bundles/:id/forget", h.forgetBundle)
 	g.GET("/bundles/:id/download", h.downloadBundle)
 	g.GET("/bundles/:id/deliveries", h.listDeliveries)
 	g.GET("/entries", h.listEntries)
@@ -356,6 +359,22 @@ func (h *Handler) modelStats(c *gin.Context) {
 	response.Success(c, gin.H{"items": items, "total_bundles": bundles, "total_entries": entries, "total_bytes": bytes})
 }
 
+// dayStats returns the archived size per capture day for the last `days`
+// days (default 30, at most 366), today included.
+func (h *Handler) dayStats(c *gin.Context) {
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "30"))
+	if days < 1 || days > 366 {
+		days = 30
+	}
+	now := time.Now()
+	today, from := h.Runtime.dayOf(now), h.Runtime.dayOf(now.AddDate(0, 0, 1-days))
+	items, err := h.Runtime.Store.DayStats(c.Request.Context(), from)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, gin.H{"items": items, "from": from, "to": today})
+}
+
 func (h *Handler) status(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	response.Success(c, h.Runtime.Status(c.Request.Context()))
@@ -484,6 +503,47 @@ func (h *Handler) deleteBundle(c *gin.Context) {
 		pipe.cancelUpload(id)
 	}
 	response.Success(c, gin.H{"delete_requested": true, "node_id": b.NodeID, "local": local})
+}
+
+// forgetBundle removes the index of a deleted bundle whose node has not
+// cleaned it up in time, typically an instance that no longer runs. RustFS
+// staged fragments are deleted; a local file, if that node still has its disk,
+// stays there.
+func (h *Handler) forgetBundle(c *gin.Context) {
+	b, ok := h.loadBundle(c)
+	if !ok {
+		return
+	}
+	h.Runtime.mu.Lock()
+	local := b.NodeID == h.Runtime.nodeID
+	h.Runtime.mu.Unlock()
+	switch {
+	case b.DeleteRequestedAt == nil:
+		response.BadRequest(c, "请先删除该归档文件")
+		return
+	case local:
+		response.BadRequest(c, "该文件属于当前节点，由本节点自动清理；长时间未完成时请查看最近错误")
+		return
+	case time.Since(*b.DeleteRequestedAt) < forgetDeleteAfter:
+		response.BadRequest(c, fmt.Sprintf("删除请求发出不到 %d 分钟，节点 %s 可能仍在清理，请稍后再试", int(forgetDeleteAfter/time.Minute), b.NodeID))
+		return
+	}
+	ctx := c.Request.Context()
+	if b.StageBucketID != nil {
+		pipe := h.Runtime.current()
+		if pipe == nil {
+			response.BadRequest(c, "归档模块未运行，无法删除 RustFS 暂存片段")
+			return
+		}
+		if err := pipe.removeBundleData(ctx, h.Runtime.Store, b, false); err != nil {
+			response.BadRequest(c, "删除 RustFS 暂存片段失败："+storageErrorText(err))
+			return
+		}
+	}
+	if response.ErrorFrom(c, h.Runtime.Store.forgetBundle(ctx, b.ID)) {
+		return
+	}
+	response.Success(c, gin.H{"forgotten": true, "node_id": b.NodeID})
 }
 
 func (h *Handler) downloadBundle(c *gin.Context) {

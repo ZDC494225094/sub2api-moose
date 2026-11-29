@@ -106,9 +106,9 @@ const diskTight = computed(() => props.status.disk_free_bytes >= 0 && backlog.va
 </script>
 
 <template>
-  <section v-if="stats" class="mt-4 space-y-4 rounded-xl border border-gray-100 p-4 dark:border-dark-700" data-testid="upload-stats">
+  <section v-if="stats" class="card space-y-4 p-5" data-testid="upload-stats">
     <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ detectorEnabled ? '上传与脱敏统计' : '上传统计' }}</h3>
+      <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{ detectorEnabled ? '上传与脱敏统计' : '上传统计' }}</h3>
       <span class="text-xs text-gray-500 dark:text-dark-400">当前节点，统计开始于 {{ formatTime(stats.totals.since) }}；节点重启后重新统计</span>
     </div>
 

@@ -208,3 +208,37 @@ func TestStoreBucketsAndUploadStatsOnSQLite(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1500), usage[second.ID].SizeBytes, "totals of a deleted bucket remain")
 }
+
+func TestStoreDayStatsOnSQLite(t *testing.T) {
+	ctx := context.Background()
+	s := sqliteStore(t)
+	insert := func(day, model, status string, size, entries int64, deleteRequested bool) {
+		t.Helper()
+		var del any
+		if deleteRequested {
+			del = time.Now()
+		}
+		_, err := s.DB.Exec(`INSERT INTO gateway_log_archive_bundles (node_id, day, model_key, part, file_name, status, size_bytes, entry_count, delete_requested_at)
+			VALUES ('n', $1, $2, 1, $2 || '-' || $1 || '.jsonl', $3, $4, $5, $6)`, day, model, status, size, entries, del)
+		require.NoError(t, err)
+	}
+	insert("2026-11-01", "Opus", "uploaded", 1000, 3, false)
+	insert("2026-11-27", "Opus", "uploaded", 400, 2, false)
+	insert("2026-11-27", "GPT", "failed", 100, 1, false)
+	insert("2026-11-28", "Opus", "uploading", 50, 1, false)
+	insert("2026-11-28", "GPT", "sealed", 70, 1, true) // being deleted: excluded
+	insert("2026-11-29", "Opus", "open", 20, 1, false)
+
+	got, err := s.DayStats(ctx, "2026-11-27")
+	require.NoError(t, err)
+	require.Equal(t, []DayStat{
+		{Day: "2026-11-27", UploadedBytes: 400, PendingBytes: 100, BundleCount: 2, EntryCount: 3},
+		{Day: "2026-11-28", PendingBytes: 50, BundleCount: 1, EntryCount: 1},
+		{Day: "2026-11-29", OpenBytes: 20, BundleCount: 1, EntryCount: 1},
+	}, got, "oldest first, days before the window left out")
+
+	empty, err := s.DayStats(ctx, "2026-12-01")
+	require.NoError(t, err)
+	require.NotNil(t, empty)
+	require.Empty(t, empty)
+}

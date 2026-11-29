@@ -1,0 +1,86 @@
+/* Shared look of the gateway log archive page and its panels. */
+
+.gla-title {
+  @apply text-lg font-semibold tracking-tight text-gray-900 dark:text-white;
+}
+
+.gla-desc {
+  @apply mt-1 text-sm leading-6 text-gray-500 dark:text-dark-400;
+}
+
+.gla-card-title {
+  @apply text-base font-semibold text-gray-900 dark:text-white;
+}
+
+/* KPI card: icon on the left, label / value / note on the right. */
+.gla-stat {
+  @apply flex min-w-0 items-center gap-3 p-4 text-left sm:gap-4;
+}
+
+button.gla-stat {
+  @apply hover:border-primary-200 hover:shadow-card-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:hover:border-primary-800/60;
+}
+
+.gla-stat-icon {
+  @apply hidden h-11 w-11 shrink-0 place-items-center rounded-xl sm:grid bg-gray-50 text-gray-500 ring-1 ring-gray-100 dark:bg-dark-700/60 dark:text-dark-300 dark:ring-dark-600/60;
+}
+
+.gla-stat-label {
+  @apply block text-xs font-medium text-gray-500 dark:text-dark-400;
+}
+
+.gla-stat-value {
+  @apply block truncate text-2xl font-bold leading-tight tabular-nums text-gray-900 dark:text-white;
+}
+
+.gla-stat-sub {
+  @apply mt-0.5 block truncate text-xs text-gray-500 dark:text-dark-400;
+}
+
+/* Text-style row actions. */
+.gla-links {
+  @apply inline-flex flex-wrap items-center justify-end gap-x-3 gap-y-1;
+}
+
+.gla-link {
+  @apply inline-flex items-center gap-1 whitespace-nowrap rounded text-sm font-medium text-primary-600 transition-colors hover:text-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:text-primary-400 dark:hover:text-primary-300;
+}
+
+.gla-link-danger {
+  @apply text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300;
+}
+
+/* Labelled filter row above a table. */
+.gla-filters {
+  @apply flex flex-wrap items-center gap-x-5 gap-y-3;
+}
+
+.gla-filter {
+  @apply flex min-w-0 items-center gap-2;
+}
+
+.gla-filter-label {
+  @apply shrink-0 text-sm font-medium text-gray-700 dark:text-gray-300;
+}
+
+.gla-file-icon {
+  @apply shrink-0 text-gray-400 dark:text-dark-400;
+}
+
+.gla-pager {
+  @apply flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 px-4 py-3 text-sm text-gray-500 dark:border-dark-700 dark:text-dark-400;
+}
+
+/* Segmented control (time range, modes). */
+.gla-segment {
+  @apply inline-flex rounded-lg bg-gray-100 p-0.5 dark:bg-dark-800;
+}
+
+.gla-segment button {
+  @apply rounded-md px-3 py-1 text-xs font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-dark-400 dark:hover:text-white;
+}
+
+.gla-segment button[aria-pressed='true'],
+.gla-segment button[aria-checked='true'] {
+  @apply bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white;
+}

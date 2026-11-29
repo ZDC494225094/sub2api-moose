@@ -4,12 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/customize"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -167,4 +172,49 @@ func TestCommitAfterDeleteRequestIsRejected(t *testing.T) {
 	require.NoError(t, store.releaseDeleted(ctx, b.ID))
 	require.NoError(t, store.purgeBundle(ctx, b.ID))
 	require.Equal(t, 0, bundleCount(t, store))
+}
+
+// A delete whose node never carries it out (the instance is gone) can be
+// dropped from the index by an admin on another node, but only once the owner
+// has had time to act.
+func TestForgetStaleDeleteOfAnotherNode(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := sqliteStore(t)
+	r := NewRuntime(store, &toggle{}, Hooks{}, t.TempDir())
+	r.nodeID = "node-here"
+	admin := gin.New()
+	(&Handler{Runtime: r}).Register(admin.Group("/admin"), customize.NewManager(flagStore{"true"}))
+	forget := func(id int64, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		admin.ServeHTTP(w, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/admin/gateway-log-archive/bundles/%d/forget", id), nil))
+		require.Equal(t, want, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	insert := func(node, status, requested string) int64 {
+		t.Helper()
+		var id int64
+		require.NoError(t, store.DB.QueryRow(`INSERT INTO gateway_log_archive_bundles (node_id, day, model_key, part, file_name, status, local_path, delete_requested_at)
+			VALUES ($1, '2026-11-21', $2, 1, 'x.jsonl', $3, '/gone/x.jsonl', `+requested+`) RETURNING id`, node, node+status+requested, status).Scan(&id))
+		_, err := store.DB.Exec(`INSERT INTO gateway_log_archive_entries (bundle_id, seq, entry_name, header_offset, compressed_size, uncompressed_size, crc32, started_at, ended_at)
+			VALUES ($1, 1, 'e', 0, 0, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, id)
+		require.NoError(t, err)
+		return id
+	}
+	old := `datetime('now', '-1 hour')`
+
+	require.Contains(t, forget(insert("node-gone", StatusFailed, "NULL"), http.StatusBadRequest), "请先删除")
+	require.Contains(t, forget(insert("node-here", StatusSealed, old), http.StatusBadRequest), "当前节点")
+	require.Contains(t, forget(insert("node-gone", StatusSealed, "CURRENT_TIMESTAMP"), http.StatusBadRequest), "不到 10 分钟")
+	forget(999999, http.StatusNotFound)
+	before := bundleCount(t, store)
+
+	// A node that died mid-upload leaves the row marked uploading.
+	id := insert("node-gone", StatusUploading, old)
+	require.Contains(t, forget(id, http.StatusOK), `"forgotten":true`)
+	require.Equal(t, before, bundleCount(t, store))
+	var entries int
+	require.NoError(t, store.DB.QueryRow(`SELECT COUNT(*) FROM gateway_log_archive_entries WHERE bundle_id = $1`, id).Scan(&entries))
+	require.Zero(t, entries)
+	forget(id, http.StatusNotFound)
 }

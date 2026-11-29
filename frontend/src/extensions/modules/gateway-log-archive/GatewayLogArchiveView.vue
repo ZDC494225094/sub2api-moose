@@ -1,21 +1,14 @@
 <template>
   <AppLayout>
-    <div class="mx-auto w-full max-w-7xl space-y-6">
-      <header class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div class="flex min-w-0 items-start gap-4">
-          <div class="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-primary-50 text-primary-600 ring-1 ring-primary-100 dark:bg-primary-900/20 dark:text-primary-300 dark:ring-primary-800/40">
-            <Icon name="database" size="lg" />
-          </div>
-          <div class="min-w-0">
-            <h1 class="text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">网关日志存储</h1>
-            <p class="mt-1 max-w-3xl text-sm leading-6 text-gray-500 dark:text-dark-400">
-              每行保存一个会话 JSON，同模型按天合并为大体积 JSONL 文件，不压缩，按优先级上传到存储桶。
-            </p>
-          </div>
+    <div class="mx-auto w-full max-w-7xl space-y-5">
+      <header class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div class="min-w-0">
+          <h1 class="text-2xl font-bold tracking-tight text-gray-900 dark:text-white sm:text-[28px]">网关日志存储</h1>
+          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">按模型聚合会话 JSONL，按优先级上传至存储桶。</p>
         </div>
         <div class="flex shrink-0 gap-2">
           <button type="button" class="btn btn-secondary" :disabled="busy" @click="refreshAll">
-            <Icon name="refresh" size="sm" />刷新
+            <Icon name="refresh" size="sm" :class="{ 'animate-spin': busy }" />刷新
           </button>
           <button type="button" class="btn btn-primary" :disabled="busy || !status?.running" @click="flush">
             <Icon name="upload" size="sm" />立即结束写入并上传
@@ -23,6 +16,38 @@
         </div>
       </header>
 
+      <div
+        class="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-gray-100 bg-white/70 px-4 py-2.5 text-sm text-gray-500 shadow-sm dark:border-dark-700/60 dark:bg-dark-800/40 dark:text-dark-400"
+        data-testid="status-strip"
+      >
+        <span class="inline-flex items-center gap-2 font-medium" :class="status?.capturing ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-600 dark:text-dark-300'">
+          <span class="h-2 w-2 rounded-full" :class="status?.capturing ? 'animate-pulse bg-emerald-500' : 'bg-gray-400'" />
+          {{ !status ? '读取中' : status.capturing ? '正在采集' : '未在采集' }}
+        </span>
+        <template v-if="status">
+          <span v-if="status.reason" class="text-amber-600 dark:text-amber-400">{{ status.reason }}</span>
+          <template v-if="status.node_id">
+            <span class="text-gray-300 dark:text-dark-600" aria-hidden="true">·</span>
+            <span :title="status.node_id">当前节点 <span class="font-mono text-gray-800 dark:text-gray-200">{{ status.node_id.slice(0, 8) }}</span></span>
+          </template>
+          <span class="text-gray-300 dark:text-dark-600" aria-hidden="true">·</span>
+          <span>今日 <span class="font-mono text-gray-800 dark:text-gray-200">{{ status.today }}</span></span>
+          <span class="text-gray-300 dark:text-dark-600" aria-hidden="true">·</span>
+          <span>剩余空间 <span class="font-mono text-gray-800 dark:text-gray-200">{{ status.disk_free_bytes >= 0 ? formatBytes(status.disk_free_bytes) : '未知' }}</span></span>
+          <span class="text-gray-300 dark:text-dark-600" aria-hidden="true">·</span>
+          <span class="flex min-w-0 gap-1" :title="status.data_dir">
+            <span class="shrink-0">数据目录</span><span class="max-w-[16rem] truncate font-mono text-gray-800 dark:text-gray-200">{{ status.data_dir }}</span>
+          </span>
+        </template>
+      </div>
+
+      <p v-if="status?.rustfs_fallback" role="status" class="flex items-start gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+        <Icon name="exclamationTriangle" size="sm" class="mt-0.5 shrink-0" />
+        <span class="min-w-0 break-words">
+          此节点正在使用本地回退，RustFS 恢复后自动补传。
+          <template v-if="status.rustfs_probe">上次 RustFS 探测（{{ formatTime(status.rustfs_probe.at) }}）：{{ status.rustfs_probe.error || '成功' }}</template>
+        </span>
+      </p>
       <p v-if="error" role="alert" class="flex items-start gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">
         <Icon name="exclamationCircle" size="sm" class="mt-0.5 shrink-0" /><span class="min-w-0 break-words">{{ error }}</span>
       </p>
@@ -30,106 +55,87 @@
         <Icon name="checkCircle" size="sm" class="mt-0.5 shrink-0" /><span class="min-w-0 break-words">{{ notice }}</span>
       </p>
 
-      <div class="sticky top-16 z-20 rounded-xl border border-primary-100 bg-white p-3 shadow-sm dark:border-primary-900/40 dark:bg-dark-800" data-testid="upload-progress">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span class="min-w-0 break-all font-medium text-gray-800 dark:text-gray-200">
-            <template v-if="upload">正在上传 {{ upload.file_name }}<template v-if="upload.bucket"> → {{ upload.bucket }}</template></template>
-            <template v-else>上传进度</template>
+      <section v-if="status" class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <button type="button" class="card gla-stat" @click="tab = 'stats'">
+          <span class="gla-stat-icon"><Icon name="cloud" size="md" /></span>
+          <span class="min-w-0">
+            <span class="gla-stat-label">已上传总量</span>
+            <span class="gla-stat-value">{{ formatBytes(status.uploaded_bytes) }}</span>
+            <span class="gla-stat-sub">{{ status.uploaded_bundles.toLocaleString() }} 个文件 · <span class="text-primary-600 dark:text-primary-400">按模型查看 ›</span></span>
           </span>
-          <span v-if="upload" class="flex max-w-full flex-wrap items-center gap-3">
-            <span v-if="upload.total > 0" class="font-mono text-xs text-gray-500 dark:text-dark-400">
-              存储桶已确认 {{ formatBytes(upload.sent) }} / {{ formatBytes(upload.total) }} · {{ uploadPercent.toFixed(2) }}%
-            </span>
-            <span v-else class="font-mono text-xs text-gray-500 dark:text-dark-400">存储桶已确认 {{ formatBytes(upload.sent) }} · 总大小待确定</span>
-            <button type="button" class="btn btn-ghost btn-sm text-red-600 dark:text-red-400" :disabled="busy" @click="askDelete(uploadingBundle)">删除此文件</button>
+        </button>
+        <button type="button" class="card gla-stat" @click="tab = 'buckets'">
+          <span class="gla-stat-icon"><Icon name="database" size="md" /></span>
+          <span class="min-w-0">
+            <span class="gla-stat-label">可用存储桶</span>
+            <span class="gla-stat-value" :class="{ '!text-amber-600 dark:!text-amber-400': !status.storage_buckets }">{{ status.storage_buckets }}</span>
+            <span class="gla-stat-sub">共 {{ buckets.length }} 个 · 失败自动切换 ›</span>
           </span>
-          <span v-else class="text-xs text-gray-500 dark:text-dark-400">{{ progressLabel }}</span>
-        </div>
-        <div class="progress mt-2" role="progressbar" aria-label="当前节点上传进度" aria-valuemin="0" aria-valuemax="100"
-             :aria-valuenow="progressIndeterminate ? undefined : uploadPercent" :aria-valuetext="progressLabel">
-          <div class="progress-bar" :class="{ 'progress-indeterminate': progressIndeterminate }" :style="progressIndeterminate ? undefined : { width: uploadPercent + '%' }" />
-        </div>
-        <p v-if="upload" class="mt-2 break-words text-xs text-gray-600 dark:text-dark-400">
-          <template v-if="upload.phase">{{ upload.phase }} · </template>
-          已交给网络传输 {{ formatBytes(upload.body_bytes ?? 0) }}（含重传）
-          <template v-if="uploadRate !== null"> · 速度 {{ formatBytes(uploadRate) }}/s</template>
-          <template v-if="uploadEta"> · 预计剩余 {{ uploadEta }}</template>
-          <template v-if="uploadElapsed"> · 本次已用 {{ uploadElapsed }}</template>
-          <template v-if="upload.attempt"> · 第 {{ upload.attempt }} 次尝试</template>
-          <template v-if="upload.part_retries"> · 分片重试 {{ upload.part_retries }} 次</template>
-        </p>
-        <p v-if="upload && status" class="mt-1 text-xs text-gray-500 dark:text-dark-400">
-          字节进度来自当前节点 {{ status.node_id }}。
-        </p>
-      </div>
-
-      <section v-if="status" class="card p-5">
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <span
-            class="inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-medium"
-            :class="status.capturing
-              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
-              : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300'"
-          >
-            <span class="h-2 w-2 rounded-full" :class="status.capturing ? 'animate-pulse bg-emerald-500' : 'bg-gray-400'" />
-            {{ status.capturing ? '正在采集' : '未在采集' }}
+        </button>
+        <div class="card gla-stat">
+          <span class="gla-stat-icon"><Icon name="users" size="md" /></span>
+          <span class="min-w-0">
+            <span class="gla-stat-label">活跃会话</span>
+            <span class="gla-stat-value">{{ status.active_sessions }}</span>
+            <span class="gla-stat-sub">待写入 {{ status.queued_exchanges + status.pending_flushes }} 条</span>
           </span>
-          <span v-if="status.reason" class="text-sm text-amber-600 dark:text-amber-400">{{ status.reason }}</span>
-          <span v-if="status.rustfs_fallback" class="text-sm text-amber-600 dark:text-amber-400">此节点正在使用本地回退，RustFS 恢复后自动补传。</span>
-          <dl class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-gray-500 dark:text-dark-400 lg:ml-auto">
-            <div v-if="status.node_id" class="flex gap-1" :title="status.node_id"><dt>当前节点</dt><dd class="font-mono">{{ status.node_id.slice(0, 8) }}</dd></div>
-            <div class="flex gap-1"><dt>今日</dt><dd class="font-mono text-gray-700 dark:text-gray-300">{{ status.today }}</dd></div>
-            <div class="flex gap-1">
-              <dt>剩余空间</dt>
-              <dd class="font-mono text-gray-700 dark:text-gray-300">{{ status.disk_free_bytes >= 0 ? formatBytes(status.disk_free_bytes) : '未知' }}</dd>
-            </div>
-            <div class="flex min-w-0 gap-1" :title="status.data_dir">
-              <dt class="shrink-0">数据目录</dt><dd class="max-w-[16rem] truncate font-mono text-gray-700 dark:text-gray-300">{{ status.data_dir }}</dd>
-            </div>
-          </dl>
         </div>
-        <p v-if="status.rustfs_fallback && status.rustfs_probe" class="mt-2 break-words text-xs text-amber-700 dark:text-amber-400">
-          上次 RustFS 探测（{{ formatTime(status.rustfs_probe.at) }}）：{{ status.rustfs_probe.error || '成功' }}
-        </p>
-
-        <div class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <button type="button" class="kpi kpi-action text-left" @click="tab = 'stats'">
-            <span class="kpi-label"><Icon name="cloud" size="sm" />已上传总量</span>
-            <span class="kpi-value">{{ formatBytes(status.uploaded_bytes) }}</span>
-            <span class="kpi-sub">{{ status.uploaded_bundles.toLocaleString() }} 个文件 · <span class="text-primary-600 dark:text-primary-400">按模型查看 ›</span></span>
-          </button>
-          <button type="button" class="kpi kpi-action text-left" @click="tab = 'buckets'">
-            <span class="kpi-label"><Icon name="server" size="sm" />可用存储桶</span>
-            <span class="kpi-value" :class="{ 'text-amber-600 dark:text-amber-400': !status.storage_buckets }">{{ status.storage_buckets }}</span>
-            <span class="kpi-sub">共 {{ buckets.length }} 个 · 失败自动切换 ›</span>
-          </button>
-          <div class="kpi">
-            <span class="kpi-label"><Icon name="bolt" size="sm" />活跃会话</span>
-            <span class="kpi-value">{{ status.active_sessions }}</span>
-            <span class="kpi-sub">待写入 {{ status.queued_exchanges + status.pending_flushes }} 条</span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-label"><Icon name="chart" size="sm" />本次运行</span>
-            <span class="kpi-value">{{ status.sessions_archived.toLocaleString() }} <small class="text-sm font-medium text-gray-500 dark:text-dark-400">个会话</small></span>
-            <span class="kpi-sub">
+        <div class="card gla-stat">
+          <span class="gla-stat-icon"><Icon name="clock" size="md" /></span>
+          <span class="min-w-0">
+            <span class="gla-stat-label">本次运行</span>
+            <span class="gla-stat-value">{{ status.sessions_archived.toLocaleString() }} <small class="text-sm font-semibold">个会话</small></span>
+            <span class="gla-stat-sub !whitespace-normal">
               采集 {{ status.captured.toLocaleString() }} · <template v-if="status.skipped_user != null">按用户跳过 {{ status.skipped_user }} · </template>丢弃 {{ status.dropped }} ·
               <span :class="{ 'text-red-600 dark:text-red-400': status.upload_errors > 0 }">上传失败 {{ status.upload_errors }}</span>
             </span>
+          </span>
+        </div>
+      </section>
+
+      <p v-if="status?.last_error" class="break-words rounded-xl bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">
+        最近错误（{{ formatTime(status.last_error_at) }}）：{{ status.last_error }}
+      </p>
+
+      <div class="card sticky top-16 z-20 flex flex-col gap-4 p-4 lg:flex-row lg:items-center" data-testid="upload-progress">
+        <div class="flex min-w-0 items-center gap-3 lg:w-80 lg:shrink-0">
+          <span class="gla-stat-icon !h-10 !w-10"><Icon name="document" size="md" /></span>
+          <div class="min-w-0">
+            <p class="text-sm font-semibold text-gray-900 dark:text-white">当前节点上传进度</p>
+            <p class="break-all text-sm text-gray-600 dark:text-dark-300">
+              <template v-if="upload">正在上传 {{ upload.file_name }}<template v-if="upload.bucket"> → {{ upload.bucket }}</template></template>
+              <template v-else>{{ progressLabel }}</template>
+            </p>
           </div>
         </div>
-        <UploadStatsPanel v-if="status.upload_stats" :status="status" :detector-enabled="!!status.detector?.enabled && form?.detector?.enabled !== false" />
-        <div v-if="status.open_bundles?.length" class="mt-4">
-          <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-dark-400">写入中的归档文件</h3>
-          <ul class="mt-2 flex flex-wrap gap-2">
-            <li v-for="b in status.open_bundles" :key="b.id" class="badge badge-gray font-normal">
-              {{ b.day }}/{{ b.file_name }} · {{ b.entry_count }} 个会话 · {{ formatBytes(b.size_bytes) }}
-            </li>
-          </ul>
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <span class="font-mono text-xs text-gray-600 dark:text-dark-300">
+              <template v-if="upload && upload.total > 0">存储桶已确认 {{ formatBytes(upload.sent) }} / {{ formatBytes(upload.total) }}</template>
+              <template v-else-if="upload">存储桶已确认 {{ formatBytes(upload.sent) }} · 总大小待确定</template>
+              <template v-else>上传进度</template>
+            </span>
+            <span v-if="upload && upload.total > 0" class="text-base font-semibold tabular-nums text-gray-900 dark:text-white">{{ uploadPercent.toFixed(2) }}%</span>
+          </div>
+          <div class="progress mt-2" role="progressbar" aria-label="当前节点上传进度" aria-valuemin="0" aria-valuemax="100"
+               :aria-valuenow="progressIndeterminate ? undefined : uploadPercent" :aria-valuetext="progressLabel">
+            <div class="progress-bar" :class="{ 'progress-indeterminate': progressIndeterminate }" :style="progressIndeterminate ? undefined : { width: uploadPercent + '%' }" />
+          </div>
+          <p v-if="upload" class="mt-2 break-words text-xs text-gray-500 dark:text-dark-400">
+            <template v-if="upload.phase">{{ upload.phase }} · </template>
+            已交给网络传输 {{ formatBytes(upload.body_bytes ?? 0) }}（含重传）
+            <template v-if="uploadRate !== null"> · 速度 {{ formatBytes(uploadRate) }}/s</template>
+            <template v-if="uploadEta"> · 预计剩余 {{ uploadEta }}</template>
+            <template v-if="uploadElapsed"> · 本次已用 {{ uploadElapsed }}</template>
+            <template v-if="upload.attempt"> · 第 {{ upload.attempt }} 次尝试</template>
+            <template v-if="upload.part_retries"> · 分片重试 {{ upload.part_retries }} 次</template>
+            <template v-if="status"> · 字节进度来自当前节点 {{ status.node_id }}</template>
+          </p>
         </div>
-        <p v-if="status.last_error" class="mt-4 break-words rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">
-          最近错误（{{ formatTime(status.last_error_at) }}）：{{ status.last_error }}
-        </p>
-      </section>
+        <button v-if="upload" type="button" class="btn btn-ghost btn-sm shrink-0 self-start text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30 lg:self-center" :disabled="busy" @click="askDelete(uploadingBundle)">
+          删除此文件
+        </button>
+      </div>
 
       <nav class="tabs max-w-full overflow-x-auto sm:w-fit" role="tablist">
         <button
@@ -137,256 +143,324 @@
           :key="item.key"
           type="button"
           role="tab"
-          class="tab whitespace-nowrap"
+          class="tab whitespace-nowrap sm:px-6"
           :class="{ 'tab-active': tab === item.key }"
           :aria-selected="tab === item.key"
           @click="tab = item.key"
-        >
-          {{ item.label }}<span v-if="item.key === 'buckets' && buckets.length" class="ml-1.5 text-xs opacity-70">{{ buckets.length }}</span>
-        </button>
+        >{{ item.label }}<span v-if="item.key === 'buckets' && buckets.length" class="ml-1.5 text-xs opacity-70">{{ buckets.length }}</span></button>
       </nav>
 
       <!-- Capture settings -->
-      <section v-if="tab === 'capture' && form" class="grid gap-6 lg:grid-cols-5">
-        <div class="card space-y-6 p-5 lg:col-span-3">
-          <div>
-            <h2 class="text-base font-semibold text-gray-900 dark:text-white">采集范围</h2>
-            <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">需同时在「二开插件管理」中启用本扩展，并至少启用一个存储桶。</p>
-          </div>
-          <div class="setting-row">
-            <div class="min-w-0">
-              <p class="setting-title">开启采集</p>
-              <p class="setting-desc">记录网关对话接口的原始请求与返回</p>
+      <section v-if="tab === 'capture' && form" class="grid gap-4 lg:grid-cols-5">
+        <div class="space-y-4 lg:col-span-3">
+          <div class="card p-5">
+            <h2 class="gla-card-title">采集范围</h2>
+            <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">需同时在「二开插件管理」中启用本扩展，并至少启用一个存储桶。</p>
+            <div class="mt-3 divide-y divide-gray-100 dark:divide-dark-700">
+              <div class="setting-row">
+                <div class="min-w-0">
+                  <p class="setting-title">开启采集</p>
+                  <p class="setting-desc">记录网关对话接口的原始请求与返回</p>
+                </div>
+                <Toggle v-model="form.capture_enabled" />
+              </div>
+              <div class="setting-row">
+                <div class="min-w-0">
+                  <p class="setting-title">只存储成功的请求</p>
+                  <p class="setting-desc">仅保存 2xx 响应。排查完整执行链路时建议关闭，以保留错误请求和重试前的失败轮次。</p>
+                </div>
+                <Toggle v-model="form.success_only" />
+              </div>
+              <div class="setting-row">
+                <div class="min-w-0">
+                  <p class="setting-title">上传时脱敏个人信息（存储桶默认值）</p>
+                  <p class="setting-desc">默认开启。识别邮箱、手机号、身份证号，以及明确标注的姓名、住址、银行卡号等个人信息；其他内容保留。仅在后台上传时处理，不修改正常请求与响应。</p>
+                  <p class="setting-desc mt-1">每个存储桶可覆盖此设置。本地待上传日志保留原文；上传后的预览读取主归档。规则无法识别所有自然语言中的个人信息。</p>
+                </div>
+                <Toggle v-model="form.redact_pii" aria-label="上传时脱敏个人信息" />
+              </div>
+              <div class="py-3">
+                <p class="setting-title">排除日志留存的用户</p>
+                <p class="setting-desc mb-2">所选用户的所有 API Key 仍可正常请求。生效后不再采集其请求和响应，也不会写入本地、RustFS 或目标存储桶。已采集的数据不受影响。</p>
+                <ExcludedUsersEditor v-if="form.excluded_user_ids" v-model="form.excluded_user_ids" />
+                <p v-else class="text-sm text-amber-600">当前节点不支持按用户排除，请先升级所有网关节点。</p>
+              </div>
             </div>
-            <Toggle v-model="form.capture_enabled" />
           </div>
-          <div>
-            <p class="setting-title">排除日志留存的用户</p>
-            <p class="setting-desc mb-2">所选用户的所有 API Key 仍可正常请求。生效后不再采集其请求和响应，也不会写入本地、RustFS 或目标存储桶。已采集的数据不受影响。</p>
-            <ExcludedUsersEditor v-if="form.excluded_user_ids" v-model="form.excluded_user_ids" />
-            <p v-else class="text-sm text-amber-600">当前节点不支持按用户排除，请先升级所有网关节点。</p>
-          </div>
-          <div class="setting-row">
-            <div class="min-w-0">
-              <p class="setting-title">只存储成功的请求</p>
-              <p class="setting-desc">仅保存 2xx 响应。排查完整执行链路时建议关闭，以保留错误请求和重试前的失败轮次。</p>
+
+          <div v-if="form.redact_scope || form.detector" class="card space-y-4 p-5">
+            <h2 class="gla-card-title">脱敏设置</h2>
+            <div v-if="form.redact_scope">
+              <p class="setting-title">脱敏范围</p>
+              <div class="tabs mt-2 w-fit" role="radiogroup" aria-label="脱敏范围">
+                <button type="button" class="tab" role="radio" :aria-checked="form.redact_scope === 'all'" :class="{ 'tab-active': form.redact_scope === 'all' }" @click="form.redact_scope = 'all'">全部内容</button>
+                <button type="button" class="tab" role="radio" :aria-checked="form.redact_scope === 'natural_language'" :class="{ 'tab-active': form.redact_scope === 'natural_language' }" @click="form.redact_scope = 'natural_language'">仅自然语言</button>
+              </div>
+              <p class="setting-desc mt-2">
+                「仅自然语言」只处理用户、助手和系统消息里的文字；工具调用参数、工具返回结果、执行的命令和代码原样上传，内置规则和模型脱敏都会跳过它们，同时减少送检量。
+                注意：工具返回结果中可能含有读取到的文件、网页或数据库内容里的个人信息。
+              </p>
             </div>
-            <Toggle v-model="form.success_only" />
+            <DetectorSettings
+              v-if="form.detector"
+              v-model="form.detector"
+              :key-set="!!form.detector_api_key_set"
+              :status="status?.detector"
+              :disabled="busy"
+            />
           </div>
-          <div class="setting-row">
-            <div class="min-w-0">
-              <p class="setting-title">上传时脱敏个人信息（存储桶默认值）</p>
-              <p class="setting-desc">默认开启。识别邮箱、手机号、身份证号，以及明确标注的姓名、住址、银行卡号等个人信息；其他内容保留。仅在后台上传时处理，不修改正常请求与响应。</p>
-              <p class="setting-desc mt-1">每个存储桶可覆盖此设置。本地待上传日志保留原文；上传后的预览读取主归档。规则无法识别所有自然语言中的个人信息。</p>
+
+          <div class="card p-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="gla-card-title">模型规则</h2>
+              <button type="button" class="btn btn-secondary btn-sm" @click="addRule"><Icon name="plus" size="sm" />添加规则</button>
             </div>
-            <Toggle v-model="form.redact_pii" aria-label="上传时脱敏个人信息" />
-          </div>
-          <div v-if="form.redact_scope">
-            <p class="setting-title">脱敏范围</p>
-            <div class="tabs mt-2 w-fit" role="radiogroup" aria-label="脱敏范围">
-              <button type="button" class="tab" role="radio" :aria-checked="form.redact_scope === 'all'" :class="{ 'tab-active': form.redact_scope === 'all' }" @click="form.redact_scope = 'all'">全部内容</button>
-              <button type="button" class="tab" role="radio" :aria-checked="form.redact_scope === 'natural_language'" :class="{ 'tab-active': form.redact_scope === 'natural_language' }" @click="form.redact_scope = 'natural_language'">仅自然语言</button>
-            </div>
-            <p class="setting-desc mt-2">
-              「仅自然语言」只处理用户、助手和系统消息里的文字；工具调用参数、工具返回结果、执行的命令和代码原样上传，内置规则和模型脱敏都会跳过它们，同时减少送检量。
-              注意：工具返回结果中可能含有读取到的文件、网页或数据库内容里的个人信息。
-            </p>
-          </div>
-          <DetectorSettings
-            v-if="form.detector"
-            v-model="form.detector"
-            :key-set="!!form.detector_api_key_set"
-            :status="status?.detector"
-            :disabled="busy"
-          />
-          <div>
-            <p class="setting-title">存储模式</p>
-            <div class="tabs mt-2 w-fit">
+            <div class="tabs mt-3 w-fit">
               <button type="button" class="tab" :class="{ 'tab-active': form.mode === 'all' }" @click="form.mode = 'all'">全量存储所有模型</button>
               <button type="button" class="tab" :class="{ 'tab-active': form.mode === 'selected' }" @click="form.mode = 'selected'">只存储指定模型</button>
             </div>
-          </div>
-          <div>
-            <div class="flex items-center justify-between gap-3">
-              <p class="setting-title">模型规则</p>
-              <button type="button" class="btn btn-secondary btn-sm" @click="addRule"><Icon name="plus" size="sm" />添加规则</button>
-            </div>
-            <p class="setting-desc mt-1">
-              按客户端请求的模型名匹配，支持 * 通配（不区分大小写）。「归档文件名」相同的模型合并到同一个 JSONL，留空用模型名；全量模式下规则只用于合并命名。
-            </p>
-            <div class="mt-3 overflow-hidden rounded-xl border border-gray-200 dark:border-dark-700">
+            <div class="mt-3 overflow-hidden rounded-xl border border-gray-100 dark:border-dark-700">
+              <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,11rem)_2.5rem] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-600 dark:bg-dark-800/60 dark:text-dark-300">
+                <span>模型匹配规则</span><span>归档文件名</span><span />
+              </div>
               <div v-if="!form.rules.length" class="px-4 py-6 text-center text-sm text-gray-500 dark:text-dark-400">
                 {{ form.mode === 'selected' ? '“指定模型”模式至少需要一条规则' : '暂无规则，所有模型按原名打包' }}
               </div>
               <div
                 v-for="(rule, i) in form.rules"
                 :key="i"
-                class="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-2 last:border-b-0 dark:border-dark-700"
+                class="grid grid-cols-[minmax(0,1fr)_minmax(0,11rem)_2.5rem] items-center gap-2 border-t border-gray-100 px-3 py-2 dark:border-dark-700"
               >
-                <input v-model="rule.pattern" class="input min-w-[12rem] flex-1 font-mono" placeholder="claude-opus-5*" :aria-label="`规则 ${i + 1} 模型`" />
-                <Icon name="chevronRight" size="sm" class="text-gray-400" />
-                <input v-model="rule.alias" class="input w-44 font-mono" placeholder="归档文件名，如 Opus5" :aria-label="`规则 ${i + 1} 归档文件名`" />
-                <button type="button" class="btn btn-ghost btn-sm" :aria-label="`删除规则 ${i + 1}`" @click="form.rules.splice(i, 1)">
+                <input v-model="rule.pattern" class="input !py-1.5 font-mono" placeholder="claude-opus-5*" :aria-label="`规则 ${i + 1} 模型`" />
+                <input v-model="rule.alias" class="input !py-1.5 font-mono" placeholder="如 Opus5" :aria-label="`规则 ${i + 1} 归档文件名`" />
+                <button type="button" class="btn btn-ghost btn-sm !px-2" :aria-label="`删除规则 ${i + 1}`" @click="form.rules.splice(i, 1)">
                   <Icon name="trash" size="sm" />
                 </button>
               </div>
             </div>
+            <p class="setting-desc mt-2">
+              按客户端请求的模型名匹配，支持 * 通配（不区分大小写）。「归档文件名」相同的模型合并到同一个 JSONL，留空用模型名；全量模式下规则只用于合并命名。
+            </p>
           </div>
         </div>
 
-        <div class="card space-y-4 p-5 lg:col-span-2">
-          <div>
-            <h2 class="text-base font-semibold text-gray-900 dark:text-white">文件与保留</h2>
-            <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">默认聚合到 10 GB，达到上限、跨天或手动结束写入时上传；会话结束后继续追加，减少小文件。</p>
+        <div class="space-y-4 lg:col-span-2">
+          <div class="card p-5">
+            <h2 class="gla-card-title">文件与保留</h2>
+            <div class="mt-3 divide-y divide-gray-100 dark:divide-dark-700">
+              <label class="retention-row">
+                <span class="min-w-0"><span class="setting-title block">单个 JSONL 上限</span></span>
+                <span class="unit-input"><input v-model.number="fileSizeGB" type="number" min="0.0625" max="1024" step="1" class="input" aria-label="单个 JSONL 上限（GB）" /><span>GB</span></span>
+              </label>
+              <label class="retention-row">
+                <span class="min-w-0"><span class="setting-title block">会话空闲结束</span></span>
+                <span class="unit-input"><input v-model.number="idleMinutes" type="number" min="1" class="input" aria-label="会话空闲结束（分钟）" /><span>分钟</span></span>
+              </label>
+              <label class="retention-row">
+                <span class="min-w-0">
+                  <span class="setting-title block">请求/响应体上限</span>
+                  <span class="setting-desc block">仅限制日志副本，超限标记截断，不影响客户端请求；最高 256 MB。</span>
+                </span>
+                <span class="unit-input"><input v-model.number="form.max_body_mb" type="number" min="1" max="256" class="input" aria-label="请求/响应体上限（MB）" /><span>MB</span></span>
+              </label>
+              <label class="retention-row">
+                <span class="min-w-0">
+                  <span class="setting-title block">上传后本地保留</span>
+                  <span class="setting-desc block">0 为上传后立即删除</span>
+                </span>
+                <span class="unit-input"><input v-model.number="form.keep_local_hours" type="number" min="0" class="input" aria-label="上传后本地保留（小时）" /><span>小时</span></span>
+              </label>
+              <label class="retention-row">
+                <span class="min-w-0">
+                  <span class="setting-title block">后台索引保留</span>
+                  <span class="setting-desc block">不影响上传统计</span>
+                </span>
+                <span class="unit-input"><input v-model.number="form.entry_retention_days" type="number" min="1" class="input" aria-label="后台索引保留（天）" /><span>天</span></span>
+              </label>
+              <label class="retention-row">
+                <span class="min-w-0"><span class="setting-title block">磁盘低于此值暂停采集</span></span>
+                <span class="unit-input"><input v-model.number="form.min_free_disk_gb" type="number" min="0" class="input" aria-label="磁盘低于此值暂停采集（GB）" /><span>GB</span></span>
+              </label>
+            </div>
+            <p class="setting-desc mt-3">默认聚合到 10 GB，达到上限、跨天或手动结束写入时上传；会话结束后继续追加，减少小文件。</p>
           </div>
-          <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-            <label>
-              <span class="input-label">单个 JSONL 上限（GB）</span>
-              <input v-model.number="fileSizeGB" type="number" min="0.0625" max="1024" step="1" class="input" aria-label="单个 JSONL 上限（GB）" />
-            </label>
-            <label>
-              <span class="input-label">会话空闲结束（分钟）</span>
-              <input v-model.number="idleMinutes" type="number" min="1" class="input" />
-            </label>
-            <label>
-              <span class="input-label">请求/响应体上限（MB）</span>
-              <input v-model.number="form.max_body_mb" type="number" min="1" max="256" class="input" />
-              <span class="input-hint">仅限制日志副本；超限会标记截断，不截断客户端请求。长上下文可调至 256 MB，并监控内存与丢弃计数。</span>
-            </label>
-            <label>
-              <span class="input-label">上传后本地保留（小时）</span>
-              <input v-model.number="form.keep_local_hours" type="number" min="0" class="input" />
-              <span class="input-hint">0 为上传后立即删除</span>
-            </label>
-            <label>
-              <span class="input-label">后台索引保留（天）</span>
-              <input v-model.number="form.entry_retention_days" type="number" min="1" class="input" />
-              <span class="input-hint">不影响上传统计</span>
-            </label>
-            <label>
-              <span class="input-label">磁盘低于（GB）暂停采集</span>
-              <input v-model.number="form.min_free_disk_gb" type="number" min="0" class="input" />
-            </label>
+
+          <div class="card p-5">
+            <h2 class="gla-card-title">写入中的归档文件</h2>
+            <div class="mt-3 overflow-hidden rounded-xl border border-gray-100 dark:border-dark-700">
+              <table class="table text-xs">
+                <thead>
+                  <tr><th>文件名</th><th>当前大小</th><th>会话</th><th>状态</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!status?.open_bundles?.length">
+                    <td colspan="4" class="py-6 text-center text-gray-500 dark:text-dark-400">当前节点没有写入中的文件</td>
+                  </tr>
+                  <tr v-for="b in status?.open_bundles || []" :key="b.id">
+                    <td class="break-all font-medium text-gray-800 dark:text-gray-200" :title="`${b.day}/${b.file_name}`">{{ b.file_name }}</td>
+                    <td class="whitespace-nowrap tabular-nums">{{ formatBytes(b.size_bytes) }}</td>
+                    <td class="tabular-nums">{{ b.entry_count }}</td>
+                    <td><span class="badge badge-primary whitespace-nowrap">写入中</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-end gap-3 lg:col-span-5">
-          <span v-if="form.updated_at" class="mr-auto text-xs text-gray-500 dark:text-dark-400">最后保存：{{ formatTime(form.updated_at) }}</span>
+        <div class="card flex flex-wrap items-center justify-end gap-3 px-5 py-3 lg:col-span-5">
+          <span v-if="form.updated_at" class="mr-auto text-xs text-gray-500 dark:text-dark-400">最后保存 {{ formatTime(form.updated_at) }}</span>
           <button type="button" class="btn btn-primary" :disabled="busy" @click="saveConfig">保存采集配置</button>
         </div>
       </section>
 
       <BucketsPanel v-if="tab === 'buckets'" :today="today" @changed="onBucketsChanged" />
 
-      <ModelStatsPanel v-if="tab === 'stats'" :buckets="buckets" @view-bundles="viewModelBundles" />
+      <section v-if="tab === 'stats'" class="space-y-4">
+        <DayStatsChart :retention-days="form?.entry_retention_days" />
+        <ModelStatsPanel :buckets="buckets" @view-bundles="viewModelBundles" />
+        <UploadStatsPanel v-if="status?.upload_stats" :status="status" :detector-enabled="!!status.detector?.enabled && form?.detector?.enabled !== false" />
+      </section>
 
       <!-- Bundles -->
-      <section v-if="tab === 'bundles'" class="space-y-4">
-        <div class="card flex flex-wrap items-center gap-2 p-3">
-          <input v-model="bundleFilter.day" type="date" class="input w-44" aria-label="日期" />
-          <input v-model="bundleFilter.model" class="input w-48" placeholder="模型 / 归档文件名" aria-label="模型" @keyup.enter="loadBundles(1)" />
-          <select v-model="bundleFilter.status" class="input w-36" aria-label="状态">
-            <option value="">全部状态</option>
-            <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
-          </select>
-          <button type="button" class="btn btn-secondary" @click="loadBundles(1)"><Icon name="search" size="sm" />查询</button>
+      <section v-if="tab === 'bundles'" class="card overflow-hidden">
+        <div class="space-y-4 p-5">
+          <h2 class="gla-title">归档文件</h2>
+          <div class="gla-filters">
+            <label class="gla-filter"><span class="gla-filter-label">日期</span><input v-model="bundleFilter.day" type="date" class="input w-44" aria-label="日期" /></label>
+            <label class="gla-filter min-w-[16rem] flex-1">
+              <span class="gla-filter-label">模型 / 归档文件名</span>
+              <input v-model="bundleFilter.model" class="input" placeholder="请输入模型名称或归档文件名" aria-label="模型" @keyup.enter="loadBundles(1)" />
+            </label>
+            <select v-model="bundleFilter.status" class="input w-36" aria-label="状态">
+              <option value="">全部状态</option>
+              <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
+            </select>
+            <button type="button" class="btn btn-primary" @click="loadBundles(1)"><Icon name="search" size="sm" />查询</button>
+          </div>
         </div>
-        <div class="card overflow-hidden">
-          <div class="overflow-x-auto">
-            <table class="table min-w-[980px]">
-              <thead>
+        <div class="overflow-x-auto border-t border-gray-100 dark:border-dark-700">
+          <table class="table min-w-[1040px]">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>文件</th>
+                <th>状态</th>
+                <th>会话数</th>
+                <th>大小</th>
+                <th>存储位置</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!bundles.items.length">
+                <td colspan="7" class="py-10 text-center text-sm text-gray-500 dark:text-dark-400">暂无归档文件</td>
+              </tr>
+              <template v-for="b in bundles.items" :key="b.id">
                 <tr>
-                  <th>日期</th>
-                  <th>文件</th>
-                  <th>状态</th>
-                  <th class="!text-right">会话数</th>
-                  <th class="!text-right">大小</th>
-                  <th>存储位置</th>
-                  <th class="!text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="!bundles.items.length">
-                  <td colspan="7" class="py-10 text-center text-sm text-gray-500 dark:text-dark-400">暂无归档文件</td>
-                </tr>
-                <tr v-for="b in bundles.items" :key="b.id">
-                  <td class="whitespace-nowrap font-mono text-xs">{{ b.day }}</td>
-                  <td class="font-medium text-gray-900 dark:text-white">{{ b.file_name }}</td>
+                  <td class="whitespace-nowrap tabular-nums">{{ b.day }}</td>
                   <td>
-                    <span v-if="b.delete_requested_at" class="badge badge-gray">删除中</span>
-                    <span v-else class="badge" :class="statusBadge(b.status)">{{ statusLabels[b.status] || b.status }}</span>
-                    <div v-if="!b.delete_requested_at && b.status === 'uploading' && status?.uploading?.bundle_id === b.id" class="mt-1 w-40" data-testid="row-progress">
-                      <div class="progress"><div class="progress-bar" :class="{ 'progress-indeterminate': progressIndeterminate }" :style="progressIndeterminate ? undefined : { width: uploadPercent + '%' }" /></div>
+                    <span class="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
+                      <Icon name="document" size="sm" class="gla-file-icon" /><span class="break-all">{{ b.file_name }}</span>
+                    </span>
+                  </td>
+                  <td class="min-w-[11rem]">
+                    <span v-if="b.delete_requested_at" class="badge badge-gray"><Icon name="trash" size="xs" />删除中</span>
+                    <span v-else class="badge" :class="statusBadge(b.status)"><Icon :name="statusIcon(b.status)" size="xs" />{{ statusLabels[b.status] || b.status }}</span>
+                    <div v-if="!b.delete_requested_at && b.status === 'uploading' && status?.uploading?.bundle_id === b.id" class="mt-1.5 w-44" data-testid="row-progress">
+                      <div class="progress !h-1.5"><div class="progress-bar" :class="{ 'progress-indeterminate': progressIndeterminate }" :style="progressIndeterminate ? undefined : { width: uploadPercent + '%' }" /></div>
                       <p class="mt-0.5 font-mono text-xs text-gray-500 dark:text-dark-400">
                         {{ progressLabel }}<template v-if="uploadRate !== null"> · {{ formatBytes(uploadRate) }}/s</template>
                       </p>
                     </div>
-                    <div v-else-if="!b.delete_requested_at && b.status === 'uploading'" class="mt-1 w-40">
-                      <div class="progress"><div class="progress-bar progress-indeterminate" /></div>
+                    <div v-else-if="!b.delete_requested_at && b.status === 'uploading'" class="mt-1.5 w-44">
+                      <div class="progress !h-1.5"><div class="progress-bar progress-indeterminate" /></div>
                       <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">由节点 {{ b.node_id }} 上传</p>
                     </div>
-                    <p v-if="b.delete_requested_at" class="mt-1 max-w-xs text-xs text-gray-500 dark:text-dark-400">节点 {{ b.node_id }} 正在清理本地数据</p>
+                    <p v-if="b.delete_requested_at && staleDelete(b)" class="mt-1 max-w-xs text-xs text-amber-700 dark:text-amber-400" data-testid="stale-delete">
+                      节点 {{ b.node_id }} 超过 {{ FORGET_AFTER_MIN }} 分钟未完成清理，可能已不在运行
+                    </p>
+                    <p v-else-if="b.delete_requested_at" class="mt-1 max-w-xs text-xs text-gray-500 dark:text-dark-400">节点 {{ b.node_id }} 正在清理本地数据</p>
                     <p v-else-if="b.last_error" class="mt-1 max-w-xs break-words text-xs text-red-600 dark:text-red-400" :title="b.last_error">
                       {{ shortError(b.last_error) }}
                     </p>
                   </td>
-                  <td class="text-right">{{ b.entry_count }}</td>
-                  <td class="whitespace-nowrap text-right">{{ formatBytes(b.size_bytes) }}</td>
+                  <td class="tabular-nums">{{ b.entry_count }}</td>
+                  <td class="whitespace-nowrap tabular-nums">{{ formatBytes(b.size_bytes) }}</td>
                   <td class="max-w-xs text-xs">
                     <template v-if="b.object_key && b.bucket">
-                      <p class="font-medium text-gray-700 dark:text-gray-200">{{ bucketLabel(b) }}</p>
+                      <p class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ bucketLabel(b) }}</p>
                       <p class="break-all font-mono text-gray-500 dark:text-dark-400">s3://{{ b.bucket }}/{{ b.object_key }}</p>
+                      <p class="text-gray-500 dark:text-dark-400">由节点 {{ b.node_id }} 上传</p>
                     </template>
                     <span v-else class="text-gray-400">—</span>
-                    <div v-if="deliveries[b.id]" class="mt-1"><p v-if="!deliveries[b.id].length">无转存任务</p><p v-for="copy in deliveries[b.id]" :key="copy.bucket_id">{{ buckets.find(item => item.id === copy.bucket_id)?.name || `桶 #${copy.bucket_id}` }}：{{ copy.status === 'uploaded' ? '转存完成' : copy.status === 'failed' ? '重试中' : '待转存' }} {{ copy.last_error }}</p></div>
                   </td>
-                  <td class="whitespace-nowrap text-right">
-                    <button type="button" class="btn btn-ghost btn-sm" @click="openBundle(b)">查看数据</button>
-                    <button v-if="b.status === 'uploaded'" type="button" class="btn btn-ghost btn-sm" @click="download(b)">下载</button>
-                    <button v-if="b.status === 'uploaded'" type="button" class="btn btn-ghost btn-sm" @click="loadDeliveries(b.id)">转存状态</button>
-                    <button v-if="b.status === 'failed' && !b.local_deleted && b.sealed_at && !b.delete_requested_at" type="button" class="btn btn-ghost btn-sm" @click="retry(b)">
-                      重试上传
-                    </button>
-                    <button v-if="canDelete(b)" type="button" class="btn btn-ghost btn-sm text-red-600 dark:text-red-400" @click="askDelete(b)">删除</button>
+                  <td>
+                    <div class="gla-links !justify-start">
+                      <button type="button" class="gla-link" @click="openBundle(b)">查看数据</button>
+                      <button v-if="b.status === 'uploaded'" type="button" class="gla-link" @click="download(b)">下载</button>
+                      <button v-if="b.status === 'uploaded'" type="button" class="gla-link" :aria-expanded="!!deliveries[b.id]" @click="toggleDeliveries(b.id)">转存状态</button>
+                      <button v-if="b.status === 'failed' && !b.local_deleted && b.sealed_at && !b.delete_requested_at" type="button" class="gla-link" @click="retry(b)">重试上传</button>
+                      <button v-if="canDelete(b)" type="button" class="gla-link gla-link-danger" @click="askDelete(b)">删除</button>
+                      <button v-if="b.delete_requested_at && staleDelete(b)" type="button" class="gla-link gla-link-danger" @click="forgetting = b">移除索引</button>
+                    </div>
                   </td>
                 </tr>
-              </tbody>
-            </table>
-          </div>
+                <tr v-if="deliveries[b.id]" class="!bg-transparent">
+                  <td colspan="7" class="!pt-0">
+                    <div class="flex flex-wrap items-start gap-x-6 gap-y-2 rounded-xl bg-gray-50 px-4 py-3 dark:bg-dark-800/60">
+                      <span class="shrink-0 text-sm font-semibold text-gray-700 dark:text-gray-200">转存状态</span>
+                      <p v-if="!deliveries[b.id].length" class="text-sm text-gray-500 dark:text-dark-400">无转存任务</p>
+                      <ul v-else class="grid min-w-0 flex-1 gap-1.5">
+                        <li v-for="copy in deliveries[b.id]" :key="copy.bucket_id" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                          <span class="inline-flex min-w-[8rem] items-center gap-1.5 text-gray-700 dark:text-gray-200"><Icon name="database" size="sm" class="text-gray-400" />{{ buckets.find(item => item.id === copy.bucket_id)?.name || `桶 #${copy.bucket_id}` }}</span>
+                          <span class="badge" :class="deliveryBadge(copy.status)"><Icon :name="copy.status === 'uploaded' ? 'checkCircle' : 'clock'" size="xs" />{{ copy.status === 'uploaded' ? '转存完成' : copy.status === 'failed' ? '重试中' : '待转存' }}</span>
+                          <span v-if="copy.last_error" class="min-w-0 break-words text-xs text-red-600 dark:text-red-400">{{ shortError(copy.last_error) }}</span>
+                        </li>
+                      </ul>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
         </div>
         <Pager :page="bundles.page" :total="bundles.total" :size="bundles.page_size" @change="loadBundles" />
       </section>
 
       <!-- Entries -->
       <section v-if="tab === 'entries'" class="space-y-4">
-        <p class="text-sm leading-6 text-gray-500 dark:text-dark-400">
-          每条记录是一个节点的会话片段。「合并会话导出」汇总同一用户、API Key 与会话 ID 在各节点、日期和模型下已上传的片段，并还原流式 assistant、工具调用和签名。
-          活跃会话、未上传或已清理索引的数据不代表已收齐；导出附带完整性诊断，无法补回未采集的内容。
-        </p>
-        <div class="card flex flex-wrap items-center gap-2 p-3">
-          <input v-model="entryFilter.day" type="date" class="input w-44" aria-label="日期" />
-          <input v-model="entryFilter.model" class="input w-44" placeholder="模型" aria-label="模型" @keyup.enter="loadEntries(1)" />
-          <input v-model="entryFilter.session_id" class="input w-56" placeholder="会话 ID" aria-label="会话 ID" @keyup.enter="loadEntries(1)" />
-          <input v-model.number="entryFilter.user_id" type="number" min="0" class="input w-32" placeholder="用户 ID" aria-label="用户 ID" />
-          <button type="button" class="btn btn-secondary" @click="loadEntries(1)"><Icon name="search" size="sm" />查询</button>
-          <span v-if="entryFilter.bundle_id" class="badge badge-primary">
-            归档文件 #{{ entryFilter.bundle_id }}
-            <button type="button" class="ml-1" aria-label="清除归档文件筛选" @click="clearBundleFilter">×</button>
-          </span>
+        <div>
+          <h2 class="gla-title">会话数据</h2>
+          <p class="gla-desc">
+            每条记录是一个节点的会话片段。「合并会话导出」汇总同一用户、API Key 与会话 ID 在各节点、日期和模型下已上传的片段，并还原流式 assistant、工具调用和签名。
+            活跃会话、未上传或已清理索引的数据不代表已收齐；导出附带完整性诊断，无法补回未采集的内容。
+          </p>
         </div>
+        <div class="gla-filters">
+          <label class="gla-filter"><span class="gla-filter-label">日期</span><input v-model="entryFilter.day" type="date" class="input w-44" aria-label="日期" /></label>
+          <label class="gla-filter"><span class="gla-filter-label">模型</span><input v-model="entryFilter.model" class="input w-44" placeholder="全部模型" aria-label="模型" @keyup.enter="loadEntries(1)" /></label>
+          <label class="gla-filter"><span class="gla-filter-label">会话 ID</span><input v-model="entryFilter.session_id" class="input w-56" placeholder="请输入会话 ID" aria-label="会话 ID" @keyup.enter="loadEntries(1)" /></label>
+          <label class="gla-filter"><span class="gla-filter-label">用户 ID</span><input v-model.number="entryFilter.user_id" type="number" min="0" class="input w-36" placeholder="请输入用户 ID" aria-label="用户 ID" @keyup.enter="loadEntries(1)" /></label>
+          <button type="button" class="btn btn-primary" @click="loadEntries(1)"><Icon name="search" size="sm" />查询</button>
+        </div>
+        <span v-if="entryFilter.bundle_id" class="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-sm text-gray-700 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200">
+          归档文件 #{{ entryFilter.bundle_id }}
+          <button type="button" class="text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label="清除归档文件筛选" @click="clearBundleFilter"><Icon name="x" size="xs" /></button>
+        </span>
         <div class="card overflow-hidden">
           <div class="overflow-x-auto">
-            <table class="table min-w-[1040px]">
+            <table class="table min-w-[1080px]">
               <thead>
                 <tr>
                   <th>归档文件 / 文件</th>
                   <th>会话 ID</th>
                   <th>模型</th>
-                  <th class="!text-right">轮次</th>
-                  <th class="!text-right">大小</th>
+                  <th>轮次</th>
+                  <th>大小</th>
                   <th>用户 / Key</th>
                   <th>时间</th>
-                  <th class="!text-right">操作</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -394,27 +468,37 @@
                   <td colspan="8" class="py-10 text-center text-sm text-gray-500 dark:text-dark-400">暂无数据</td>
                 </tr>
                 <tr v-for="e in entries.items" :key="e.id">
-                  <td class="whitespace-nowrap text-xs">
-                    <p class="font-medium text-gray-800 dark:text-gray-200">{{ e.day }}/{{ e.file_name }}</p>
-                    <p class="font-mono text-gray-500 dark:text-dark-400">{{ e.entry_name }}</p>
+                  <td class="whitespace-nowrap">
+                    <span class="flex items-center gap-2">
+                      <Icon name="document" size="sm" class="gla-file-icon" />
+                      <span class="min-w-0">
+                        <span class="block text-sm font-medium text-gray-900 dark:text-white" :title="`${e.day}/${e.file_name}`">{{ e.file_name }}</span>
+                        <span class="block font-mono text-xs text-gray-500 dark:text-dark-400">{{ e.entry_name }}</span>
+                      </span>
+                    </span>
                   </td>
                   <td class="max-w-[14rem] break-all font-mono text-xs">{{ e.session_id || '—' }}</td>
                   <td class="text-sm">{{ e.model }}</td>
-                  <td class="text-right">{{ e.exchange_count }}</td>
-                  <td class="whitespace-nowrap text-right">{{ formatBytes(e.uncompressed_size) }}</td>
+                  <td class="tabular-nums">{{ e.exchange_count }}</td>
+                  <td class="whitespace-nowrap tabular-nums">{{ formatBytes(e.uncompressed_size) }}</td>
                   <td class="whitespace-nowrap font-mono text-xs">#{{ e.user_id }} / #{{ e.api_key_id }}</td>
-                  <td class="whitespace-nowrap text-xs text-gray-500 dark:text-dark-400">{{ formatTime(e.started_at) }}<br />{{ formatTime(e.ended_at) }}</td>
-                  <td class="whitespace-nowrap text-right">
-                    <button type="button" class="btn btn-ghost btn-sm" @click="preview(e)">预览</button>
-                    <button type="button" class="btn btn-ghost btn-sm" @click="downloadEntry(e)">下载 JSON</button>
-                    <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="exportSession(e)">合并会话导出</button>
+                  <td class="whitespace-nowrap text-xs tabular-nums">
+                    <span class="text-gray-500 dark:text-dark-400">开始：</span>{{ formatTime(e.started_at) }}<br />
+                    <span class="text-gray-500 dark:text-dark-400">结束：</span>{{ formatTime(e.ended_at) }}
+                  </td>
+                  <td>
+                    <div class="gla-links !justify-start">
+                      <button type="button" class="gla-link" @click="preview(e)">预览</button>
+                      <button type="button" class="gla-link" @click="downloadEntry(e)">下载 JSON</button>
+                      <button type="button" class="gla-link" :disabled="busy" @click="exportSession(e)">合并会话导出</button>
+                    </div>
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <Pager :page="entries.page" :total="entries.total" :size="entries.page_size" @change="loadEntries" />
         </div>
-        <Pager :page="entries.page" :total="entries.total" :size="entries.page_size" @change="loadEntries" />
       </section>
     </div>
 
@@ -434,6 +518,22 @@
       </template>
     </BaseDialog>
 
+    <BaseDialog :show="!!forgetting" title="移除归档索引" width="narrow" @close="forgetting = null">
+      <div v-if="forgetting" class="space-y-3 text-sm text-gray-600 dark:text-dark-300" data-testid="forget-dialog">
+        <p>
+          节点 <span class="font-mono text-xs">{{ forgetting.node_id }}</span> 已超过 {{ FORGET_AFTER_MIN }} 分钟没有处理
+          <span class="font-medium text-gray-900 dark:text-white">{{ forgetting.file_name }}</span> 的删除请求。通常是该实例已不存在，例如容器重建时没有保留数据卷，重新启动后换了节点 ID。
+        </p>
+        <p>移除后删除这条索引及其 {{ forgetting.entry_count }} 个会话记录，RustFS 暂存片段一并删除。如果该节点的磁盘还在，上面的本地文件不会被删除，需要到它的数据目录手动清理。</p>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-3">
+          <button type="button" class="btn btn-secondary" @click="forgetting = null">取消</button>
+          <button type="button" class="btn btn-danger" :disabled="busy" data-testid="confirm-forget" @click="confirmForget">移除索引</button>
+        </div>
+      </template>
+    </BaseDialog>
+
     <BaseDialog :show="!!previewing" title="会话数据预览" width="extra-wide" @close="previewing = null">
       <div v-if="previewing" class="space-y-3">
         <p class="text-xs text-gray-500 dark:text-dark-400">
@@ -444,8 +544,11 @@
         <pre class="max-h-[65vh] overflow-auto whitespace-pre-wrap break-all rounded-xl bg-gray-900 p-4 font-mono text-[12.5px] leading-relaxed text-gray-100 dark:bg-dark-950">{{ prettyContent }}</pre>
       </div>
       <template #footer>
-        <button v-if="previewing" type="button" class="btn btn-secondary" @click="downloadEntry(previewing.entry)">下载 JSON</button>
-        <button type="button" class="btn btn-primary" @click="previewing = null">关闭</button>
+        <div class="flex w-full flex-wrap items-center justify-end gap-3">
+          <span class="mr-auto text-xs text-gray-500 dark:text-dark-400">预览截断时可下载完整 JSON。</span>
+          <button v-if="previewing" type="button" class="btn btn-secondary" @click="downloadEntry(previewing.entry)"><Icon name="download" size="sm" />下载 JSON</button>
+          <button type="button" class="btn btn-primary" @click="previewing = null">关闭</button>
+        </div>
       </template>
     </BaseDialog>
   </AppLayout>
@@ -462,6 +565,7 @@ import ModelStatsPanel from './ModelStatsPanel.vue'
 import ExcludedUsersEditor from './ExcludedUsersEditor.vue'
 import DetectorSettings from './DetectorSettings.vue'
 import UploadStatsPanel from './UploadStatsPanel.vue'
+import DayStatsChart from './DayStatsChart.vue'
 import {
   archiveAPI,
   type ArchiveBucket,
@@ -474,6 +578,7 @@ import {
   type Page,
 } from './api'
 import { errorMessage, formatBytes, formatTime, shortError } from './format'
+import './archive.css'
 
 type TabKey = 'capture' | 'buckets' | 'stats' | 'bundles' | 'entries'
 const tabs: { key: TabKey; label: string }[] = [
@@ -494,7 +599,11 @@ const notice = ref('')
 const emptyPage = <T,>(): Page<T> => ({ items: [], total: 0, page: 1, page_size: 20 })
 const bundles = ref<Page<Bundle>>(emptyPage<Bundle>())
 const deliveries = ref<Record<number, Delivery[]>>({})
-async function loadDeliveries(id: number) {
+async function toggleDeliveries(id: number) {
+  if (deliveries.value[id]) {
+    delete deliveries.value[id]
+    return
+  }
   await run(async () => { deliveries.value[id] = await archiveAPI.deliveries(id) }, '读取转存状态失败')
 }
 const entries = ref<Page<Entry>>(emptyPage<Entry>())
@@ -522,11 +631,13 @@ const Pager = defineComponent({
   setup(props, { emit }) {
     return () => {
       const pages = Math.max(1, Math.ceil(props.total / props.size))
-      return h('div', { class: 'flex items-center justify-end gap-3 text-sm text-gray-500 dark:text-dark-400' }, [
+      return h('div', { class: 'gla-pager' }, [
         h('span', `共 ${props.total} 条`),
-        h('button', { type: 'button', class: 'btn btn-secondary btn-sm', disabled: props.page <= 1, onClick: () => emit('change', props.page - 1) }, '上一页'),
-        h('span', { class: 'font-mono' }, `${props.page} / ${pages}`),
-        h('button', { type: 'button', class: 'btn btn-secondary btn-sm', disabled: props.page >= pages, onClick: () => emit('change', props.page + 1) }, '下一页'),
+        h('div', { class: 'flex items-center gap-3' }, [
+          h('button', { type: 'button', class: 'btn btn-secondary btn-sm', disabled: props.page <= 1, onClick: () => emit('change', props.page - 1) }, '上一页'),
+          h('span', { class: 'font-mono text-gray-700 dark:text-gray-300' }, `${props.page} / ${pages}`),
+          h('button', { type: 'button', class: 'btn btn-secondary btn-sm', disabled: props.page >= pages, onClick: () => emit('change', props.page + 1) }, '下一页'),
+        ]),
       ])
     }
   },
@@ -631,6 +742,26 @@ async function confirmDelete() {
   }, '删除失败')
 }
 
+// The owner node handles a delete within seconds; after this long it is gone
+// or stuck and the index may be removed from here (the server checks again).
+const FORGET_AFTER_MIN = 10
+const forgetting = ref<Bundle | null>(null)
+function staleDelete(b: Bundle) {
+  if (!b.delete_requested_at || b.node_id === status.value?.node_id) return false
+  const at = Date.parse(b.delete_requested_at)
+  return Number.isFinite(at) && Date.now() - at >= FORGET_AFTER_MIN * 60_000
+}
+async function confirmForget() {
+  const target = forgetting.value
+  if (!target) return
+  forgetting.value = null
+  await run(async () => {
+    await archiveAPI.forgetBundle(target.id)
+    await Promise.all([loadStatus(), loadBundles()])
+    notice.value = `已移除 ${target.file_name} 的索引。`
+  }, '移除索引失败')
+}
+
 const prettyContent = computed(() => {
   const p = previewing.value
   if (!p) return ''
@@ -648,7 +779,17 @@ function bucketLabel(b: Bundle) {
 }
 
 function statusBadge(s: string) {
-  return { uploaded: 'badge-success', failed: 'badge-danger', uploading: 'badge-primary', sealed: 'badge-warning' }[s] || 'badge-gray'
+  return { uploaded: 'badge-success', failed: 'badge-danger', uploading: 'badge-primary', sealed: 'badge-warning', open: 'badge-primary' }[s] || 'badge-gray'
+}
+
+type StatusIcon = 'checkCircle' | 'xCircle' | 'clock' | 'upload' | 'edit'
+const statusIcons: Record<string, StatusIcon> = { uploaded: 'checkCircle', failed: 'xCircle', sealed: 'clock', uploading: 'upload', open: 'edit' }
+function statusIcon(s: string): StatusIcon {
+  return statusIcons[s] || 'clock'
+}
+
+function deliveryBadge(s: Delivery['status']) {
+  return s === 'uploaded' ? 'badge-success' : s === 'failed' ? 'badge-warning' : 'badge-gray'
 }
 
 async function run(action: () => Promise<void>, fallback: string) {
@@ -872,28 +1013,24 @@ function addRule() {
   .progress-indeterminate { animation: none; }
 }
 
-.kpi {
-  @apply flex flex-col gap-1 rounded-xl border border-gray-100 bg-gray-50/70 p-4 dark:border-dark-700 dark:bg-dark-900/40;
-}
-
-.kpi-action {
-  @apply transition-colors hover:border-primary-200 hover:bg-primary-50/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:hover:border-primary-800/60 dark:hover:bg-primary-900/10;
-}
-
-.kpi-label {
-  @apply inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-dark-400;
-}
-
-.kpi-value {
-  @apply text-2xl font-bold leading-tight text-gray-900 dark:text-white;
-}
-
-.kpi-sub {
-  @apply text-xs text-gray-500 dark:text-dark-400;
-}
-
 .setting-row {
-  @apply flex items-center justify-between gap-4 rounded-xl border border-gray-100 px-4 py-3 dark:border-dark-700;
+  @apply flex items-center justify-between gap-4 py-3;
+}
+
+.retention-row {
+  @apply flex items-center justify-between gap-4 py-2.5;
+}
+
+.unit-input {
+  @apply relative w-40 shrink-0;
+}
+
+.unit-input .input {
+  @apply py-2 pr-12 text-right tabular-nums;
+}
+
+.unit-input > span {
+  @apply pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-gray-400 dark:text-dark-400;
 }
 
 .setting-title {

@@ -163,6 +163,24 @@ export interface ModelStats {
   total_bytes: number
 }
 
+/** Archived size of one capture day, from the bundle index. */
+export interface DayStat {
+  day: string
+  uploaded_bytes: number
+  /** Sealed, uploading or failed. */
+  pending_bytes: number
+  open_bytes: number
+  bundle_count: number
+  entry_count: number
+}
+
+export interface DayStats {
+  /** Only days with bundles, oldest first. */
+  items: DayStat[]
+  from: string
+  to: string
+}
+
 export interface TestResult {
   ok: boolean
   steps: { name: string; ok: boolean; error?: string }[]
@@ -395,6 +413,10 @@ export const archiveAPI = {
     const { data } = await apiClient.get(`${base}/stats/models`, { params: { bucket_id: bucketId || undefined } })
     return data
   },
+  async dayStats(days: number): Promise<DayStats> {
+    const { data } = await apiClient.get(`${base}/stats/days`, { params: { days } })
+    return data
+  },
   async status(): Promise<ArchiveStatus> {
     const { data } = await apiClient.get(`${base}/status`)
     return data
@@ -414,6 +436,10 @@ export const archiveAPI = {
   async deleteBundle(id: number): Promise<DeleteBundleResult> {
     const { data } = await apiClient.delete(`${base}/bundles/${id}`)
     return data
+  },
+  /** Drops the index of a deleted bundle whose node has not cleaned it up (the node is gone). */
+  async forgetBundle(id: number): Promise<void> {
+    await apiClient.post(`${base}/bundles/${id}/forget`)
   },
   async deliveries(id: number): Promise<Delivery[]> {
     const { data } = await apiClient.get(`${base}/bundles/${id}/deliveries`)

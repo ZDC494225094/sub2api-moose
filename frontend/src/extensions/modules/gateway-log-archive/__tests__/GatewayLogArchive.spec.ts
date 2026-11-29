@@ -9,11 +9,13 @@ import BucketDialog from '../BucketDialog.vue'
 import ModelStatsPanel from '../ModelStatsPanel.vue'
 import GatewayLogArchiveView from '../GatewayLogArchiveView.vue'
 import DetectorSettings from '../DetectorSettings.vue'
+import DayStatsChart from '../DayStatsChart.vue'
 import UploadStatsPanel from '../UploadStatsPanel.vue'
 import { archiveAPI, type ArchiveBucket, type ArchiveConfig, type ArchiveStatus, type Bundle, type DetectorConfig, type Entry } from '../api'
 import { shortError } from '../format'
 
 vi.mock(import('@/api/admin/usage'), async importOriginal => ({ ...await importOriginal(), searchUsers: vi.fn() }))
+vi.mock('vue-chartjs', () => ({ Bar: { name: 'Bar', render: () => null } }))
 vi.mock(import('@/api/admin/users'), async importOriginal => ({ ...await importOriginal(), getById: vi.fn() }))
 vi.mock('../api', () => ({
   archiveAPI: {
@@ -24,6 +26,7 @@ vi.mock('../api', () => ({
     testBucket: vi.fn(),
     testDetector: vi.fn(),
     modelStats: vi.fn(),
+    dayStats: vi.fn(),
     getConfig: vi.fn(),
     saveConfig: vi.fn(),
     status: vi.fn(),
@@ -31,6 +34,7 @@ vi.mock('../api', () => ({
     exportSession: vi.fn(),
     bundles: vi.fn(),
     deleteBundle: vi.fn(),
+    forgetBundle: vi.fn(),
   },
 }))
 
@@ -60,7 +64,7 @@ describe('gateway log archive JSONL and privacy settings', () => {
     const wrapper = mount(GatewayLogArchiveView, { global: { stubs } })
     try {
       await flushPromises()
-      expect(wrapper.text()).toContain('每行保存一个会话 JSON')
+      expect(wrapper.text()).toContain('按模型聚合会话 JSONL')
       expect(wrapper.text()).toContain('当前节点不支持按用户排除')
       expect(wrapper.text()).toContain('不修改正常请求与响应')
       const privacy = wrapper.get('[aria-label="上传时脱敏个人信息"]')
@@ -348,6 +352,47 @@ describe('gateway log archive upload progress and stuck bundles', () => {
       vi.useRealTimers()
     }
   })
+
+  it('offers to remove the index of a delete that a gone node never carried out', async () => {
+    vi.resetAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-24T10:00:00Z'))
+    vi.mocked(archiveAPI.getConfig).mockResolvedValue({ capture_enabled: true, mode: 'all', rules: [], success_only: true, redact_pii: true,
+      max_file_size_mb: 10240, session_idle_seconds: 1800, max_body_mb: 64, keep_local_hours: 0, entry_retention_days: 90, min_free_disk_gb: 5 })
+    vi.mocked(archiveAPI.buckets).mockResolvedValue({ items: [], unattributed: { bundle_count: 0, size_bytes: 0 } })
+    vi.mocked(archiveAPI.status).mockResolvedValue(baseStatus(null))
+    vi.mocked(archiveAPI.bundles).mockResolvedValue({
+      items: [
+        row({ id: 4, node_id: 'node-gone', status: 'failed', file_name: 'old.jsonl', entry_count: 85, delete_requested_at: '2026-11-24T09:00:00Z' }),
+        row({ id: 5, node_id: 'node-gone', status: 'sealed', file_name: 'recent.jsonl', delete_requested_at: '2026-11-24T09:58:00Z' }),
+        row({ id: 6, node_id: 'node-a', status: 'sealed', file_name: 'mine.jsonl', delete_requested_at: '2026-11-24T09:00:00Z' }),
+      ],
+      total: 3, page: 1, page_size: 20,
+    })
+    const wrapper = mount(GatewayLogArchiveView, { global: { stubs } })
+    try {
+      await flushPromises()
+      await wrapper.findAll('[role="tab"]').find(tab => tab.text() === '归档文件')!.trigger('click')
+      await flushPromises()
+      const rows = wrapper.findAll('tbody tr')
+      const hasForget = (i: number) => rows[i].findAll('button').some(b => b.text() === '移除索引')
+      expect(rows[0].get('[data-testid="stale-delete"]').text()).toContain('节点 node-gone 超过 10 分钟未完成清理')
+      expect([hasForget(0), hasForget(1), hasForget(2)]).toEqual([true, false, false])
+      expect(rows[1].text()).toContain('正在清理本地数据')
+
+      await rows[0].findAll('button').find(b => b.text() === '移除索引')!.trigger('click')
+      expect(wrapper.get('[data-testid="forget-dialog"]').text()).toContain('85 个会话记录')
+      expect(archiveAPI.forgetBundle).not.toHaveBeenCalled()
+      await wrapper.get('[data-testid="confirm-forget"]').trigger('click')
+      await flushPromises()
+      expect(archiveAPI.forgetBundle).toHaveBeenCalledWith(4)
+      expect(wrapper.text()).toContain('已移除 old.jsonl 的索引')
+    } finally {
+      wrapper.unmount()
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
 })
 
 function bucket(overrides: Partial<ArchiveBucket> = {}): ArchiveBucket {
@@ -549,5 +594,39 @@ describe('gateway log archive model detection settings', () => {
     const status = wrapper.get('[data-testid="detector-status"]').text()
     expect(status).toContain('本节点请求 3 次')
     expect(status).toContain('返回 HTTP 503')
+  })
+})
+
+describe('gateway log archive storage by day', () => {
+  it('fills days without bundles, sums the range and lists days in a table', async () => {
+    vi.resetAllMocks()
+    const MB = 1024 ** 2
+    vi.mocked(archiveAPI.dayStats).mockResolvedValue({
+      from: '2026-11-23',
+      to: '2026-11-29',
+      items: [
+        { day: '2026-11-24', uploaded_bytes: 300 * MB, pending_bytes: 0, open_bytes: 0, bundle_count: 2, entry_count: 40 },
+        { day: '2026-11-29', uploaded_bytes: 0, pending_bytes: 100 * MB, open_bytes: 50 * MB, bundle_count: 2, entry_count: 9 },
+      ],
+    })
+    const wrapper = mount(DayStatsChart, { props: { retentionDays: 7 }, global: { stubs: { Icon: true } } })
+    await flushPromises()
+    expect(archiveAPI.dayStats).toHaveBeenCalledWith(30)
+    expect(wrapper.get('[data-testid="day-stats-sum"]').text()).toBe('450.00 MB')
+    expect(wrapper.text()).toContain('300.00 MB 2026-11-24')
+    expect(wrapper.text()).toContain('后台索引保留 7 天')
+
+    await wrapper.get('[aria-label="表格"]').trigger('click')
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(7)
+    expect(rows[0].text()).toContain('2026-11-29')
+    expect(rows[0].text()).toContain('150.00 MB')
+    expect(rows[3].text()).toContain('2026-11-26')
+    expect(rows[3].text()).toContain('0 / 0')
+
+    await wrapper.findAll('[aria-label="统计范围"] button').find(b => b.text() === '7 天')!.trigger('click')
+    await flushPromises()
+    expect(archiveAPI.dayStats).toHaveBeenLastCalledWith(7)
+    expect(wrapper.text()).not.toContain('后台索引保留')
   })
 })

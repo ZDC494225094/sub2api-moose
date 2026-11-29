@@ -22,6 +22,12 @@ var (
 
 const deleteWatchInterval = 10 * time.Second
 
+// A live owner carries out a delete request within seconds. One still pending
+// after this long means the node is gone (for example a container recreated
+// without its data volume, so it came back under a new node-id) or stuck, and
+// an admin may drop the index from any node.
+const forgetDeleteAfter = 10 * time.Minute
+
 // RequestDelete records the request. Repeating it for the same bundle is fine.
 func (s *Store) RequestDelete(ctx context.Context, id int64) (Bundle, error) {
 	b, err := scanBundle(s.DB.QueryRowContext(ctx, `UPDATE gateway_log_archive_bundles SET delete_requested_at = CURRENT_TIMESTAMP,
@@ -63,13 +69,23 @@ func (s *Store) releaseDeleted(ctx context.Context, id int64) error {
 }
 
 func (s *Store) purgeBundle(ctx context.Context, id int64) error {
+	return s.purgeRequested(ctx, id, `status IN ('sealed', 'failed')`)
+}
+
+// forgetBundle drops the index of a deleted bundle that its node never cleaned
+// up. A node that died mid-upload leaves the row marked uploading.
+func (s *Store) forgetBundle(ctx context.Context, id int64) error {
+	return s.purgeRequested(ctx, id, `status IN ('sealed', 'uploading', 'failed')`)
+}
+
+func (s *Store) purgeRequested(ctx context.Context, id int64, statusCond string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_log_archive_bundles WHERE id = $1 AND delete_requested_at IS NOT NULL AND status IN ('sealed', 'failed'))`, id).Scan(&exists); err != nil || !exists {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_log_archive_bundles WHERE id = $1 AND delete_requested_at IS NOT NULL AND `+statusCond+`)`, id).Scan(&exists); err != nil || !exists {
 		return err
 	}
 	for _, query := range []string{
@@ -178,7 +194,7 @@ func (p *pipeline) purgeDeleted() {
 		if up := p.uploading.Load(); up != nil && up.BundleID == row.ID {
 			continue // its upload is stopping; the next pass removes it
 		}
-		if err := p.removeBundleData(ctx, store, row); err != nil {
+		if err := p.removeBundleData(ctx, store, row, true); err != nil {
 			if p.ctx.Err() == nil {
 				p.report(fmt.Errorf("删除归档 %s 的数据失败，稍后重试：%w", row.FileName, err))
 			}
@@ -190,9 +206,12 @@ func (p *pipeline) purgeDeleted() {
 	}
 }
 
-func (p *pipeline) removeBundleData(ctx context.Context, store *Store, row Bundle) error {
+// removeBundleData deletes the data of row. With local false (the bundle of
+// another node) it leaves that node's disk alone and removes only the RustFS
+// staged fragments, which any node can reach.
+func (p *pipeline) removeBundleData(ctx context.Context, store *Store, row Bundle, local bool) error {
 	if row.StageBucketID == nil {
-		if row.LocalPath == "" {
+		if !local || row.LocalPath == "" {
 			return nil
 		}
 		// Only ever remove a file inside this node's own bundle directory.
@@ -237,7 +256,7 @@ func (p *pipeline) removeBundleData(ctx context.Context, store *Store, row Bundl
 			return nil
 		}
 		for _, f := range batch {
-			if f.key != "" {
+			if local && f.key != "" {
 				if err := os.Remove(fallbackPath(row, f.key)); err != nil && !os.IsNotExist(err) {
 					return err
 				}
