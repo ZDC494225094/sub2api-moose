@@ -321,6 +321,30 @@ func (r *usageCleanupRepository) DeleteUsageLogsBatch(ctx context.Context, filte
 	return deleted, nil
 }
 
+func (r *usageCleanupRepository) EarliestUsageLogTime(ctx context.Context, filters service.UsageCleanupFilters) (time.Time, bool, error) {
+	if filters.EndTime.IsZero() {
+		return time.Time{}, false, fmt.Errorf("cleanup filters missing end time")
+	}
+	whereClause, args := buildUsageCleanupWhere(filters)
+	// ORDER BY created_at LIMIT 1 走 created_at 索引，比 MIN() 叠加其他过滤条件时更稳定。
+	query := fmt.Sprintf(`
+		SELECT created_at
+		FROM usage_logs
+		WHERE %s
+		ORDER BY created_at ASC
+		LIMIT 1
+	`, whereClause)
+	var earliest time.Time
+	err := scanSingleRow(ctx, r.sql, query, args, &earliest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return earliest, true, nil
+}
+
 func buildUsageCleanupWhere(filters service.UsageCleanupFilters) (string, []any) {
 	conditions := make([]string, 0, 8)
 	args := make([]any, 0, 8)

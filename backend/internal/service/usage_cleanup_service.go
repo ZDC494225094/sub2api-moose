@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -140,6 +141,48 @@ func (s *UsageCleanupService) CreateTask(ctx context.Context, filters UsageClean
 		return nil, err
 	}
 
+	return s.persistTask(ctx, filters, createdBy)
+}
+
+// CreateTaskBefore 创建“清理早于某时间点”的任务：filters.EndTime 为截止时间（含），StartTime 忽略。
+// 起点收敛为满足过滤条件的最早一条记录时间，使任务范围与看板重算范围只覆盖真实存在的数据，
+// 避免从纪元开始重算把已被保留策略清掉原始日志的历史聚合一并清空。
+// 该模式本身就是跨长时间段的清理，因此不受 max_range_days 限制。
+func (s *UsageCleanupService) CreateTaskBefore(ctx context.Context, filters UsageCleanupFilters, createdBy int64) (*UsageCleanupTask, error) {
+	if s == nil || s.repo == nil {
+		return nil, fmt.Errorf("cleanup service not ready")
+	}
+	if s.cfg != nil && !s.cfg.UsageCleanup.Enabled {
+		return nil, infraerrors.New(http.StatusServiceUnavailable, "USAGE_CLEANUP_DISABLED", "usage cleanup is disabled")
+	}
+	if createdBy <= 0 {
+		return nil, infraerrors.BadRequest("USAGE_CLEANUP_INVALID_CREATOR", "invalid creator")
+	}
+	if filters.EndTime.IsZero() {
+		return nil, infraerrors.BadRequest("USAGE_CLEANUP_MISSING_RANGE", "before_date is required")
+	}
+
+	filters.StartTime = time.Time{}
+	sanitizeUsageCleanupFilters(&filters)
+	logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] create_task_before requested: operator=%d %s", createdBy, describeUsageCleanupFilters(filters))
+
+	earliest, found, err := s.repo.EarliestUsageLogTime(ctx, filters)
+	if err != nil {
+		return nil, fmt.Errorf("query earliest usage log: %w", err)
+	}
+	if !found {
+		logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] create_task_before rejected: operator=%d no matching logs %s", createdBy, describeUsageCleanupFilters(filters))
+		return nil, infraerrors.BadRequest("USAGE_CLEANUP_NO_MATCHING_LOGS", "no usage logs match the filters before the given date")
+	}
+	filters.StartTime = earliest
+	if filters.EndTime.Before(filters.StartTime) {
+		return nil, infraerrors.BadRequest("USAGE_CLEANUP_NO_MATCHING_LOGS", "no usage logs match the filters before the given date")
+	}
+
+	return s.persistTask(ctx, filters, createdBy)
+}
+
+func (s *UsageCleanupService) persistTask(ctx context.Context, filters UsageCleanupFilters, createdBy int64) (*UsageCleanupTask, error) {
 	task := &UsageCleanupTask{
 		Status:    UsageCleanupStatusPending,
 		Filters:   filters,
@@ -299,7 +342,8 @@ func (s *UsageCleanupService) validateFilters(filters UsageCleanupFilters) error
 	if maxDays > 0 {
 		delta := filters.EndTime.Sub(filters.StartTime)
 		if delta > time.Duration(maxDays)*24*time.Hour {
-			return infraerrors.BadRequest("USAGE_CLEANUP_RANGE_TOO_LARGE", fmt.Sprintf("date range exceeds %d days", maxDays))
+			return infraerrors.BadRequest("USAGE_CLEANUP_RANGE_TOO_LARGE", fmt.Sprintf("date range exceeds %d days", maxDays)).
+				WithMetadata(map[string]string{"max_days": strconv.Itoa(maxDays)})
 		}
 	}
 	return nil

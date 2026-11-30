@@ -23,12 +23,14 @@ import (
 )
 
 type cleanupRepoStub struct {
-	mu         sync.Mutex
-	created    []*service.UsageCleanupTask
-	listTasks  []service.UsageCleanupTask
-	listResult *pagination.PaginationResult
-	listErr    error
-	statusByID map[int64]string
+	mu            sync.Mutex
+	created       []*service.UsageCleanupTask
+	listTasks     []service.UsageCleanupTask
+	listResult    *pagination.PaginationResult
+	listErr       error
+	statusByID    map[int64]string
+	earliest      *time.Time
+	earliestCalls []service.UsageCleanupFilters
 }
 
 func (s *cleanupRepoStub) CreateTask(ctx context.Context, task *service.UsageCleanupTask) error {
@@ -100,6 +102,16 @@ func (s *cleanupRepoStub) MarkTaskFailed(ctx context.Context, taskID int64, dele
 
 func (s *cleanupRepoStub) DeleteUsageLogsBatch(ctx context.Context, filters service.UsageCleanupFilters, limit int) (int64, error) {
 	return 0, nil
+}
+
+func (s *cleanupRepoStub) EarliestUsageLogTime(ctx context.Context, filters service.UsageCleanupFilters) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.earliestCalls = append(s.earliestCalls, filters)
+	if s.earliest == nil {
+		return time.Time{}, false, nil
+	}
+	return *s.earliest, true, nil
 }
 
 var _ service.UsageCleanupRepository = (*cleanupRepoStub)(nil)
@@ -349,6 +361,74 @@ func TestUsageHandlerCreateCleanupTaskSuccess(t *testing.T) {
 	end := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).Add(24*time.Hour - time.Nanosecond)
 	require.True(t, created.Filters.StartTime.Equal(start))
 	require.True(t, created.Filters.EndTime.Equal(end))
+}
+
+func postCleanupTask(t *testing.T, router *gin.Engine, payload map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(payload)
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/usage/cleanup-tasks", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, req)
+	return recorder
+}
+
+func TestUsageHandlerCreateCleanupTaskBeforeMode(t *testing.T) {
+	earliest := time.Date(2023, 2, 1, 3, 0, 0, 0, time.UTC)
+	repo := &cleanupRepoStub{earliest: &earliest}
+	cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true, MaxRangeDays: 31}}
+	router := setupCleanupRouter(service.NewUsageCleanupService(repo, nil, nil, cfg), 99)
+
+	recorder := postCleanupTask(t, router, map[string]any{
+		"mode":        "before",
+		"before_date": "2024-06-01",
+		"start_date":  "2024-05-01", // before 模式下忽略
+		"timezone":    "Asia/Shanghai",
+		"user_id":     5,
+	})
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	wantEnd := time.Date(2024, 6, 1, 0, 0, 0, 0, loc).Add(-time.Nanosecond)
+
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	require.Len(t, repo.earliestCalls, 1)
+	require.True(t, repo.earliestCalls[0].StartTime.IsZero())
+	require.True(t, repo.earliestCalls[0].EndTime.Equal(wantEnd))
+	require.Len(t, repo.created, 1)
+	created := repo.created[0]
+	require.True(t, created.Filters.StartTime.Equal(earliest))
+	require.True(t, created.Filters.EndTime.Equal(wantEnd))
+	require.NotNil(t, created.Filters.UserID)
+	require.Equal(t, int64(5), *created.Filters.UserID)
+}
+
+func TestUsageHandlerCreateCleanupTaskBeforeModeValidation(t *testing.T) {
+	repo := &cleanupRepoStub{}
+	cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true}}
+	router := setupCleanupRouter(service.NewUsageCleanupService(repo, nil, nil, cfg), 99)
+
+	cases := []map[string]any{
+		{"mode": "before"},
+		{"mode": "before", "before_date": "2024/06/01"},
+		{"mode": "everything", "start_date": "2024-01-01", "end_date": "2024-01-02"},
+	}
+	for _, payload := range cases {
+		recorder := postCleanupTask(t, router, payload)
+		require.Equal(t, http.StatusBadRequest, recorder.Code, "payload=%v", payload)
+	}
+
+	// 无匹配记录时拒绝创建任务
+	recorder := postCleanupTask(t, router, map[string]any{"mode": "before", "before_date": "2024-06-01", "timezone": "UTC"})
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	require.Contains(t, recorder.Body.String(), "USAGE_CLEANUP_NO_MATCHING_LOGS")
+
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	require.Empty(t, repo.created)
 }
 
 func TestUsageHandlerListCleanupTasksUnavailable(t *testing.T) {

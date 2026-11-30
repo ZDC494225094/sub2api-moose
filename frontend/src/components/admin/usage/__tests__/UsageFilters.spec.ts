@@ -319,3 +319,23 @@ describe('UsageFilters — IP filter', () => {
     expect(wrapper.emitted('change')).toBeTruthy()
   })
 })
+
+describe('UsageFilters — cleanup mode', () => {
+  it('shows only the conditions the cleanup task applies', async () => {
+    const wrapper = mount(UsageFilters, {
+      props: {
+        modelValue: defaultFilters(),
+        exporting: false,
+        startDate: '2026-05-01',
+        endDate: '2026-05-28',
+        showActions: false,
+        modelOptions: [],
+        mode: 'cleanup',
+      },
+      global: { stubs: { Select: true, Teleport: true } },
+    })
+    await flushPromises()
+    const labels = wrapper.findAll('label.input-label').map((l) => l.text())
+    expect(labels).toEqual(['User', 'API Key', 'Model', 'Account', 'Type', 'Billing Type', 'Group'])
+  })
+})

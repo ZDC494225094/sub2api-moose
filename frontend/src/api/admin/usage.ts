@@ -66,9 +66,17 @@ export interface UsageCleanupTask {
   updated_at: string
 }
 
+/**
+ * range：按 [start_date, end_date] 清理（两端含当天，单次跨度受后端 max_range_days 限制）
+ * before：清理早于 before_date（不含当天）的全部记录
+ */
+export type UsageCleanupMode = 'range' | 'before'
+
 export interface CreateUsageCleanupTaskRequest {
-  start_date: string
-  end_date: string
+  mode?: UsageCleanupMode
+  start_date?: string
+  end_date?: string
+  before_date?: string
   user_id?: number
   api_key_id?: number
   account_id?: number

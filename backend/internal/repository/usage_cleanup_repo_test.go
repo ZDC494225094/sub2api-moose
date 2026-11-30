@@ -32,6 +32,35 @@ func TestNewUsageCleanupRepository(t *testing.T) {
 	require.NotNil(t, repo)
 }
 
+func TestUsageCleanupRepositoryEarliestUsageLogTime(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := &usageCleanupRepository{sql: db}
+
+	end := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC).Add(-time.Nanosecond)
+	userID := int64(3)
+	earliest := time.Date(2023, 1, 2, 3, 4, 5, 0, time.UTC)
+	// 无起点：只按截止时间 + 其他过滤条件查找最早记录
+	mock.ExpectQuery(`SELECT created_at\s+FROM usage_logs\s+WHERE created_at <= \$1 AND user_id = \$2\s+ORDER BY created_at ASC\s+LIMIT 1`).
+		WithArgs(end, userID).
+		WillReturnRows(sqlmock.NewRows([]string{"created_at"}).AddRow(earliest))
+
+	got, found, err := repo.EarliestUsageLogTime(context.Background(), service.UsageCleanupFilters{EndTime: end, UserID: &userID})
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, got.Equal(earliest))
+
+	mock.ExpectQuery(`SELECT created_at\s+FROM usage_logs`).
+		WithArgs(end).
+		WillReturnRows(sqlmock.NewRows([]string{"created_at"}))
+	_, found, err = repo.EarliestUsageLogTime(context.Background(), service.UsageCleanupFilters{EndTime: end})
+	require.NoError(t, err)
+	require.False(t, found)
+
+	_, _, err = repo.EarliestUsageLogTime(context.Background(), service.UsageCleanupFilters{})
+	require.Error(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestUsageCleanupRepositoryCreateTask(t *testing.T) {
 	db, mock := newSQLMock(t)
 	repo := &usageCleanupRepository{sql: db}

@@ -72,4 +72,6 @@ type UsageCleanupRepository interface {
 	MarkTaskSucceeded(ctx context.Context, taskID int64, deletedRows int64) error
 	MarkTaskFailed(ctx context.Context, taskID int64, deletedRows int64, errorMsg string) error
 	DeleteUsageLogsBatch(ctx context.Context, filters UsageCleanupFilters, limit int) (int64, error)
+	// EarliestUsageLogTime 返回满足过滤条件（StartTime 可为空）的最早一条使用记录时间；无匹配时 found=false
+	EarliestUsageLogTime(ctx context.Context, filters UsageCleanupFilters) (earliest time.Time, found bool, err error)
 }

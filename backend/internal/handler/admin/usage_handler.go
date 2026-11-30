@@ -44,9 +44,14 @@ func NewUsageHandler(
 }
 
 // CreateUsageCleanupTaskRequest represents cleanup task creation request
+// Mode:
+//   - "range"（默认）：清理 [start_date, end_date] 两端含当天的记录，受 max_range_days 限制
+//   - "before"：清理早于 before_date（不含当天）的全部记录
 type CreateUsageCleanupTaskRequest struct {
+	Mode        string  `json:"mode"`
 	StartDate   string  `json:"start_date"`
 	EndDate     string  `json:"end_date"`
+	BeforeDate  string  `json:"before_date"`
 	UserID      *int64  `json:"user_id"`
 	APIKeyID    *int64  `json:"api_key_id"`
 	AccountID   *int64  `json:"account_id"`
@@ -603,6 +608,26 @@ func (h *UsageHandler) ListCleanupTasks(c *gin.Context) {
 	response.Paginated(c, out, result.Total, page, pageSize)
 }
 
+const (
+	usageCleanupModeRange  = "range"
+	usageCleanupModeBefore = "before"
+)
+
+func usageCleanupModeName(before bool) string {
+	if before {
+		return usageCleanupModeBefore
+	}
+	return usageCleanupModeRange
+}
+
+// formatUsageCleanupTime 在“早于”模式下起点由服务层按最早记录确定，日志中显示为 earliest。
+func formatUsageCleanupTime(t time.Time) string {
+	if t.IsZero() {
+		return "earliest"
+	}
+	return t.Format(time.RFC3339)
+}
+
 // CreateCleanupTask handles creating a usage cleanup task
 // POST /api/v1/admin/usage/cleanup-tasks
 func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
@@ -621,24 +646,48 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
+	req.Mode = strings.TrimSpace(req.Mode)
 	req.StartDate = strings.TrimSpace(req.StartDate)
 	req.EndDate = strings.TrimSpace(req.EndDate)
-	if req.StartDate == "" || req.EndDate == "" {
-		response.BadRequest(c, "start_date and end_date are required")
-		return
-	}
+	req.BeforeDate = strings.TrimSpace(req.BeforeDate)
 
-	startTime, err := timezone.ParseInUserLocation("2006-01-02", req.StartDate, req.Timezone)
-	if err != nil {
-		response.BadRequest(c, "Invalid start_date format, use YYYY-MM-DD")
+	var startTime, endTime time.Time
+	beforeMode := false
+	switch req.Mode {
+	case "", usageCleanupModeRange:
+		if req.StartDate == "" || req.EndDate == "" {
+			response.BadRequest(c, "start_date and end_date are required")
+			return
+		}
+		var err error
+		startTime, err = timezone.ParseInUserLocation("2006-01-02", req.StartDate, req.Timezone)
+		if err != nil {
+			response.BadRequest(c, "Invalid start_date format, use YYYY-MM-DD")
+			return
+		}
+		endTime, err = timezone.ParseInUserLocation("2006-01-02", req.EndDate, req.Timezone)
+		if err != nil {
+			response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD")
+			return
+		}
+		endTime = endTime.Add(24*time.Hour - time.Nanosecond)
+	case usageCleanupModeBefore:
+		if req.BeforeDate == "" {
+			response.BadRequest(c, "before_date is required")
+			return
+		}
+		beforeTime, err := timezone.ParseInUserLocation("2006-01-02", req.BeforeDate, req.Timezone)
+		if err != nil {
+			response.BadRequest(c, "Invalid before_date format, use YYYY-MM-DD")
+			return
+		}
+		// 早于 before_date：截止到前一天的最后一刻，before_date 当天不清理。
+		endTime = beforeTime.Add(-time.Nanosecond)
+		beforeMode = true
+	default:
+		response.BadRequest(c, "Invalid mode, use range or before")
 		return
 	}
-	endTime, err := timezone.ParseInUserLocation("2006-01-02", req.EndDate, req.Timezone)
-	if err != nil {
-		response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD")
-		return
-	}
-	endTime = endTime.Add(24*time.Hour - time.Nanosecond)
 
 	var requestType *int16
 	stream := req.Stream
@@ -707,9 +756,10 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 		Body:       req,
 	}
 	executeAdminIdempotentJSON(c, "admin.usage.cleanup_tasks.create", idempotencyPayload, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
-		logger.LegacyPrintf("handler.admin.usage", "[UsageCleanup] 请求创建清理任务: operator=%d start=%s end=%s user_id=%v api_key_id=%v account_id=%v group_id=%v model=%v request_type=%v stream=%v billing_type=%v tz=%q",
+		logger.LegacyPrintf("handler.admin.usage", "[UsageCleanup] 请求创建清理任务: operator=%d mode=%s start=%s end=%s user_id=%v api_key_id=%v account_id=%v group_id=%v model=%v request_type=%v stream=%v billing_type=%v tz=%q",
 			subject.UserID,
-			filters.StartTime.Format(time.RFC3339),
+			usageCleanupModeName(beforeMode),
+			formatUsageCleanupTime(filters.StartTime),
 			filters.EndTime.Format(time.RFC3339),
 			userID,
 			apiKeyID,
@@ -722,7 +772,13 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 			req.Timezone,
 		)
 
-		task, err := h.cleanupService.CreateTask(ctx, filters, subject.UserID)
+		var task *service.UsageCleanupTask
+		var err error
+		if beforeMode {
+			task, err = h.cleanupService.CreateTaskBefore(ctx, filters, subject.UserID)
+		} else {
+			task, err = h.cleanupService.CreateTask(ctx, filters, subject.UserID)
+		}
 		if err != nil {
 			logger.LegacyPrintf("handler.admin.usage", "[UsageCleanup] 创建清理任务失败: operator=%d err=%v", subject.UserID, err)
 			return nil, err

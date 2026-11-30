@@ -1,12 +1,73 @@
 <template>
   <BaseDialog :show="show" :title="t('admin.usage.cleanup.title')" width="wide" @close="handleClose">
     <div class="space-y-4">
+      <div class="rounded-xl border border-gray-200 p-4 dark:border-dark-700">
+        <label class="input-label">{{ t('admin.usage.cleanup.mode') }}</label>
+        <div class="mt-1 inline-flex rounded-lg border border-gray-200 p-0.5 dark:border-dark-600" role="radiogroup">
+          <button
+            v-for="option in modeOptions"
+            :key="option.value"
+            type="button"
+            role="radio"
+            :aria-checked="cleanupMode === option.value"
+            :data-test="`cleanup-mode-${option.value}`"
+            :class="[
+              'rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
+              cleanupMode === option.value
+                ? 'bg-primary-600 text-white shadow-sm'
+                : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700'
+            ]"
+            @click="cleanupMode = option.value"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+
+        <div v-if="cleanupMode === 'range'" class="mt-3 flex flex-wrap items-end gap-3">
+          <div class="w-full sm:w-auto">
+            <label class="input-label">{{ t('dates.startDate') }}</label>
+            <input
+              v-model="localStartDate"
+              data-test="cleanup-start-date"
+              type="date"
+              class="input"
+              :max="localEndDate || maxSelectableDate"
+            />
+          </div>
+          <div class="w-full sm:w-auto">
+            <label class="input-label">{{ t('dates.endDate') }}</label>
+            <input
+              v-model="localEndDate"
+              data-test="cleanup-end-date"
+              type="date"
+              class="input"
+              :min="localStartDate"
+              :max="maxSelectableDate"
+            />
+          </div>
+        </div>
+        <div v-else class="mt-3">
+          <label class="input-label">{{ t('admin.usage.cleanup.beforeDate') }}</label>
+          <input
+            v-model="localBeforeDate"
+            data-test="cleanup-before-date"
+            type="date"
+            class="input w-full sm:w-auto"
+            :max="maxSelectableDate"
+          />
+        </div>
+        <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+          {{ cleanupMode === 'range' ? t('admin.usage.cleanup.rangeHint') : t('admin.usage.cleanup.beforeHint') }}
+        </p>
+      </div>
+
       <UsageFilters
         v-model="localFilters"
-        v-model:startDate="localStartDate"
-        v-model:endDate="localEndDate"
+        :start-date="localStartDate"
+        :end-date="localEndDate"
         :exporting="false"
         :show-actions="false"
+        mode="cleanup"
         @change="noop"
       />
 
@@ -97,7 +158,7 @@
   <ConfirmDialog
     :show="confirmVisible"
     :title="t('admin.usage.cleanup.confirmTitle')"
-    :message="t('admin.usage.cleanup.confirmMessage')"
+    :message="confirmMessage"
     :confirm-text="t('admin.usage.cleanup.confirmSubmit')"
     danger
     @confirm="submitCleanup"
@@ -116,7 +177,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -124,8 +185,14 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import UsageFilters from '@/components/admin/usage/UsageFilters.vue'
 import { adminUsageAPI } from '@/api/admin/usage'
-import type { AdminUsageQueryParams, UsageCleanupTask, CreateUsageCleanupTaskRequest } from '@/api/admin/usage'
+import type {
+  AdminUsageQueryParams,
+  UsageCleanupTask,
+  CreateUsageCleanupTaskRequest,
+  UsageCleanupMode
+} from '@/api/admin/usage'
 import { requestTypeToLegacyStream } from '@/utils/usageRequestType'
+import { extractI18nErrorMessage } from '@/utils/apiError'
 
 interface Props {
   show: boolean
@@ -143,6 +210,33 @@ const appStore = useAppStore()
 const localFilters = ref<AdminUsageQueryParams>({})
 const localStartDate = ref('')
 const localEndDate = ref('')
+const localBeforeDate = ref('')
+const cleanupMode = ref<UsageCleanupMode>('range')
+
+const modeOptions = computed<Array<{ value: UsageCleanupMode; label: string }>>(() => [
+  { value: 'range', label: t('admin.usage.cleanup.modeRange') },
+  { value: 'before', label: t('admin.usage.cleanup.modeBefore') }
+])
+
+const formatLocalDate = (date: Date) => {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+// 与 DateRangePicker 一致放宽到明天，兼容用户时区落后服务器的情况
+const maxSelectableDate = computed(() => {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  return formatLocalDate(d)
+})
+
+const confirmMessage = computed(() =>
+  cleanupMode.value === 'before'
+    ? t('admin.usage.cleanup.confirmBeforeMessage', { date: localBeforeDate.value })
+    : t('admin.usage.cleanup.confirmRangeMessage', { start: localStartDate.value, end: localEndDate.value })
+)
 
 const tasks = ref<UsageCleanupTask[]>([])
 const tasksLoading = ref(false)
@@ -165,6 +259,9 @@ const resetFilters = () => {
   localEndDate.value = props.endDate
   localFilters.value.start_date = localStartDate.value
   localFilters.value.end_date = localEndDate.value
+  // 破坏性操作：每次打开都回到按范围模式，“早于”日期需要重新手动选择
+  cleanupMode.value = 'range'
+  localBeforeDate.value = ''
   tasksPage.value = 1
   tasksTotal.value = 0
 }
@@ -277,6 +374,8 @@ const handleTaskPageSizeChange = (size: number) => {
 }
 
 const openConfirm = () => {
+  // 先校验再弹确认框，避免确认后才提示缺少日期
+  if (!buildPayload()) return
   confirmVisible.value = true
 }
 
@@ -290,15 +389,28 @@ const openCancelConfirm = (task: UsageCleanupTask) => {
 }
 
 const buildPayload = (): CreateUsageCleanupTaskRequest | null => {
-  if (!localStartDate.value || !localEndDate.value) {
-    appStore.showError(t('admin.usage.cleanup.missingRange'))
-    return null
-  }
-
-  const payload: CreateUsageCleanupTaskRequest = {
-    start_date: localStartDate.value,
-    end_date: localEndDate.value,
-    timezone: getUserTimezone()
+  let payload: CreateUsageCleanupTaskRequest
+  if (cleanupMode.value === 'before') {
+    if (!localBeforeDate.value) {
+      appStore.showError(t('admin.usage.cleanup.missingBeforeDate'))
+      return null
+    }
+    payload = { mode: 'before', before_date: localBeforeDate.value, timezone: getUserTimezone() }
+  } else {
+    if (!localStartDate.value || !localEndDate.value) {
+      appStore.showError(t('admin.usage.cleanup.missingRange'))
+      return null
+    }
+    if (localEndDate.value < localStartDate.value) {
+      appStore.showError(t('admin.usage.cleanup.invalidRange'))
+      return null
+    }
+    payload = {
+      mode: 'range',
+      start_date: localStartDate.value,
+      end_date: localEndDate.value,
+      timezone: getUserTimezone()
+    }
   }
 
   if (localFilters.value.user_id && localFilters.value.user_id > 0) {
@@ -346,7 +458,9 @@ const submitCleanup = async () => {
     loadTasks()
   } catch (error) {
     console.error('Failed to create cleanup task:', error)
-    appStore.showError(t('admin.usage.cleanup.submitFailed'))
+    appStore.showError(
+      extractI18nErrorMessage(error, t, 'admin.usage.cleanup.errors', t('admin.usage.cleanup.submitFailed'))
+    )
   } finally {
     submitting.value = false
   }

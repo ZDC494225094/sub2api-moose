@@ -53,6 +53,9 @@ type cleanupRepoStub struct {
 	cancelErr     error
 	cancelResult  *bool
 	markFailedErr error
+	earliest      *time.Time
+	earliestErr   error
+	earliestCalls []UsageCleanupFilters
 }
 
 type dashboardRepoStub struct {
@@ -231,6 +234,83 @@ func (s *cleanupRepoStub) DeleteUsageLogsBatch(ctx context.Context, filters Usag
 	return resp.deleted, resp.err
 }
 
+func (s *cleanupRepoStub) EarliestUsageLogTime(ctx context.Context, filters UsageCleanupFilters) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.earliestCalls = append(s.earliestCalls, filters)
+	if s.earliestErr != nil {
+		return time.Time{}, false, s.earliestErr
+	}
+	if s.earliest == nil {
+		return time.Time{}, false, nil
+	}
+	return *s.earliest, true, nil
+}
+
+func TestUsageCleanupServiceCreateTaskBeforeClampsStartAndSkipsMaxRange(t *testing.T) {
+	earliest := time.Date(2023, 3, 5, 8, 0, 0, 0, time.UTC)
+	repo := &cleanupRepoStub{earliest: &earliest}
+	cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true, MaxRangeDays: 31}}
+	svc := NewUsageCleanupService(repo, nil, nil, cfg)
+
+	end := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC).Add(-time.Nanosecond)
+	userID := int64(7)
+	model := "  gpt-4  "
+	task, err := svc.CreateTaskBefore(context.Background(), UsageCleanupFilters{
+		StartTime: time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), // 调用方传入的起点必须被忽略
+		EndTime:   end,
+		UserID:    &userID,
+		Model:     &model,
+	}, 9)
+	require.NoError(t, err)
+	require.True(t, task.Filters.StartTime.Equal(earliest))
+	require.True(t, task.Filters.EndTime.Equal(end))
+	require.Equal(t, int64(9), task.CreatedBy)
+
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	require.Len(t, repo.created, 1)
+	require.Len(t, repo.earliestCalls, 1)
+	lookup := repo.earliestCalls[0]
+	require.True(t, lookup.StartTime.IsZero())
+	require.True(t, lookup.EndTime.Equal(end))
+	require.NotNil(t, lookup.UserID)
+	require.Equal(t, userID, *lookup.UserID)
+	require.NotNil(t, lookup.Model)
+	require.Equal(t, "gpt-4", *lookup.Model)
+}
+
+func TestUsageCleanupServiceCreateTaskBeforeNoMatchingLogs(t *testing.T) {
+	repo := &cleanupRepoStub{}
+	cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true}}
+	svc := NewUsageCleanupService(repo, nil, nil, cfg)
+
+	_, err := svc.CreateTaskBefore(context.Background(), UsageCleanupFilters{EndTime: time.Now()}, 1)
+	require.Error(t, err)
+	require.Equal(t, "USAGE_CLEANUP_NO_MATCHING_LOGS", infraerrors.Reason(err))
+	require.Empty(t, repo.created)
+}
+
+func TestUsageCleanupServiceCreateTaskBeforeValidation(t *testing.T) {
+	repo := &cleanupRepoStub{}
+	svc := NewUsageCleanupService(repo, nil, nil, &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true}})
+
+	_, err := svc.CreateTaskBefore(context.Background(), UsageCleanupFilters{}, 1)
+	require.Equal(t, "USAGE_CLEANUP_MISSING_RANGE", infraerrors.Reason(err))
+
+	_, err = svc.CreateTaskBefore(context.Background(), UsageCleanupFilters{EndTime: time.Now()}, 0)
+	require.Equal(t, "USAGE_CLEANUP_INVALID_CREATOR", infraerrors.Reason(err))
+
+	repo.earliestErr = errors.New("db down")
+	_, err = svc.CreateTaskBefore(context.Background(), UsageCleanupFilters{EndTime: time.Now()}, 1)
+	require.ErrorContains(t, err, "query earliest usage log")
+
+	disabled := NewUsageCleanupService(repo, nil, nil, &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: false}})
+	_, err = disabled.CreateTaskBefore(context.Background(), UsageCleanupFilters{EndTime: time.Now()}, 1)
+	require.Equal(t, "USAGE_CLEANUP_DISABLED", infraerrors.Reason(err))
+	require.Empty(t, repo.created)
+}
+
 func TestUsageCleanupServiceCreateTaskSanitizeFilters(t *testing.T) {
 	repo := &cleanupRepoStub{}
 	cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true, MaxRangeDays: 31}}
@@ -351,6 +431,7 @@ func TestUsageCleanupServiceCreateTaskRangeTooLarge(t *testing.T) {
 	_, err := svc.CreateTask(context.Background(), filters, 1)
 	require.Error(t, err)
 	require.Equal(t, "USAGE_CLEANUP_RANGE_TOO_LARGE", infraerrors.Reason(err))
+	require.Equal(t, map[string]string{"max_days": "1"}, infraerrors.FromError(err).Metadata)
 }
 
 func TestUsageCleanupServiceCreateTaskMissingRange(t *testing.T) {
