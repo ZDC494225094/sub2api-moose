@@ -25,11 +25,13 @@ type TargetEstimate struct {
 }
 
 type Estimate struct {
-	RoundsPerDay float64          `json:"rounds_per_day"`
-	WindowDays   int              `json:"window_days"`
-	Targets      []TargetEstimate `json:"targets"`
-	TokensDaily  float64          `json:"tokens_daily"`
-	CostDaily    float64          `json:"cost_daily"`
+	RoundsPerDay      float64          `json:"rounds_per_day"`
+	LogicRunsPerDay   float64          `json:"logic_runs_per_day"`
+	DrawingRunsPerDay float64          `json:"drawing_runs_per_day"`
+	WindowDays        int              `json:"window_days"`
+	Targets           []TargetEstimate `json:"targets"`
+	TokensDaily       float64          `json:"tokens_daily"`
+	CostDaily         float64          `json:"cost_daily"`
 	// Complete is false when some enabled target has no price sample yet.
 	Complete bool `json:"complete"`
 }
@@ -45,7 +47,14 @@ func (r *Runtime) EstimateDaily(ctx context.Context) (Estimate, error) {
 	}
 	now := r.Store.now()
 	since := now.AddDate(0, 0, -estimateWindowDays)
-	out := Estimate{RoundsPerDay: 1440 / float64(cfg.IntervalMinutes), WindowDays: estimateWindowDays, Targets: []TargetEstimate{}, Complete: true}
+	logicRuns, drawingRuns := cfg.RunsPerDay()
+	out := Estimate{LogicRunsPerDay: logicRuns, DrawingRunsPerDay: drawingRuns, WindowDays: estimateWindowDays, Targets: []TargetEstimate{}, Complete: true}
+	// In supplement mode every drawing round also runs logic, so the
+	// logic count is the number of rounds; otherwise the tests run apart.
+	out.RoundsPerDay = logicRuns + drawingRuns
+	if cfg.LogicRunsInDrawingRounds() {
+		out.RoundsPerDay = logicRuns
+	}
 	targets, err := r.enabledTargets(ctx)
 	if err != nil {
 		return out, err
@@ -87,16 +96,20 @@ func (r *Runtime) EstimateDaily(ctx context.Context) (Estimate, error) {
 			if (kind == KindLogic && !cfg.Logic.Enabled) || (kind == KindDrawing && !cfg.Drawing.Enabled) {
 				continue
 			}
+			runs := drawingRuns
+			if kind == KindLogic {
+				runs = logicRuns
+			}
 			ke := &KindEstimate{}
 			if a := sums[keyOf(t)][kind]; a != nil {
 				ke.Samples = int(a.n)
 				ke.AvgRequests, ke.AvgInputTokens, ke.AvgOutputTokens = a.req/a.n, a.in/a.n, a.outTok/a.n
 			}
-			te.TokensDaily += (ke.AvgInputTokens + ke.AvgOutputTokens) * out.RoundsPerDay
+			te.TokensDaily += (ke.AvgInputTokens + ke.AvgOutputTokens) * runs
 			if unit != nil && ke.Samples > 0 {
 				c := ke.AvgInputTokens*unit.InputPerToken + ke.AvgOutputTokens*unit.OutputPerToken
 				ke.CostPerRun = &c
-				daily += c * out.RoundsPerDay
+				daily += c * runs
 			} else {
 				priced = false
 			}
@@ -128,6 +141,8 @@ type RuntimeStatus struct {
 	QueuedTopic  int        `json:"queued_topics"`
 	Now          time.Time  `json:"now"`
 	NextRoundAt  *time.Time `json:"next_round_at"`
+	NextLogic    bool       `json:"next_logic"`
+	NextDrawing  bool       `json:"next_drawing"`
 }
 
 func (r *Runtime) Status(ctx context.Context) (RuntimeStatus, error) {
@@ -145,7 +160,11 @@ func (r *Runtime) Status(ctx context.Context) (RuntimeStatus, error) {
 	if err != nil {
 		return st, err
 	}
-	st.NextRoundAt = nextRoundAt(cfg, st.Now, st.Latest)
+	next, err := r.nextRound(ctx, cfg, st.Now)
+	if err != nil {
+		return st, err
+	}
+	st.NextRoundAt, st.NextLogic, st.NextDrawing = next.At, next.Logic, next.Drawing
 	if st.PendingTopic, err = r.Store.CountTopics(ctx, TopicPending); err != nil {
 		return st, err
 	}

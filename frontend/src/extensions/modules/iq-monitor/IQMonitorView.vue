@@ -56,8 +56,32 @@ const countdown = computed(() => {
   const ov = overview.value
   if (!ov?.summary.next_round_at) return null
   const left = new Date(ov.summary.next_round_at).getTime() - now.value
-  const span = ov.interval_minutes * 60000
+  const span = (ov.summary.next_interval_minutes || ov.interval_minutes) * 60000
   return { text: formatCountdown(left), progress: Math.min(100, Math.max(0, (1 - left / span) * 100)) }
+})
+
+// Public wording of the schedule, e.g. "画图每 30 分钟一轮，逻辑每 15 分钟一轮".
+const scheduleText = computed(() => {
+  const ov = overview.value
+  if (!ov) return ''
+  const parts: string[] = []
+  if (ov.drawing_enabled) parts.push(`画图每 ${ov.interval_minutes} 分钟一轮`)
+  if (ov.logic_enabled) parts.push(`逻辑每 ${ov.logic_interval_minutes || ov.interval_minutes} 分钟${ov.drawing_enabled && ov.logic_mode === 'supplement' ? '加测（画图轮也会测）' : '一轮'}`)
+  return parts.join('，')
+})
+
+const nextLabel = computed(() => {
+  const s = summary.value
+  if (!s) return ''
+  if (s.next_drawing) return `${s.next_logic ? '逻辑 + ' : ''}画图 · ${s.queued_topics ? '投稿主题' : '随机主题'}`
+  return s.next_logic ? '逻辑题' : ''
+})
+
+// Timelines fill at the faster test's pace; the axis estimate uses it.
+const timelineInterval = computed(() => {
+  const ov = overview.value
+  if (!ov) return 30
+  return ov.logic_enabled ? Math.min(ov.logic_interval_minutes || ov.interval_minutes, ov.drawing_enabled ? ov.interval_minutes : Infinity) : ov.interval_minutes
 })
 
 const recent = computed(() => {
@@ -154,7 +178,7 @@ onBeforeUnmount(() => {
         <div class="min-w-0 flex-1">
           <h1 class="text-xl font-semibold tracking-tight text-gray-900 dark:text-white">降智监测</h1>
           <p class="mt-0.5 text-sm text-gray-500 dark:text-dark-400">
-            每轮让所有模型回答同一道逻辑题、画同一个主题，用最近 24 小时的通过率判断是否被降智<template v-if="overview">，每 {{ overview.interval_minutes }} 分钟一轮</template>。
+            每轮让所有模型回答同一道逻辑题或画同一个主题，用最近 24 小时的通过率判断是否被降智<template v-if="scheduleText">，{{ scheduleText }}</template>。
           </p>
         </div>
         <div v-if="overview" class="flex items-center gap-2">
@@ -244,7 +268,7 @@ onBeforeUnmount(() => {
                   <p class="text-xs text-gray-500 dark:text-dark-400">下一轮</p>
                   <p class="mt-1.5 flex items-baseline gap-2">
                     <span class="font-mono text-[28px] font-semibold leading-none tabular-nums text-gray-900 dark:text-white">{{ countdown?.text ?? '—' }}</span>
-                    <span v-if="overview.drawing_enabled" class="text-xs text-gray-400">{{ summary.queued_topics ? '投稿主题' : '随机主题' }}</span>
+                    <span class="text-xs text-gray-400">{{ nextLabel }}</span>
                   </p>
                   <div class="mt-2.5 h-1 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
                     <div class="h-full rounded-full bg-primary-500 transition-[width] duration-1000 ease-linear" :style="{ width: `${countdown?.progress ?? 0}%` }"></div>
@@ -274,7 +298,7 @@ onBeforeUnmount(() => {
                 :logic-enabled="overview.logic_enabled"
                 :drawing-enabled="overview.drawing_enabled"
                 :thresholds="overview.thresholds"
-                :interval-minutes="overview.interval_minutes"
+                :interval-minutes="timelineInterval"
                 :now="now"
                 @open="openId = $event"
               />

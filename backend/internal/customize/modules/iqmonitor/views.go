@@ -85,6 +85,11 @@ type Summary struct {
 	Running      bool       `json:"running"`
 	LastRoundAt  *time.Time `json:"last_round_at"`
 	NextRoundAt  *time.Time `json:"next_round_at"`
+	// NextLogic / NextDrawing say which tests the next round runs;
+	// NextIntervalMinutes is their spacing (for the countdown bar).
+	NextLogic           bool `json:"next_logic"`
+	NextDrawing         bool `json:"next_drawing"`
+	NextIntervalMinutes int  `json:"next_interval_minutes"`
 }
 
 type QueueItem struct {
@@ -98,6 +103,8 @@ type Overview struct {
 	DrawingEnabled  bool                 `json:"drawing_enabled"`
 	PrimaryKind     string               `json:"primary_kind"`
 	IntervalMinutes int                  `json:"interval_minutes"`
+	LogicMode       string               `json:"logic_mode"`
+	LogicInterval   int                  `json:"logic_interval_minutes"`
 	Thresholds      ThresholdConfig      `json:"thresholds"`
 	Summary         Summary              `json:"summary"`
 	Wall            *WallView            `json:"wall"`
@@ -130,7 +137,7 @@ func (r *Runtime) Overview(ctx context.Context) (Overview, error) {
 	now := r.Store.now()
 	since := now.Add(-24 * time.Hour)
 	ov := Overview{LogicEnabled: cfg.Logic.Enabled, DrawingEnabled: cfg.Drawing.Enabled, PrimaryKind: cfg.PrimaryKind(),
-		IntervalMinutes: cfg.IntervalMinutes, Thresholds: cfg.Thresholds, Timezone: timezone.Name(), Now: now, Models: []ModelCard{}, Queue: []QueueItem{}, Recent: []RecentDrawingRound{}}
+		IntervalMinutes: cfg.IntervalMinutes, LogicMode: cfg.Logic.Mode, LogicInterval: cfg.Logic.IntervalMinutes, Thresholds: cfg.Thresholds, Timezone: timezone.Name(), Now: now, Models: []ModelCard{}, Queue: []QueueItem{}, Recent: []RecentDrawingRound{}}
 	targets, err := r.enabledTargets(ctx)
 	if err != nil {
 		return ov, err
@@ -231,7 +238,11 @@ func (r *Runtime) Overview(ctx context.Context) (Overview, error) {
 		ov.Summary.LastRoundAt = &started
 		ov.Summary.Running = latest.Status == RoundRunning
 	}
-	ov.Summary.NextRoundAt = nextRoundAt(cfg, now, latest)
+	next, err := r.nextRound(ctx, cfg, now)
+	if err != nil {
+		return ov, err
+	}
+	ov.Summary.NextRoundAt, ov.Summary.NextLogic, ov.Summary.NextDrawing, ov.Summary.NextIntervalMinutes = next.At, next.Logic, next.Drawing, next.IntervalMinutes
 	if round, err := r.Store.LatestDrawingRound(ctx); err != nil {
 		return ov, err
 	} else if round != nil {
@@ -412,18 +423,61 @@ func (r *Runtime) Submit(ctx context.Context, userID int64, raw string) (Topic, 
 	return t, err
 }
 
-// nextRoundAt is when the scheduler will start the next round: the current
-// slot if no round has claimed it yet, otherwise the following slot.
-func nextRoundAt(cfg Config, now time.Time, latest *Round) *time.Time {
-	if !cfg.Logic.Enabled && !cfg.Drawing.Enabled {
-		return nil
+// NextRound is the next round the scheduler will start.
+type NextRound struct {
+	At      *time.Time
+	Logic   bool
+	Drawing bool
+	// IntervalMinutes is the spacing of the tests in that round.
+	IntervalMinutes int
+}
+
+// nextDue is when a test's next slot starts: its current slot if no round
+// running the test has started inside it, otherwise the following slot.
+func nextDue(now time.Time, minutes int, last *time.Time) time.Time {
+	slot := slotStart(now, minutes)
+	if last != nil && !last.Before(slot) {
+		return slot.Add(time.Duration(minutes) * time.Minute)
 	}
-	next := slotStart(now, cfg.IntervalMinutes)
-	if latest != nil && !latest.StartedAt.Before(next) {
-		next = next.Add(time.Duration(cfg.IntervalMinutes) * time.Minute)
+	if slot.Before(now) {
+		return now
 	}
-	if next.Before(now) {
-		next = now
+	return slot
+}
+
+// nextRoundOf combines the drawing and logic schedules. In supplement mode a
+// drawing round also asks the logic question.
+func nextRoundOf(cfg Config, now time.Time, lastLogic, lastDrawing *time.Time) NextRound {
+	var out NextRound
+	var drawAt, logicAt time.Time
+	if cfg.Drawing.Enabled {
+		drawAt = nextDue(now, cfg.IntervalMinutes, lastDrawing)
 	}
-	return &next
+	if cfg.Logic.Enabled {
+		logicAt = nextDue(now, cfg.Logic.IntervalMinutes, lastLogic)
+	}
+	// Mirrors duePlans: a logic-only round goes first when its slot is
+	// earlier, or at the same moment unless drawing rounds carry logic.
+	logicFirst := cfg.Logic.Enabled && (!cfg.Drawing.Enabled || logicAt.Before(drawAt) ||
+		(logicAt.Equal(drawAt) && !cfg.LogicRunsInDrawingRounds()))
+	switch {
+	case logicFirst:
+		out = NextRound{At: &logicAt, Logic: true, IntervalMinutes: cfg.Logic.IntervalMinutes}
+	case cfg.Drawing.Enabled:
+		out = NextRound{At: &drawAt, Drawing: true, Logic: cfg.LogicRunsInDrawingRounds(), IntervalMinutes: cfg.IntervalMinutes}
+	}
+	return out
+}
+
+// nextRound reads when each test last ran and returns the next round.
+func (r *Runtime) nextRound(ctx context.Context, cfg Config, now time.Time) (NextRound, error) {
+	lastLogic, err := r.Store.LastRoundStart(ctx, KindLogic)
+	if err != nil {
+		return NextRound{}, err
+	}
+	lastDrawing, err := r.Store.LastRoundStart(ctx, KindDrawing)
+	if err != nil {
+		return NextRound{}, err
+	}
+	return nextRoundOf(cfg, now, lastLogic, lastDrawing), nil
 }

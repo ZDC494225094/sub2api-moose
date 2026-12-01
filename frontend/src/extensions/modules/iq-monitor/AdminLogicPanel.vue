@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, toRef } from 'vue'
+import { computed, onMounted, ref, toRef } from 'vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { useAppStore } from '@/stores/app'
@@ -13,6 +13,27 @@ const emit = defineEmits<{ saved: [cfg: ConfigView] }>()
 
 const appStore = useAppStore()
 const { form, saving, error, save } = useConfigForm(toRef(props, 'config'), cfg => emit('saved', cfg))
+
+// Older settings have no logic interval; the drawing interval applies.
+if (!form.value.logic.interval_minutes) form.value.logic.interval_minutes = form.value.interval_minutes
+if (!form.value.logic.mode) form.value.logic.mode = 'supplement'
+
+const modes = [
+  { value: 'scheduled', label: '定时检测', hint: '按下面的间隔单独成轮，只问逻辑题，与画图测试互不影响。' },
+  { value: 'supplement', label: '补充检测', hint: '每轮画图测试都会同时问逻辑题；在两轮画图之间，再按下面的间隔加跑只问逻辑题的轮次。' },
+] as const
+
+const logicPerDay = computed(() => {
+  const l = form.value.logic.interval_minutes
+  const d = form.value.interval_minutes
+  if (!(l > 0)) return 0
+  let n = 1440 / l
+  if (form.value.logic.mode === 'supplement' && form.value.drawing.enabled && d > 0) {
+    const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+    n += 1440 / d - 1440 / ((l / gcd(l, d)) * d)
+  }
+  return Math.round(n)
+})
 
 const questions = ref<Question[]>([])
 const loadError = ref('')
@@ -32,6 +53,7 @@ async function loadQuestions() {
 function submit() {
   void save((cfg) => {
     if (!cfg.logic.prompt_template.includes('{question}')) return '提示词模板必须包含 {question}'
+    if (cfg.logic.interval_minutes < 5 || cfg.logic.interval_minutes > 720) return '逻辑测试间隔需在 5 到 720 分钟之间'
     if (cfg.logic.enabled && !questions.value.some(q => q.enabled)) return '题库中没有启用的题目，无法开启逻辑测试'
     return ''
   })
@@ -67,10 +89,35 @@ onMounted(loadQuestions)
       <div class="flex items-start justify-between gap-4">
         <div>
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">逻辑测试</h2>
-          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">每轮从题库中选一道题（优先选最久没出过的），所有目标回答同一道题。</p>
+          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">每轮从题库中选一道题（优先选最久没出过的），同一轮的所有目标回答同一道题。</p>
         </div>
         <Toggle v-model="form.logic.enabled" aria-label="启用逻辑测试" />
       </div>
+      <fieldset class="space-y-3">
+        <legend class="input-label">检测方式</legend>
+        <div class="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="逻辑测试检测方式">
+          <label
+            v-for="m in modes"
+            :key="m.value"
+            class="flex cursor-pointer gap-3 rounded-xl p-3.5 ring-1 transition"
+            :class="form.logic.mode === m.value ? 'bg-primary-50/60 ring-primary-300 dark:bg-primary-900/20 dark:ring-primary-700' : 'ring-gray-200 hover:ring-gray-300 dark:ring-dark-700'"
+          >
+            <input v-model="form.logic.mode" type="radio" :value="m.value" name="iq-logic-mode" class="mt-0.5 h-4 w-4 shrink-0 text-primary-600" />
+            <span>
+              <span class="block text-sm font-medium text-gray-900 dark:text-white">{{ m.label }}</span>
+              <span class="mt-0.5 block text-xs leading-5 text-gray-500 dark:text-dark-400">{{ m.hint }}</span>
+            </span>
+          </label>
+        </div>
+        <label class="block max-w-xs">
+          <span class="input-label">{{ form.logic.mode === 'supplement' ? '加跑间隔（分钟）' : '检测间隔（分钟）' }}</span>
+          <input v-model.number="form.logic.interval_minutes" type="number" min="5" max="720" class="input" />
+          <span class="input-hint">
+            5–720 分钟，逻辑题每天约 {{ logicPerDay }} 次。画图测试每 {{ form.interval_minutes }} 分钟一轮，在「通用设置」中修改。
+            <template v-if="form.logic.mode === 'supplement' && !form.drawing.enabled">画图测试未开启，只按这个间隔检测。</template>
+          </span>
+        </label>
+      </fieldset>
       <label class="block">
         <span class="input-label">提示词模板</span>
         <textarea v-model="form.logic.prompt_template" class="input min-h-[120px] font-mono text-xs" maxlength="8000"></textarea>

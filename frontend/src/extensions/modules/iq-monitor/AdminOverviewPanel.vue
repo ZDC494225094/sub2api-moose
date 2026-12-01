@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { useAppStore } from '@/stores/app'
 import ResultDialog from './ResultDialog.vue'
-import { iqMonitorAdminAPI, type ConfigView, type Estimate, type Options, type Result, type RuntimeStatus, type Target } from './api'
+import { iqMonitorAdminAPI, type ConfigView, type Estimate, type Options, type Result, type RuntimeStatus, type Target, type TriggerScope } from './api'
 import { errorMessage, formatTime, formatTokens, formatUSD, statusLabels } from './format'
 
 const props = defineProps<{ config: ConfigView; options: Options | null }>()
@@ -16,7 +16,7 @@ const targets = ref<Target[]>([])
 const problems = ref<Result[]>([])
 const openId = ref<number | null>(null)
 const error = ref('')
-const triggering = ref(false)
+const triggering = ref<TriggerScope | null>(null)
 const clearKey = ref('')
 const confirmClear = ref<'one' | 'all' | null>(null)
 const clearing = ref(false)
@@ -65,16 +65,37 @@ async function loadRest() {
   }
 }
 
-async function trigger() {
-  triggering.value = true
+const scheduleText = computed(() => {
+  const c = props.config
+  const parts: string[] = []
+  if (c.drawing.enabled) parts.push(`画图每 ${c.interval_minutes} 分钟一轮${c.logic.enabled && c.logic.mode === 'supplement' ? '（同时问逻辑题）' : ''}`)
+  if (c.logic.enabled) parts.push(c.logic.mode === 'supplement' && c.drawing.enabled ? `两轮画图之间每 ${c.logic.interval_minutes} 分钟加测逻辑` : `逻辑每 ${c.logic.interval_minutes} 分钟单独一轮`)
+  return parts.join('，')
+})
+
+const triggers = computed(() => {
+  const c = props.config
+  const out: Array<{ scope: TriggerScope; label: string; primary?: boolean }> = []
+  if (c.logic.enabled && c.drawing.enabled) out.push({ scope: 'all', label: '立即运行全部测试', primary: true })
+  if (c.logic.enabled) out.push({ scope: 'logic', label: '只测逻辑', primary: !c.drawing.enabled })
+  if (c.drawing.enabled) out.push({ scope: 'drawing', label: '只测画图', primary: !c.logic.enabled })
+  return out
+})
+
+function kindsOf(logic: boolean, drawing: boolean) {
+  return logic && drawing ? '逻辑 + 画图' : logic ? '逻辑' : drawing ? '画图' : ''
+}
+
+async function trigger(scope: TriggerScope) {
+  triggering.value = scope
   try {
-    const id = await iqMonitorAdminAPI.trigger()
+    const id = await iqMonitorAdminAPI.trigger(scope)
     appStore.showSuccess(`已开始第 ${id} 轮测试`)
     await loadStatus()
   } catch (e) {
     appStore.showError(errorMessage(e, '启动失败'))
   } finally {
-    triggering.value = false
+    triggering.value = null
   }
 }
 
@@ -117,30 +138,43 @@ onBeforeUnmount(() => clearTimeout(timer))
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">运行状态</h2>
-          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">每 {{ config.interval_minutes }} 分钟一轮；多节点部署时每轮只由一个节点执行。</p>
+          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">{{ scheduleText || '没有开启的测试' }}；同一时间只运行一轮，多节点部署时每轮只由一个节点执行。</p>
         </div>
-        <button type="button" class="btn btn-primary" :disabled="triggering || !!status?.running" @click="trigger">
-          {{ status?.running ? '本轮进行中' : triggering ? '启动中…' : '立即运行一轮' }}
-        </button>
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="t in triggers"
+            :key="t.scope"
+            type="button"
+            class="btn"
+            :class="t.primary ? 'btn-primary' : 'btn-secondary'"
+            :disabled="!!triggering || !!status?.running"
+            @click="trigger(t.scope)"
+          >
+            {{ triggering === t.scope ? '启动中…' : status?.running && t.primary ? '本轮进行中' : t.label }}
+          </button>
+        </div>
       </div>
       <dl v-if="status" class="mt-4 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <dt class="text-xs text-gray-500 dark:text-dark-400">当前轮次</dt>
           <dd class="mt-1 text-gray-900 dark:text-white">
-            <template v-if="status.running">第 {{ status.running.id }} 轮，{{ formatTime(status.running.started_at) }} 开始</template>
+            <template v-if="status.running">第 {{ status.running.id }} 轮（{{ kindsOf(status.running.logic_enabled, status.running.drawing_enabled) }}），{{ formatTime(status.running.started_at) }} 开始</template>
             <template v-else>空闲</template>
           </dd>
         </div>
         <div>
           <dt class="text-xs text-gray-500 dark:text-dark-400">上一轮</dt>
           <dd class="mt-1 text-gray-900 dark:text-white">
-            <template v-if="status.latest">#{{ status.latest.id }} · {{ formatTime(status.latest.started_at) }} · {{ status.latest.status === 'done' ? '完成' : status.latest.status === 'interrupted' ? '中断' : '进行中' }}</template>
+            <template v-if="status.latest">#{{ status.latest.id }} · {{ kindsOf(status.latest.logic_enabled, status.latest.drawing_enabled) }} · {{ formatTime(status.latest.started_at) }} · {{ status.latest.status === 'done' ? '完成' : status.latest.status === 'interrupted' ? '中断' : '进行中' }}</template>
             <template v-else>—</template>
           </dd>
         </div>
         <div>
           <dt class="text-xs text-gray-500 dark:text-dark-400">下一轮</dt>
-          <dd class="mt-1 text-gray-900 dark:text-white">{{ formatTime(status.next_round_at) }}</dd>
+          <dd class="mt-1 text-gray-900 dark:text-white">
+            {{ formatTime(status.next_round_at) }}
+            <span v-if="status.next_round_at" class="text-xs text-gray-500 dark:text-dark-400">· {{ kindsOf(status.next_logic, status.next_drawing) }}</span>
+          </dd>
         </div>
         <div>
           <dt class="text-xs text-gray-500 dark:text-dark-400">投稿</dt>
@@ -175,7 +209,7 @@ onBeforeUnmount(() => clearTimeout(timer))
     <section class="card p-5">
       <h2 class="text-base font-semibold text-gray-900 dark:text-white">每日费用估算</h2>
       <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
-        按最近 {{ estimate?.window_days ?? 7 }} 天每个目标的平均 token 用量和探测令牌的实际扣费单价推算，每天约 {{ estimate ? Number(estimate.rounds_per_day.toFixed(1)) : '—' }} 轮。
+        按最近 {{ estimate?.window_days ?? 7 }} 天每个目标的平均 token 用量和探测令牌的实际扣费单价推算；每天逻辑题约 {{ estimate ? Math.round(estimate.logic_runs_per_day) : '—' }} 次、画图约 {{ estimate ? Math.round(estimate.drawing_runs_per_day) : '—' }} 次。
       </p>
       <template v-if="estimate">
         <div class="mt-4 flex flex-wrap gap-6">

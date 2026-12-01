@@ -106,13 +106,35 @@ func (s *Store) LatestRound(ctx context.Context) (*Round, error) {
 	return &r, nil
 }
 
+// LastRoundStart is when the newest round that ran the given test started,
+// nil when none has.
+func (s *Store) LastRoundStart(ctx context.Context, kind string) (*time.Time, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	column := "logic_enabled"
+	if kind == KindDrawing {
+		column = "drawing_enabled"
+	}
+	var t time.Time
+	err := s.DB.QueryRowContext(ctx, `SELECT started_at FROM iq_monitor_rounds WHERE `+column+` = true ORDER BY started_at DESC, id DESC LIMIT 1`).Scan(&t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	t = t.UTC()
+	return &t, nil
+}
+
 // LatestDrawingRound is the newest round that ran the drawing test, for the
 // public wall.
 func (s *Store) LatestDrawingRound(ctx context.Context) (*Round, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	r, err := scanRound(s.DB.QueryRowContext(ctx, `SELECT `+roundColumns+` FROM iq_monitor_rounds WHERE drawing_enabled = true AND topic <> '' ORDER BY id DESC LIMIT 1`))
+	r, err := scanRound(s.DB.QueryRowContext(ctx, `SELECT `+roundColumns+` FROM iq_monitor_rounds WHERE `+drawingRoundFilter+` ORDER BY id DESC LIMIT 1`))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -122,18 +144,21 @@ func (s *Store) LatestDrawingRound(ctx context.Context) (*Round, error) {
 	return &r, nil
 }
 
-const drawingRoundFilter = `drawing_enabled = true AND topic <> ''`
+// drawingRoundFilter matches rounds that ran the drawing test and still
+// have a drawing result; rounds whose drawings an admin deleted drop off
+// the public wall.
+const drawingRoundFilter = `drawing_enabled = true AND topic <> '' AND EXISTS (SELECT 1 FROM iq_monitor_results dr WHERE dr.round_id = iq_monitor_rounds.id AND dr.kind = 'drawing')`
 
 // DrawingRound loads one round that ran the drawing test.
 func (s *Store) DrawingRound(ctx context.Context, id int64) (Round, error) {
-	r, err := s.Round(ctx, id)
-	if err != nil {
+	if err := s.ready(); err != nil {
 		return Round{}, err
 	}
-	if !r.DrawingEnabled || r.Topic == "" {
+	r, err := scanRound(s.DB.QueryRowContext(ctx, `SELECT `+roundColumns+` FROM iq_monitor_rounds WHERE id = $1 AND `+drawingRoundFilter, id))
+	if errors.Is(err, sql.ErrNoRows) {
 		return Round{}, ErrNotFound
 	}
-	return r, nil
+	return r, err
 }
 
 // AdjacentDrawingRounds returns the drawing rounds just before and after id,
@@ -179,6 +204,7 @@ FROM iq_monitor_rounds r
 LEFT JOIN iq_monitor_topics t ON t.id = r.topic_id
 LEFT JOIN users u ON u.id = t.user_id
 WHERE r.drawing_enabled = true AND r.topic <> ''
+  AND EXISTS (SELECT 1 FROM iq_monitor_results dr WHERE dr.round_id = r.id AND dr.kind = 'drawing')
 ORDER BY r.id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("iq-monitor: recent drawing rounds: %w", err)

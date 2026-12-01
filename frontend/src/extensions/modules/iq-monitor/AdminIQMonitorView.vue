@@ -7,10 +7,11 @@ import AdminTargetsPanel from './AdminTargetsPanel.vue'
 import AdminLogicPanel from './AdminLogicPanel.vue'
 import AdminDrawingPanel from './AdminDrawingPanel.vue'
 import AdminSettingsPanel from './AdminSettingsPanel.vue'
+import AdminRecordsPanel from './AdminRecordsPanel.vue'
 import { iqMonitorAdminAPI, type ConfigView, type Options } from './api'
 import { errorMessage } from './format'
 
-type Tab = 'overview' | 'targets' | 'logic' | 'drawing' | 'settings'
+type Tab = 'overview' | 'records' | 'targets' | 'logic' | 'drawing' | 'settings'
 
 const tab = ref<Tab>('overview')
 const config = ref<ConfigView | null>(null)
@@ -19,6 +20,7 @@ const error = ref('')
 
 const tabs: Array<{ value: Tab; label: string }> = [
   { value: 'overview', label: '运行概览' },
+  { value: 'records', label: '检测记录' },
   { value: 'targets', label: '监测目标' },
   { value: 'logic', label: '逻辑测试' },
   { value: 'drawing', label: '画图与投稿' },
@@ -63,7 +65,7 @@ onMounted(() => {
         <div class="min-w-0">
           <h1 class="text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">降智监测</h1>
           <p class="mt-1 max-w-3xl text-sm leading-6 text-gray-500 dark:text-dark-400">
-            定时用同一道逻辑题和同一个画图主题测试各分组模型，经本站网关转发，费用记在探测账号上。
+            定时用逻辑题和画图主题测试各分组模型，同一轮的模型回答相同的题目，经本站网关转发，费用记在探测账号上。
             用户页面地址：<RouterLink to="/iq-monitor" class="whitespace-nowrap text-primary-600 hover:underline dark:text-primary-400">/iq-monitor</RouterLink>
           </p>
         </div>
@@ -89,6 +91,7 @@ onMounted(() => {
       <div v-if="!config" class="card p-6 text-sm text-gray-500 dark:text-dark-400">正在加载…</div>
       <template v-else>
         <AdminOverviewPanel v-if="tab === 'overview'" :config="config" :options="options" @goto="tab = $event" />
+        <AdminRecordsPanel v-else-if="tab === 'records'" />
         <AdminTargetsPanel v-else-if="tab === 'targets'" :config="config" :options="options" @goto="tab = $event" />
         <AdminLogicPanel v-else-if="tab === 'logic'" :config="config" @saved="onSaved" />
         <AdminDrawingPanel v-else-if="tab === 'drawing'" :config="config" :options="options" @saved="onSaved" />

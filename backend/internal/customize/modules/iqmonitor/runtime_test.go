@@ -167,7 +167,7 @@ func addTarget(t *testing.T, s *Store, model, effort string) int64 {
 }
 
 func runOnce(t *testing.T, r *Runtime) Round {
-	id, err := r.TriggerNow(context.Background())
+	id, err := r.TriggerNow(context.Background(), TriggerAll)
 	require.NoError(t, err)
 	r.wg.Wait()
 	round, err := r.Store.Round(context.Background(), id)
@@ -257,9 +257,9 @@ func TestSlotClaimRunsOncePerCluster(t *testing.T) {
 	other.ctx = r.ctx
 	cfg, _, err := r.Store.Config(context.Background())
 	require.NoError(t, err)
-	_, err = r.startRound(context.Background(), cfg, "slot:30:1", "schedule")
+	_, err = r.startRound(context.Background(), cfg, "slot:30:1", "schedule", true, true)
 	require.NoError(t, err)
-	_, err = other.startRound(context.Background(), cfg, "slot:30:1", "schedule")
+	_, err = other.startRound(context.Background(), cfg, "slot:30:1", "schedule", true, true)
 	require.ErrorIs(t, err, errSlotTaken)
 	r.wg.Wait()
 }

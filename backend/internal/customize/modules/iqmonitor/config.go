@@ -57,11 +57,26 @@ var DefaultTopics = []string{
 	"一只柴犬冲浪，背景是巨大的海浪和太阳",
 }
 
+// Logic test schedule modes.
+const (
+	// LogicScheduled runs logic in rounds of its own, every
+	// Logic.IntervalMinutes, independent of drawing rounds.
+	LogicScheduled = "scheduled"
+	// LogicSupplement runs logic inside every drawing round and adds
+	// logic-only rounds every Logic.IntervalMinutes in between.
+	LogicSupplement = "supplement"
+)
+
 type LogicConfig struct {
 	Enabled        bool   `json:"enabled"`
 	PromptTemplate string `json:"prompt_template"`
 	// RetryWrong re-asks the same question after a wrong answer (0–3).
 	RetryWrong int `json:"retry_wrong"`
+	// Mode is LogicScheduled or LogicSupplement.
+	Mode string `json:"mode"`
+	// IntervalMinutes spaces logic rounds; 0 (older documents) means the
+	// drawing interval, which keeps the previous combined behaviour.
+	IntervalMinutes int `json:"interval_minutes"`
 }
 
 type DrawingConfig struct {
@@ -95,7 +110,8 @@ type SubmissionConfig struct {
 type Config struct {
 	// ProbeUserID is the dedicated account whose keys send every probe, so
 	// spend and usage logs land on it.
-	ProbeUserID     int64            `json:"probe_user_id"`
+	ProbeUserID int64 `json:"probe_user_id"`
+	// IntervalMinutes spaces drawing rounds (and logic, see LogicConfig).
 	IntervalMinutes int              `json:"interval_minutes"`
 	TimeoutSeconds  int              `json:"timeout_seconds"`
 	RequestRetries  int              `json:"request_retries"`
@@ -115,7 +131,7 @@ func DefaultConfig() Config {
 		TimeoutSeconds:  180,
 		RequestRetries:  2,
 		RetentionDays:   30,
-		Logic:           LogicConfig{Enabled: true, PromptTemplate: DefaultLogicPrompt, RetryWrong: 1},
+		Logic:           LogicConfig{Enabled: true, PromptTemplate: DefaultLogicPrompt, RetryWrong: 1, Mode: LogicSupplement},
 		Drawing:         DrawingConfig{Enabled: true, PromptTemplate: DefaultDrawPrompt, Topics: strings.Join(DefaultTopics, "\n")},
 		Thresholds:      ThresholdConfig{Normal: 95, Unstable: 80},
 		Submissions:     SubmissionConfig{Enabled: true, DailyQuota: 2, MaxLength: 60, ReviewPrompt: DefaultReviewPrompt},
@@ -161,6 +177,10 @@ func (c Config) normalize() Config {
 	if c.Logic.RetryWrong > 3 {
 		c.Logic.RetryWrong = 3
 	}
+	if c.Logic.Mode != LogicScheduled {
+		c.Logic.Mode = LogicSupplement
+	}
+	c.Logic.IntervalMinutes = clampInt(c.Logic.IntervalMinutes, minLogicInterval, 720, c.IntervalMinutes)
 	if strings.TrimSpace(c.Drawing.PromptTemplate) == "" {
 		c.Drawing.PromptTemplate = d.Drawing.PromptTemplate
 	}
@@ -202,6 +222,12 @@ func (c Config) Validate() error {
 	}
 	if c.Logic.RetryWrong < 0 || c.Logic.RetryWrong > 3 {
 		return errors.New("答错重问次数需在 0 到 3 之间")
+	}
+	if c.Logic.Mode != "" && c.Logic.Mode != LogicScheduled && c.Logic.Mode != LogicSupplement {
+		return errors.New("逻辑测试的检测方式无效")
+	}
+	if n := c.Logic.IntervalMinutes; n != 0 && (n < minLogicInterval || n > 720) {
+		return fmt.Errorf("逻辑测试间隔需在 %d 到 720 分钟之间", minLogicInterval)
 	}
 	if !strings.Contains(c.Logic.PromptTemplate, "{question}") {
 		return errors.New("逻辑测试提示词模板必须包含 {question}")
@@ -263,6 +289,42 @@ func (c Config) Health(rate float64, samples int) string {
 	default:
 		return HealthDegraded
 	}
+}
+
+// minLogicInterval is the shortest logic spacing; a logic round is a
+// single short question, so it may run more often than drawing.
+const minLogicInterval = 5
+
+// LogicRunsInDrawingRounds reports whether drawing rounds also ask the
+// logic question (supplement mode).
+func (c Config) LogicRunsInDrawingRounds() bool {
+	return c.Logic.Enabled && c.Drawing.Enabled && c.Logic.Mode != LogicScheduled
+}
+
+// RunsPerDay is how many times a day each test runs under the schedule.
+// Supplement mode adds the drawing slots to the logic slots, counting
+// slots shared by both intervals once.
+func (c Config) RunsPerDay() (logic, drawing float64) {
+	d, l := float64(c.IntervalMinutes), float64(c.Logic.IntervalMinutes)
+	if c.Drawing.Enabled && d > 0 {
+		drawing = 1440 / d
+	}
+	if !c.Logic.Enabled || l <= 0 {
+		return 0, drawing
+	}
+	logic = 1440 / l
+	if c.LogicRunsInDrawingRounds() && d > 0 {
+		logic += drawing - 1440/float64(lcm(c.IntervalMinutes, c.Logic.IntervalMinutes))
+	}
+	return logic, drawing
+}
+
+func lcm(a, b int) int {
+	x, y := a, b
+	for y != 0 {
+		x, y = y, x%y
+	}
+	return a / x * b
 }
 
 // PrimaryKind is the test whose pass rate decides model status.

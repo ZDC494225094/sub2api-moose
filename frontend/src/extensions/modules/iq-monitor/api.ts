@@ -80,12 +80,17 @@ export interface Summary {
   running: boolean
   last_round_at: string | null
   next_round_at: string | null
+  next_logic: boolean
+  next_drawing: boolean
+  next_interval_minutes: number
 }
 export interface Overview {
   logic_enabled: boolean
   drawing_enabled: boolean
   primary_kind: Kind
   interval_minutes: number
+  logic_mode: LogicMode
+  logic_interval_minutes: number
   thresholds: { normal: number; unstable: number }
   summary: Summary
   wall: WallView | null
@@ -165,6 +170,32 @@ export interface MySubmissions {
   items: Topic[]
 }
 
+/** scheduled: logic in its own rounds; supplement: also inside drawing rounds. */
+export type LogicMode = 'scheduled' | 'supplement'
+export type TriggerScope = 'all' | 'logic' | 'drawing'
+export type RecordStatusFilter = '' | 'passed' | 'fail' | 'error' | 'interrupted' | 'skipped' | 'running'
+export interface RecordFilter {
+  kind?: '' | Kind
+  status?: RecordStatusFilter
+  group_id?: number
+  model?: string
+  page?: number
+  page_size?: number
+}
+export interface RecordItem extends Result {
+  trigger: string
+  /** The round's question (logic) or topic (drawing). */
+  material: string
+}
+export interface RecordModel { group_id: number; group_name: string; model: string; display_name: string }
+export interface RecordPage {
+  items: RecordItem[]
+  total: number
+  page: number
+  page_size: number
+  models: RecordModel[]
+}
+
 export interface Config {
   probe_user_id: number
   interval_minutes: number
@@ -172,7 +203,7 @@ export interface Config {
   request_retries: number
   max_output_tokens: number
   retention_days: number
-  logic: { enabled: boolean; prompt_template: string; retry_wrong: number }
+  logic: { enabled: boolean; prompt_template: string; retry_wrong: number; mode: LogicMode; interval_minutes: number }
   drawing: { enabled: boolean; prompt_template: string; topics: string }
   thresholds: { normal: number; unstable: number }
   notify: { enabled: boolean; bot_ids: number[] }
@@ -246,6 +277,8 @@ export interface RuntimeStatus {
   queued_topics: number
   now: string
   next_round_at: string | null
+  next_logic: boolean
+  next_drawing: boolean
 }
 export interface KindEstimate {
   samples: number
@@ -256,6 +289,8 @@ export interface KindEstimate {
 }
 export interface Estimate {
   rounds_per_day: number
+  logic_runs_per_day: number
+  drawing_runs_per_day: number
   window_days: number
   tokens_daily: number
   cost_daily: number
@@ -318,9 +353,18 @@ export const iqMonitorAdminAPI = {
     const { data } = await apiClient.get(`${A}/problems`)
     return data.items ?? []
   },
-  async trigger(): Promise<number> {
-    const { data } = await apiClient.post(`${A}/trigger`)
+  async trigger(scope: TriggerScope = 'all'): Promise<number> {
+    const { data } = await apiClient.post(`${A}/trigger`, { scope })
     return data.round_id
+  },
+  async records(filter: RecordFilter): Promise<RecordPage> {
+    const params = Object.fromEntries(Object.entries(filter).filter(([, v]) => v !== '' && v !== undefined && v !== 0))
+    const { data } = await apiClient.get(`${A}/records`, { params })
+    return data
+  },
+  async deleteRecords(ids: number[]): Promise<number> {
+    const { data } = await apiClient.post(`${A}/records/delete`, { ids })
+    return data.deleted
   },
   async estimate(): Promise<Estimate> {
     const { data } = await apiClient.get(`${A}/estimate`)

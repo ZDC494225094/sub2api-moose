@@ -3,6 +3,7 @@ package iqmonitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -83,6 +84,8 @@ func (h *Handler) RegisterAdmin(group *gin.RouterGroup, manager *customize.Manag
 	g.POST("/viewers", h.addViewer)
 	g.DELETE("/viewers/:user_id", h.removeViewer)
 	g.GET("/results/:id", h.detail)
+	g.GET("/records", h.listRecords)
+	g.POST("/records/delete", h.deleteRecords)
 }
 
 func userID(c *gin.Context) (int64, bool) {
@@ -285,12 +288,55 @@ func (h *Handler) problems(c *gin.Context) {
 }
 
 func (h *Handler) trigger(c *gin.Context) {
-	id, err := h.Runtime.TriggerNow(c.Request.Context())
+	// An empty body runs every enabled test.
+	var req struct {
+		Scope string `json:"scope"`
+	}
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			response.ErrorFrom(c, badRequest("请求格式错误"))
+			return
+		}
+	}
+	id, err := h.Runtime.TriggerNow(c.Request.Context(), req.Scope)
 	if err != nil && !errors.Is(err, ErrRoundRunning) && !strings.HasPrefix(err.Error(), "iq-monitor:") {
 		err = badRequest(err.Error())
 	}
 	if !response.ErrorFrom(c, mapErr(err)) {
 		response.Success(c, gin.H{"round_id": id})
+	}
+}
+
+func (h *Handler) listRecords(c *gin.Context) {
+	page, _ := strconv.Atoi(c.Query("page"))
+	size, _ := strconv.Atoi(c.Query("page_size"))
+	groupID, _ := strconv.ParseInt(c.Query("group_id"), 10, 64)
+	f := RecordFilter{Kind: c.Query("kind"), Status: c.Query("status"), GroupID: groupID, Model: strings.TrimSpace(c.Query("model")), Page: page, PageSize: size}
+	out, err := h.Runtime.Store.Records(c.Request.Context(), f)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, out)
+	}
+}
+
+func (h *Handler) deleteRecords(c *gin.Context) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorFrom(c, badRequest("请求格式错误"))
+		return
+	}
+	if len(req.IDs) == 0 {
+		response.ErrorFrom(c, badRequest("请选择要删除的记录"))
+		return
+	}
+	if len(req.IDs) > MaxDeleteRecords {
+		response.ErrorFrom(c, badRequest(fmt.Sprintf("一次最多删除 %d 条记录", MaxDeleteRecords)))
+		return
+	}
+	n, err := h.Runtime.Store.DeleteRecords(c.Request.Context(), req.IDs)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, gin.H{"deleted": n})
 	}
 }
 

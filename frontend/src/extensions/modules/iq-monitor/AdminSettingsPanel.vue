@@ -32,7 +32,7 @@ function toggleBot(id: number, on: boolean) {
 
 function submit() {
   void save((cfg) => {
-    if (cfg.interval_minutes < 10 || cfg.interval_minutes > 720) return '轮次间隔需在 10 到 720 分钟之间'
+    if (cfg.interval_minutes < 10 || cfg.interval_minutes > 720) return '画图测试间隔需在 10 到 720 分钟之间'
     if (cfg.thresholds.unstable >= cfg.thresholds.normal) return '「偶有失败」阈值必须小于「正常」阈值'
     return ''
   })
@@ -93,9 +93,9 @@ onMounted(loadViewers)
         </div>
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <label>
-            <span class="input-label">轮次间隔（分钟）</span>
+            <span class="input-label">画图测试间隔（分钟）</span>
             <input v-model.number="form.interval_minutes" type="number" min="10" max="720" class="input" />
-            <span class="input-hint">10–720 分钟，每天约 {{ roundsPerDay }} 轮。</span>
+            <span class="input-hint">10–720 分钟，每天约 {{ roundsPerDay }} 轮。逻辑测试的间隔在「逻辑测试」中设置。</span>
           </label>
           <label>
             <span class="input-label">单次请求超时（秒）</span>
