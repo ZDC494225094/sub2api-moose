@@ -99,16 +99,14 @@ Both scheduled pushes and rules call the same renderer. It fetches only
 referenced data and substitutes once, leaving unknown placeholders and
 inserted text literal. V1 reports use the enabled monitors' primary-model
 probe histories. V2 reads the platform/group matrix for active public groups.
-Each group has ten equal-width text squares, oldest first. Each square covers
-five minutes by default. Groups with gaps try 30-minute, 1-hour, 12-hour and
-1-day buckets until all ten have scores. Each group uses the finest interval
-that yields the most scored squares. Remaining gaps use ⬜ in their original
-positions. Colors follow the website's overall health score rounded to the
-nearest ten, with 🟥 for bands 0–2, 🟧 for 3–4, 🟨 for 5–6 and 🟩 for 7–10.
-Each heading shows the group name alone. The percentage below the squares
-uses the shortest V2 window in which the group meets the configured request
-minimum, in order of 90 minutes, one day and seven days. The message names
-that window. If all three fall short, it shows `近7天成功率 样本不足`.
+It reports the website's 90-minute view as is, from one read, with no wider
+windows or coarser buckets substituted. Each group shows its last ten
+five-minute buckets as text squares, oldest first. A bucket the website
+leaves blank is ⬜. Colors follow the website's overall health score rounded
+to the nearest ten, with 🟥 for bands 0–2, 🟧 for 3–4, 🟨 for 5–6 and 🟩 for
+7–10. Each heading shows the group name alone. The line below is the group's
+real 90-minute request success rate, `近90分钟成功率 -` when it had no
+requests.
 Announcements use
 `AnnouncementService.List`, active status plus `IsActiveAt`, latest
 publication time (starts_at, falling back to created_at), at most five. This

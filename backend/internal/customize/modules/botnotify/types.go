@@ -132,11 +132,11 @@ type Channel struct {
 }
 
 type PassiveMetrics struct {
+	// SuccessRate is the 90-minute request success rate in percent; nil when
+	// the group had no requests in that window.
 	SuccessRate *float64
-	// SuccessWindow is the period of the rate, or the last period checked if no rate qualified.
-	SuccessWindow time.Duration
-	// Scores are the public V2 matrix's overall health scores, oldest first.
-	// All ten slots use the same bucket width. A nil score is a sampling gap.
+	// Scores are the last ten 5-minute overall health scores of the public V2
+	// matrix, oldest first. A nil score is a bucket the website also leaves blank.
 	Scores [StatusBarSlots]*float64
 }
 

@@ -34,7 +34,10 @@ func (r *botMatrixRepo) GetMatrix(_ context.Context, f service.ChannelMonitorV2F
 }
 
 func matrixGroup(f service.ChannelMonitorV2Filter, id int64, name string, requests int64, rate float64, scores ...float64) service.ChannelMonitorV2MatrixRow {
-	total := service.ChannelMonitorV2Metric{RequestCount: requests, SuccessRate: rate, ErrorRate: 1 - rate}
+	total := service.ChannelMonitorV2Metric{RequestCount: requests}
+	if requests > 0 {
+		total.SuccessRate, total.ErrorRate = rate, 1-rate
+	}
 	row := service.ChannelMonitorV2MatrixRow{
 		Platform: "openai", GroupID: &id, GroupName: name,
 		Metrics: total, Health: service.ChannelMonitorV2HealthFor(total),
@@ -72,111 +75,50 @@ func passiveBotFixture(t *testing.T, ids string, rows func(service.ChannelMonito
 	return data, repo
 }
 
-func TestBotPassiveStatusRendersPublicGroupMatrix(t *testing.T) {
-	minimum := service.DefaultChannelMonitorV2HealthThresholds().MinimumSample
-	data, repo := passiveBotFixture(t, "{3,4,5,6,7,8}", func(f service.ChannelMonitorV2Filter) []service.ChannelMonitorV2MatrixRow {
-		switch f.Bucket {
-		case 5 * time.Minute:
-			return []service.ChannelMonitorV2MatrixRow{
-				matrixGroup(f, 3, "活跃组", 10000, 0.9952, 100, 70, 60, 50, 60, 60, 50, 40, 40, 40),
-				matrixGroup(f, 4, "低流量组", 1600, 0.875, 70, 70, 70, 70, 70, 70, 70, 70, 70),
-				matrixGroup(f, 5, "无流量组", 0, 0),
-				matrixGroup(f, 6, "全部失败组", minimum, 0, math.NaN()),
-				matrixGroup(f, 7, "周样本组", 1, 1, math.NaN()),
-				matrixGroup(f, 8, "ClaudeCode-Max", 0, 0),
-			}
-		case 30 * time.Minute:
-			// Return groups in a different order. The wider window has its own rates.
-			return []service.ChannelMonitorV2MatrixRow{
-				matrixGroup(f, 8, "ClaudeCode-Max", 1000, 1, 70, 70, 70, 70, 70, 70, 70, 70, 70, 70),
-				matrixGroup(f, 4, "低流量组", 2000, 1, 70, 70, 70, 70, 70, 70, 50, 50, 40, 0),
-			}
-		case time.Hour:
-			return []service.ChannelMonitorV2MatrixRow{
-				// The half-hour query already filled group 8's strip. Its rate still needs a full day.
-				matrixGroup(f, 8, "ClaudeCode-Max", 2500, 0.9624, 40),
-				matrixGroup(f, 7, "周样本组", minimum-1, 1, math.NaN()),
-				matrixGroup(f, 6, "全部失败组", 100, 0.5, math.NaN()),
-			}
-		case 12 * time.Hour:
-			return []service.ChannelMonitorV2MatrixRow{
-				matrixGroup(f, 7, "周样本组", 4000, 0.9625, 70, 70, 70, 70, 70, 70, 70, 70, math.NaN(), math.NaN()),
-			}
-		default:
-			return nil
+func TestBotPassiveStatusReportsRawNinetyMinuteMatrix(t *testing.T) {
+	data, repo := passiveBotFixture(t, "{3,4,5,6,7}", func(f service.ChannelMonitorV2Filter) []service.ChannelMonitorV2MatrixRow {
+		require.Equal(t, 5*time.Minute, f.Bucket)
+		return []service.ChannelMonitorV2MatrixRow{
+			matrixGroup(f, 3, "活跃组", 10000, 0.9952, 100, 70, 60, 50, 60, 60, 50, 40, 40, 40),
+			matrixGroup(f, 4, "低流量组", 1600, 0.875, 70, math.NaN(), 70),
+			matrixGroup(f, 5, "无流量组", 0, 0),
+			matrixGroup(f, 6, "全部失败组", service.DefaultChannelMonitorV2HealthThresholds().MinimumSample, 0, math.NaN()),
+			// Eighteen buckets: only the latest ten are drawn.
+			matrixGroup(f, 7, "满窗口组", 5000, 1, 0, 0, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100),
 		}
 	})
 	now := time.Date(2026, 3, 7, 9, 5, 0, 0, time.FixedZone("CST", 8*3600))
 	output, err := botnotify.Render(context.Background(), data, "{channel_status}\n---\n{channel_status_abnormal}", now)
 	require.NoError(t, err)
-	require.Len(t, repo.filters, 5)
+	require.Len(t, repo.filters, 1)
 	recent := repo.filters[0]
 	require.Equal(t, 90*time.Minute, recent.End.Sub(recent.Start))
 	require.Empty(t, recent.GroupIDs)
-	for i, want := range []struct {
-		width, window time.Duration
-		ids           []int64
-	}{
-		{30 * time.Minute, 5 * time.Hour, []int64{4, 5, 6, 7, 8}},
-		{time.Hour, 24 * time.Hour, []int64{5, 6, 7, 8}},
-		{12 * time.Hour, 7 * 24 * time.Hour, []int64{5, 6, 7}},
-		{24 * time.Hour, 10 * 24 * time.Hour, []int64{5, 6, 7}},
-	} {
-		coarse := repo.filters[i+1]
-		require.Equal(t, want.width, coarse.Bucket)
-		require.Equal(t, want.window, coarse.End.Sub(coarse.Start))
-		require.Equal(t, coarse.End.Truncate(want.width), coarse.End)
-		require.GreaterOrEqual(t, coarse.End.Sub(recent.End), time.Duration(0))
-		require.Less(t, coarse.End.Sub(recent.End), want.width)
-		require.Equal(t, want.ids, coarse.GroupIDs)
-		require.Equal(t, []int64{3, 4, 5, 6, 7, 8}, coarse.AllowedGroupIDs)
-	}
+	require.Equal(t, []int64{3, 4, 5, 6, 7}, []int64(recent.AllowedGroupIDs))
 	title := "【03月07日 09:05】分组状态"
-	sparse := "低流量组\n🟩🟩🟩🟩🟩🟩🟨🟨🟧🟥\n近90分钟成功率 87.50%"
 	empty := strings.Repeat("⬜", botnotify.StatusBarSlots)
+	sparse := "低流量组\n" + strings.Repeat("⬜", 7) + "🟩⬜🟩\n近90分钟成功率 87.50%"
 	allFailed := "全部失败组\n" + empty + "\n近90分钟成功率 0.00%"
 	require.Equal(t, strings.Join([]string{
 		title,
 		"活跃组\n🟩🟩🟨🟨🟨🟨🟨🟧🟧🟧\n近90分钟成功率 99.52%",
 		sparse,
-		"无流量组\n" + empty + "\n近7天成功率 样本不足",
+		"无流量组\n" + empty + "\n近90分钟成功率 -",
 		allFailed,
-		"周样本组\n" + strings.Repeat("🟩", 8) + "⬜⬜\n近7天成功率 96.25%",
-		"ClaudeCode-Max\n" + strings.Repeat("🟩", botnotify.StatusBarSlots) + "\n近1天成功率 96.24%",
+		"满窗口组\n" + strings.Repeat("🟩", botnotify.StatusBarSlots) + "\n近90分钟成功率 100.00%",
 	}, "\n\n")+"\n---\n"+strings.Join([]string{title, sparse, allFailed}, "\n\n"), output)
 }
 
-func TestBotGroupStatusToolUsesMatchingPlatformAndRateWindow(t *testing.T) {
-	minimum := service.DefaultChannelMonitorV2HealthThresholds().MinimumSample
-	for _, tc := range []struct {
-		weekRequests int64
-		want         string
-	}{
-		{minimum, "0.00%"},
-		{minimum - 1, "样本不足"},
-	} {
-		t.Run(tc.want, func(t *testing.T) {
-			data, _ := passiveBotFixture(t, "{8}", func(f service.ChannelMonitorV2Filter) []service.ChannelMonitorV2MatrixRow {
-				switch f.Bucket {
-				case 5 * time.Minute:
-					return []service.ChannelMonitorV2MatrixRow{matrixGroup(f, 8, "同名组", 1, 1, math.NaN())}
-				case time.Hour:
-					other := matrixGroup(f, 8, "同名组", 1000, 1, 100)
-					other.Platform = "anthropic"
-					return []service.ChannelMonitorV2MatrixRow{other}
-				case 12 * time.Hour:
-					return []service.ChannelMonitorV2MatrixRow{matrixGroup(f, 8, "同名组", tc.weekRequests, 0, math.NaN())}
-				case 24 * time.Hour:
-					// The ten-day strip includes older traffic outside all three rate windows.
-					return []service.ChannelMonitorV2MatrixRow{matrixGroup(f, 8, "同名组", 2000, 0.9)}
-				default:
-					return nil
-				}
-			})
-			tools := &botAITools{data: data}
-			require.Equal(t, "同名组｜近7天成功率 "+tc.want, tools.groupStatus(t.Context(), "同名"))
-		})
-	}
+func TestBotGroupStatusToolReportsRawNinetyMinuteRate(t *testing.T) {
+	data, repo := passiveBotFixture(t, "{8,9}", func(f service.ChannelMonitorV2Filter) []service.ChannelMonitorV2MatrixRow {
+		return []service.ChannelMonitorV2MatrixRow{
+			matrixGroup(f, 8, "同名组", 1, 1, math.NaN()),
+			matrixGroup(f, 9, "其他组", 0, 0),
+		}
+	})
+	tools := &botAITools{data: data}
+	require.Equal(t, "同名组｜近90分钟成功率 100.00%", tools.groupStatus(t.Context(), "同名"))
+	require.Len(t, repo.filters, 1)
 }
 
 func TestBotChannelModeReadFailureAndDisabledMonitor(t *testing.T) {
@@ -210,38 +152,4 @@ func TestPassiveTimelineAlignsLatestTenWebsiteBuckets(t *testing.T) {
 	require.Equal(t, 2, known)
 	require.Equal(t, 0.0, *scores[0])
 	require.Equal(t, 40.0, *scores[len(scores)-1])
-}
-
-func TestPassiveStatusChoosesMostCompleteThenFinestTimeline(t *testing.T) {
-	full := []float64{70, 70, 70, 70, 70, 70, 70, 70, 70, 70}
-	for _, tc := range []struct {
-		name       string
-		fine       []float64
-		coarse     []float64
-		wantReads  int
-		wantBlocks string
-	}{
-		{"ten recent scores stop widening", full, nil, 1, strings.Repeat("🟩", 10)},
-		{"nine scores still widen and stop at ten", full[1:], full, 2, strings.Repeat("🟩", 10)},
-		{"equal coverage keeps finer colors and gap positions", []float64{40, math.NaN(), 100}, []float64{0, 0}, 5, strings.Repeat("⬜", 7) + "🟧⬜🟩"},
-		{"partial improvement survives sparser later tiers", []float64{40}, []float64{0, 40}, 5, strings.Repeat("⬜", 8) + "🟥🟧"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			data, repo := passiveBotFixture(t, "{3}", func(f service.ChannelMonitorV2Filter) []service.ChannelMonitorV2MatrixRow {
-				switch f.Bucket {
-				case 5 * time.Minute:
-					return []service.ChannelMonitorV2MatrixRow{matrixGroup(f, 3, "A", 1000, 0.8, tc.fine...)}
-				case 30 * time.Minute:
-					return []service.ChannelMonitorV2MatrixRow{matrixGroup(f, 3, "A", 1500, 0.3, tc.coarse...)}
-				default:
-					return nil
-				}
-			})
-			channels, err := data.Channels(context.Background())
-			require.NoError(t, err)
-			require.Len(t, repo.filters, tc.wantReads)
-			require.Len(t, channels, 1)
-			require.Contains(t, botnotify.ChannelStatus(channels, false, time.Now()), "\n"+tc.wantBlocks+"\n近90分钟成功率 80.00%")
-		})
-	}
 }

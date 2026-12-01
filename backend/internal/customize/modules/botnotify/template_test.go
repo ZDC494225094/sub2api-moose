@@ -89,14 +89,15 @@ func TestPassiveBlocksUseWebsiteScoreBands(t *testing.T) {
 func TestLongReportKeepsGroupSquaresAndRateInOneMessage(t *testing.T) {
 	now := time.Date(2026, 11, 27, 14, 19, 0, 0, time.UTC)
 	score, rate := 40.0, 90.52
-	group := Channel{GroupName: "ClaudeCode-Max", Passive: &PassiveMetrics{SuccessWindow: 24 * time.Hour, SuccessRate: &rate}}
+	group := Channel{GroupName: "ClaudeCode-Max", Passive: &PassiveMetrics{SuccessRate: &rate}}
 	for i := range group.Passive.Scores {
 		group.Passive.Scores[i] = &score
 	}
 	report := ChannelStatus([]Channel{group}, false, now)
 	header, row, ok := strings.Cut(report, "\n\n")
 	require.True(t, ok)
-	require.Equal(t, "ClaudeCode-Max\n"+strings.Repeat("🟧", 10)+"\n近1天成功率 90.52%", row)
+	require.Equal(t, "ClaudeCode-Max\n"+strings.Repeat("🟧", 10)+"\n近90分钟成功率 90.52%", row)
+	require.Equal(t, "近90分钟成功率 -", PassiveMetrics{}.Summary())
 	// Place the hard transport limit two squares into the status bar.
 	prefix := strings.Repeat("字", 2000-len([]rune(header+"\n\n"+group.GroupName+"\n"))-2)
 	chunks := make(chan string, 4)

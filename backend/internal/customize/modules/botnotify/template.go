@@ -110,17 +110,10 @@ func (p PassiveMetrics) blocks() string {
 }
 
 func (p PassiveMetrics) Summary() string {
-	window := "近90分钟"
-	switch p.SuccessWindow {
-	case 24 * time.Hour:
-		window = "近1天"
-	case 7 * 24 * time.Hour:
-		window = "近7天"
-	}
 	if p.SuccessRate == nil {
-		return window + "成功率 样本不足"
+		return "近90分钟成功率 -"
 	}
-	return fmt.Sprintf("%s成功率 %.2f%%", window, *p.SuccessRate)
+	return fmt.Sprintf("近90分钟成功率 %.2f%%", *p.SuccessRate)
 }
 
 // FormatAnnouncement renders one announcement as its title plus its body
