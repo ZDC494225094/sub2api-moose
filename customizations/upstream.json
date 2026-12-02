@@ -1,7 +1,7 @@
 {
   "upstream_remote": "origin",
-  "merged_upstream": "0f6671457132425d1b84f3d80536b53e02942424",
-  "merged_upstream_label": "v0.2.25 release (0f6671457)",
+  "merged_upstream": "6ddd0fe8d4e190c6ca12ea6c3af03eefeebac184",
+  "merged_upstream_label": "v0.2.26 release + upstream main through 6ddd0fe8d",
   "inventory_head": "d754fe1dc",
   "schema_version": 1,
   "note": "This records a verified merged base, not the latest upstream release. Update only after a reviewed merge and regression validation."

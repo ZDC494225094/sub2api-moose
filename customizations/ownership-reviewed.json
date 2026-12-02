@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "reviewed_at": "2026-11-24",
-  "baseline": "0f6671457132425d1b84f3d80536b53e02942424",
+  "reviewed_at": "2026-12-02",
+  "baseline": "6ddd0fe8d4e190c6ca12ea6c3af03eefeebac184",
   "note": "Exact-path ownership review, including the original 70 unmatched paths and Stage32 Seedance host seam. Records responsibility and host compatibility boundaries, not complete semantic coverage of regex-classified files. The sensitive dump.rdb runtime snapshot was removed from preservation and ownership ledgers; all other original inventory entries remain unchanged.",
   "reviews": [
     {
@@ -710,28 +710,6 @@
     },
     {
       "paths": [
-        "backend/internal/service/gateway_thinking_filter_precheck_test.go"
-      ],
-      "owners": [
-        "shared-infrastructure"
-      ],
-      "kind": "compatibility",
-      "evidence": "The thinking filter retains its isolated 16-allocation guard. As of v0.2.23 the billing estimate heap test uses upstream's own isolation and shared rate resolver without a local override.",
-      "next_step": "Keep the memory regressions isolated from unrelated service workers; production implementations and resource limits remain unchanged."
-    },
-    {
-      "paths": [
-        "backend/internal/service/openai_ws_v2_passthrough_ttft_mode_test.go"
-      ],
-      "owners": [
-        "shared-infrastructure"
-      ],
-      "kind": "compatibility",
-      "evidence": "The second-turn fixture began its response delay before receiving response.create, producing 499 ms against a 500 ms lower bound. Replay now waits for the actual forwarded request; semantic/visible and both-turn assertions remain unchanged.",
-      "next_step": "Keep test event timing anchored to the corresponding request and retain the production SSE/WS first-token rules."
-    },
-    {
-      "paths": [
         "docs/upstream-v0.2.21-merge.md"
       ],
       "owners": [
@@ -850,6 +828,17 @@
       "kind": "shared-host",
       "evidence": "Channel monitor V2 active probe (主动检测): a separate low-token prober, unrelated to the V1 monitor. When a configured group x model had no traffic from other users within the probe interval, the leader-locked runner sends one streaming chat completion (prompt 'hi', max_tokens 1) through this server's own gateway with the probe account's managed key ([渠道探测] 分组 #id) and stores the outcome in channel_monitor_v2_probe_results (migration 258). Outcomes split into ok / fail / setup; setup (probe account balance, key, group access, model setup) never counts toward channel health and is hidden from users. The V2 read service only gains SetProbeOverlay plus optional probe fields on snapshot/model/matrix rows; passive aggregation SQL is unchanged, and the probe account is dropped from the user ranking. Admin routes /admin/channel-monitor-v2/probe* sit behind the existing feature guard.",
       "next_step": "On upstream merges keep the four probe overlay call sites in ChannelMonitorV2Service (Snapshot, Models, Matrix, Users) and the optional `probe` JSON fields; if upstream changes matrix bucket alignment, keep channel_monitor_v2_probe_repo.go on the same date_bin origin and scope helpers."
+    },
+    {
+      "paths": [
+        "docs/upstream-v0.2.26-merge.md"
+      ],
+      "owners": [
+        "shared-infrastructure"
+      ],
+      "kind": "compatibility",
+      "evidence": "v0.2.26 source merge through upstream main 6ddd0fe8d: six conflict decisions with upstream precedence, expose-response-model integration, full-tree omission audit (functions, JSON fields, routes, i18n keys, line-level blame) and actual local verification results.",
+      "next_step": "Keep local test/build evidence separate from database migration, deployment or real provider acceptance."
     }
   ]
 }
