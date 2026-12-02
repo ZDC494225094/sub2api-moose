@@ -113,6 +113,8 @@ export default {
     copyToClipboard: 'Copy to clipboard',
     copied: 'Copied!',
     importToCcSwitch: 'Import to CCS',
+    importToMagpie: 'Import to magpie',
+    magpieNotInstalled: 'magpie is not installed or the protocol handler is not registered. Please install magpie first or manually copy the API key.',
     enable: 'Enable',
     disable: 'Disable',
     nameLabel: 'Name',

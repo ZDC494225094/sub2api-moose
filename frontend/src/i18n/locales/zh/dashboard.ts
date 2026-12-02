@@ -113,6 +113,8 @@ export default {
     copyToClipboard: '复制到剪贴板',
     copied: '已复制！',
     importToCcSwitch: '导入到 CCS',
+    importToMagpie: '导入到 magpie',
+    magpieNotInstalled: 'magpie 未安装或协议处理程序未注册。请先安装 magpie 或手动复制 API 密钥。',
     enable: '启用',
     disable: '禁用',
     nameLabel: '名称',

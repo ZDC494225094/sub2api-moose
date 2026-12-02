@@ -43,6 +43,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 
 	// 构建上游请求 URL
 	upstreamURL := baseURL + "/v1/messages"
+	body = stripAnthropicBodyVersion(body)
 
 	// 能力维度 sanitize：Anthropic-compatible 上游透传路径也需要保证 body↔beta header
 	// 对称。客户端 anthropic-beta header 不含 context-management-2025-06-27 但 body 带

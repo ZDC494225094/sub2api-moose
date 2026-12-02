@@ -55,6 +55,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		req, err := s.buildUpstreamRequestAnthropicVertex(ctx, c, account, body, token, modelID, reqStream)
 		return req, body, err
 	}
+	body = stripAnthropicBodyVersion(body)
 
 	// 确定目标URL
 	targetURL := claudeAPIURL

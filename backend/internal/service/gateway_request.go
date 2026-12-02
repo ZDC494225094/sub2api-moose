@@ -1143,6 +1143,18 @@ func removeThinkingDependentContextStrategies(body []byte) []byte {
 	return body
 }
 
+// stripAnthropicBodyVersion removes the cloud-specific body version before an
+// Anthropic Messages API request. Bedrock CC compatibility can inject this field
+// even for API-key accounts, but these endpoints use the anthropic-version header.
+// Call only at the Messages API boundary; Bedrock and Vertex require body versions.
+func stripAnthropicBodyVersion(body []byte) []byte {
+	cleaned, err := deleteJSONPathIfPresent(body, "anthropic_version")
+	if err != nil {
+		return body
+	}
+	return cleaned
+}
+
 // anthropicBetaContextManagementToken 是 context_management 字段受的 beta token。
 // 与 claude.BetaContextManagement 保持一致；在本文件本地定义以避免震荡
 // claude package 的该常量含义。
