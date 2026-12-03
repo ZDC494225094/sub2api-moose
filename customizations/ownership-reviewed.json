@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "reviewed_at": "2026-12-02",
+  "reviewed_at": "2026-12-03",
   "baseline": "6ddd0fe8d4e190c6ca12ea6c3af03eefeebac184",
   "note": "Exact-path ownership review, including the original 70 unmatched paths and Stage32 Seedance host seam. Records responsibility and host compatibility boundaries, not complete semantic coverage of regex-classified files. The sensitive dump.rdb runtime snapshot was removed from preservation and ownership ledgers; all other original inventory entries remain unchanged.",
   "reviews": [
@@ -839,6 +839,40 @@
       "kind": "compatibility",
       "evidence": "v0.2.26 source merge through upstream main 6ddd0fe8d: six conflict decisions with upstream precedence, expose-response-model integration, full-tree omission audit (functions, JSON fields, routes, i18n keys, line-level blame) and actual local verification results.",
       "next_step": "Keep local test/build evidence separate from database migration, deployment or real provider acceptance."
+    },
+    {
+      "paths": [
+        "frontend/src/utils/magpieImport.ts",
+        "frontend/src/utils/__tests__/magpieImport.spec.ts"
+      ],
+      "owners": [
+        "multi-group-billing"
+      ],
+      "kind": "business",
+      "evidence": "API Keys page one-click import into the magpie desktop app: builds a magpie://import deeplink (name/key plus chat, responses, anthropic and gemini endpoints resolved from the key's group platform) so a sub2api key becomes a magpie provider without manual copying.",
+      "next_step": "Keep the deeplink parameters aligned with magpie's documented import protocol (docs/reference.md, Import links) and the gateway routes for each platform; the plain-http website omission keeps local deployments working."
+    },
+    {
+      "paths": [
+        "frontend/src/components/common/VersionBadge.vue"
+      ],
+      "owners": [
+        "site-customization"
+      ],
+      "kind": "shared-host",
+      "evidence": "Removes the plain version text shown to non-admin users so only admins see the build version next to the logo.",
+      "next_step": "Keep the admin-only version display when merging upstream; non-admin visibility stays off by default."
+    },
+    {
+      "paths": [
+        "frontend/src/style.css"
+      ],
+      "owners": [
+        "console-theme"
+      ],
+      "kind": "shared-host",
+      "evidence": "Adds cursor-pointer and select-none to the sidebar link styles so menu items show the expected pointer cursor.",
+      "next_step": "Keep base component styles upstream-compatible; scope further menu styling to the console theme layer."
     }
   ]
 }
