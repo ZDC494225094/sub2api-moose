@@ -138,6 +138,10 @@ type PassiveMetrics struct {
 	// Scores are the last ten 5-minute overall health scores of the public V2
 	// matrix, oldest first. A nil score is a bucket the website also leaves blank.
 	Scores [StatusBarSlots]*float64
+	// ProbeStatus[i] is bucket i's active-probe band (healthy, warning,
+	// critical). The website paints such a bucket from it when request data
+	// is too thin to score, so the bot does the same.
+	ProbeStatus [StatusBarSlots]string
 }
 
 // Announcement is one currently-active site announcement with its raw

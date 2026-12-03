@@ -101,10 +101,12 @@ inserted text literal. V1 reports use the enabled monitors' primary-model
 probe histories. V2 reads the platform/group matrix for active public groups.
 It reports the website's 90-minute view as is, from one read, with no wider
 windows or coarser buckets substituted. Each group shows its last ten
-five-minute buckets as text squares, oldest first. A bucket the website
-leaves blank is ⬜. Colors follow the website's overall health score rounded
-to the nearest ten, with 🟥 for bands 0–2, 🟧 for 3–4, 🟨 for 5–6 and 🟩 for
-7–10. Each heading shows the group name alone. The line below is the group's
+five-minute buckets as text squares, oldest first. Colors follow the website's
+overall health score rounded to the nearest ten, with 🟥 for bands 0–2, 🟧 for
+3–4, 🟨 for 5–6 and 🟩 for 7–10. A bucket that traffic was too thin to score
+is painted from its active-probe band instead (healthy 🟩, warning 🟨,
+critical 🟥), as the website does, because passive aggregation lags the newest
+bucket. Only a bucket with neither a score nor probe results is ⬜. Each heading shows the group name alone. The line below is the group's
 real 90-minute request success rate, `近90分钟成功率 -` when it had no
 requests.
 Announcements use

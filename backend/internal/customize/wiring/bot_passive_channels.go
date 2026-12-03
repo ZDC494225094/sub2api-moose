@@ -2,7 +2,6 @@ package wiring
 
 import (
 	"context"
-	"math"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/botnotify"
@@ -35,11 +34,18 @@ func (d botData) passiveChannels(ctx context.Context) ([]botnotify.Channel, erro
 		if row.GroupID == nil || row.GroupName == "" {
 			continue
 		}
-		scores, _ := passiveTimeline(row.Buckets, filter.End, filter.Bucket)
+		metrics := passiveTimeline(row.Buckets, filter.End, filter.Bucket)
+		metrics.SuccessRate = passiveSuccessRate(row)
+		status := passiveStatus(row.Health.Overall)
+		if status == "unknown" && row.Probe != nil && row.Probe.Status != "unknown" {
+			// Mirror the website's row color: a group with no scorable
+			// traffic takes its state from its active probes.
+			status = passiveStatus(row.Probe.Status)
+		}
 		channels = append(channels, botnotify.Channel{
 			GroupName: row.GroupName,
-			Status:    passiveStatus(row.Health.Overall),
-			Passive:   &botnotify.PassiveMetrics{Scores: scores, SuccessRate: passiveSuccessRate(row)},
+			Status:    status,
+			Passive:   &metrics,
 		})
 	}
 	return channels, nil
@@ -70,18 +76,20 @@ func passiveStatus(band string) string {
 }
 
 // Align the last ten bucket starts exactly as the website's heatmap does.
-func passiveTimeline(buckets []service.ChannelMonitorV2TrendPoint, end time.Time, width time.Duration) (scores [botnotify.StatusBarSlots]*float64, known int) {
+// A bucket carries its probe band too: the matrix overlays probe results and
+// leaves the score empty where traffic was too thin to score.
+func passiveTimeline(buckets []service.ChannelMonitorV2TrendPoint, end time.Time, width time.Duration) (metrics botnotify.PassiveMetrics) {
 	start := end.Add(-botnotify.StatusBarSlots * width)
 	for _, bucket := range buckets {
 		offset := bucket.BucketStart.Sub(start)
-		if offset >= 0 && bucket.BucketStart.Before(end) && offset%width == 0 {
-			scores[offset/width] = bucket.Health.Score
+		if offset < 0 || !bucket.BucketStart.Before(end) || offset%width != 0 {
+			continue
+		}
+		slot := offset / width
+		metrics.Scores[slot] = bucket.Health.Score
+		if bucket.Probe != nil {
+			metrics.ProbeStatus[slot] = bucket.Probe.Status
 		}
 	}
-	for _, score := range scores {
-		if score != nil && !math.IsNaN(*score) {
-			known++
-		}
-	}
-	return scores, known
+	return metrics
 }

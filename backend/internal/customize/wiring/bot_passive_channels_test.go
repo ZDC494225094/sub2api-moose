@@ -142,14 +142,42 @@ func TestPassiveTimelineAlignsLatestTenWebsiteBuckets(t *testing.T) {
 	bucket := func(at time.Time, score float64) service.ChannelMonitorV2TrendPoint {
 		return service.ChannelMonitorV2TrendPoint{BucketStart: at.UTC(), Health: service.ChannelMonitorV2Health{Score: &score}}
 	}
-	scores, known := passiveTimeline([]service.ChannelMonitorV2TrendPoint{
+	probed := service.ChannelMonitorV2TrendPoint{
+		BucketStart: end.UTC(),
+		Probe:       &service.ChannelMonitorV2ProbeSummary{Count: 2, Success: 2, Status: "healthy"},
+	}
+	metrics := passiveTimeline([]service.ChannelMonitorV2TrendPoint{
 		bucket(end.Add(-width), 40),
 		bucket(end.Add(-11*width), 25),
 		bucket(end.Add(-10*width), 0),
 		bucket(end.Add(-time.Minute), 90),
-		bucket(end, 100),
+		probed,
+		{BucketStart: end.Add(-2 * width).UTC(), Probe: &service.ChannelMonitorV2ProbeSummary{Count: 1, Failure: 1, Status: "critical"}},
 	}, end, width)
-	require.Equal(t, 2, known)
-	require.Equal(t, 0.0, *scores[0])
-	require.Equal(t, 40.0, *scores[len(scores)-1])
+	require.Equal(t, 0.0, *metrics.Scores[0])
+	require.Equal(t, 40.0, *metrics.Scores[botnotify.StatusBarSlots-1])
+	require.Equal(t, "critical", metrics.ProbeStatus[botnotify.StatusBarSlots-2])
+	// A probe landing on the bucket at the exclusive end belongs to no slot.
+	require.Empty(t, metrics.ProbeStatus[botnotify.StatusBarSlots-1])
+}
+
+func TestBotPassiveStatusPaintsProbeOnlyBuckets(t *testing.T) {
+	data, _ := passiveBotFixture(t, "{3}", func(f service.ChannelMonitorV2Filter) []service.ChannelMonitorV2MatrixRow {
+		row := matrixGroup(f, 3, "探测组", 0, 0)
+		// Passive aggregation has not caught up with the newest buckets yet;
+		// only active probes reported there.
+		row.Buckets = []service.ChannelMonitorV2TrendPoint{
+			{BucketStart: f.End.Add(-2 * f.Bucket), Probe: &service.ChannelMonitorV2ProbeSummary{Count: 3, Failure: 3, Status: "critical"}},
+			{BucketStart: f.End.Add(-f.Bucket), Probe: &service.ChannelMonitorV2ProbeSummary{Count: 3, Success: 3, Status: "healthy"}},
+		}
+		row.Probe = &service.ChannelMonitorV2ProbeSummary{Count: 6, Success: 3, Failure: 3, Status: "warning"}
+		return []service.ChannelMonitorV2MatrixRow{row}
+	})
+	channels, err := data.Channels(context.Background())
+	require.NoError(t, err)
+	require.Contains(t, botnotify.ChannelStatus(channels, false, time.Now()),
+		"\n探测组\n"+strings.Repeat("⬜", botnotify.StatusBarSlots-2)+"🟥🟩\n近90分钟成功率 -")
+	// Without scorable traffic the group's state comes from its probes, so an
+	// abnormal-only report still lists a group whose probes are failing.
+	require.Contains(t, botnotify.ChannelStatus(channels, true, time.Now()), "\n探测组\n")
 }

@@ -86,6 +86,18 @@ func TestPassiveBlocksUseWebsiteScoreBands(t *testing.T) {
 	require.Equal(t, strings.Repeat("⬜", StatusBarSlots), (PassiveMetrics{}).blocks())
 }
 
+func TestPassiveBlocksUseProbeBandWhenBucketHasNoScore(t *testing.T) {
+	score := 100.0
+	p := PassiveMetrics{}
+	p.Scores[0] = &score
+	p.ProbeStatus = [StatusBarSlots]string{
+		"critical", "critical", "healthy", "warning", "", "unknown", "healthy", "critical",
+	}
+	// A passive score always wins; a probe paints its band only where the
+	// bucket has no score; an empty or unknown probe band stays blank.
+	require.Equal(t, "🟩🟥🟩🟨⬜⬜🟩🟥⬜⬜", p.blocks())
+}
+
 func TestLongReportKeepsGroupSquaresAndRateInOneMessage(t *testing.T) {
 	now := time.Date(2026, 11, 27, 14, 19, 0, 0, time.UTC)
 	score, rate := 40.0, 90.52

@@ -98,13 +98,24 @@ func (p PassiveMetrics) blocks() string {
 	// Telegram text messages represent the heatmap's eleven stops in four hues.
 	palette := [...]string{"🟥", "🟥", "🟥", "🟧", "🟧", "🟨", "🟨", "🟩", "🟩", "🟩", "🟩"}
 	var out strings.Builder
-	for _, score := range p.Scores {
-		if score == nil || math.IsNaN(*score) {
-			out.WriteString("⬜")
+	for i := range p.Scores {
+		if score := p.Scores[i]; score != nil && !math.IsNaN(*score) {
+			band := int(math.Round(max(0, min(100, *score)) / 10))
+			out.WriteString(palette[band])
 			continue
 		}
-		band := int(math.Round(max(0, min(100, *score)) / 10))
-		out.WriteString(palette[band])
+		// The website paints a bucket that traffic is too thin to score from
+		// its active-probe band, so a freshly aggregated gap is not "no data".
+		switch p.ProbeStatus[i] {
+		case "healthy":
+			out.WriteString("🟩")
+		case "warning":
+			out.WriteString("🟨")
+		case "critical":
+			out.WriteString("🟥")
+		default:
+			out.WriteString("⬜")
+		}
 	}
 	return out.String()
 }
