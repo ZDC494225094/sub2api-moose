@@ -2450,6 +2450,8 @@ const importToMagpie = (row: ApiKey) => {
     baseUrl,
     platform: getKeyPlatform(row),
     providerName,
+    keyName: row.name,
+    keyId: row.id,
     apiKey: row.key
   })
 

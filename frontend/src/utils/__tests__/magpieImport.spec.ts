@@ -108,6 +108,92 @@ describe('magpieImport utils', () => {
     expect(params.get('key')).toBe('sk-a&b=c d')
   })
 
+  it('names the provider with the site name and the key name', () => {
+    const params = paramsFromDeeplink(
+      buildMagpieImportDeeplink({
+        ...baseInput,
+        providerName: '麋鹿云',
+        keyName: 'GPT 分组密钥',
+        keyId: 12,
+        platform: 'openai'
+      })
+    )
+
+    expect(params.get('name')).toBe('麋鹿云 GPT 分组密钥')
+  })
+
+  it('falls back to the part that exists when the site or key name is blank', () => {
+    const keyOnly = paramsFromDeeplink(
+      buildMagpieImportDeeplink({ ...baseInput, providerName: '  ', keyName: 'GPT', platform: 'openai' })
+    )
+    const siteOnly = paramsFromDeeplink(
+      buildMagpieImportDeeplink({ ...baseInput, providerName: 'Moose', keyName: ' ', platform: 'openai' })
+    )
+
+    expect(keyOnly.get('name')).toBe('GPT')
+    expect(siteOnly.get('name')).toBe('Moose')
+  })
+
+  it('keeps a provider per key so different keys from one site do not replace each other', () => {
+    const importKey = (keyName: string, keyId: number) =>
+      paramsFromDeeplink(
+        buildMagpieImportDeeplink({
+          ...baseInput,
+          providerName: '麋鹿云',
+          keyName,
+          keyId,
+          platform: 'openai'
+        })
+      )
+
+    const gpt = importKey('GPT', 11)
+    const claude = importKey('Claude', 12)
+    const gemini = importKey('Gemini', 13)
+
+    expect(new Set([gpt.get('id'), claude.get('id'), gemini.get('id')]).size).toBe(3)
+    for (const id of [gpt.get('id'), claude.get('id'), gemini.get('id')]) {
+      expect(id).toMatch(/^[a-z0-9][a-z0-9-]*$/)
+    }
+  })
+
+  it('re-imports the same key with the same provider id so it updates instead of duplicating', () => {
+    const input = {
+      ...baseInput,
+      providerName: '麋鹿云',
+      keyName: 'GPT',
+      keyId: 11,
+      platform: 'openai' as const
+    }
+
+    expect(paramsFromDeeplink(buildMagpieImportDeeplink(input)).get('id')).toBe(
+      paramsFromDeeplink(buildMagpieImportDeeplink({ ...input, apiKey: 'sk-rotated' })).get('id')
+    )
+  })
+
+  it('keeps the provider id when the key is renamed', () => {
+    const before = paramsFromDeeplink(
+      buildMagpieImportDeeplink({
+        ...baseInput,
+        providerName: '麋鹿云',
+        keyName: 'GPT',
+        keyId: 11,
+        platform: 'openai'
+      })
+    )
+    const renamed = paramsFromDeeplink(
+      buildMagpieImportDeeplink({
+        ...baseInput,
+        providerName: '麋鹿云',
+        keyName: 'GPT-Plus',
+        keyId: 11,
+        platform: 'openai'
+      })
+    )
+
+    expect(renamed.get('name')).toBe('麋鹿云 GPT-Plus')
+    expect(renamed.get('id')).toBe(before.get('id'))
+  })
+
   it('sends an ASCII id so a Chinese-only site name can be imported', () => {
     const params = paramsFromDeeplink(
       buildMagpieImportDeeplink({

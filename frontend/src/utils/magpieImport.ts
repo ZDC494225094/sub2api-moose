@@ -25,7 +25,12 @@ export interface MagpieImportEndpoints {
 export interface MagpieImportDeeplinkInput {
   baseUrl: string
   platform?: GroupPlatform | null
+  /** Site name; shown together with keyName as the magpie provider name. */
   providerName: string
+  /** The API key's own name, appended to the provider name. */
+  keyName?: string
+  /** The API key's id, appended to the provider id so keys never replace each other. */
+  keyId?: number | string
   apiKey: string
 }
 
@@ -70,26 +75,48 @@ function slugify(value: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
+/** The provider name magpie shows: the site name, then the key's own name. */
+export function resolveMagpieProviderName(providerName: string, keyName?: string): string {
+  const site = providerName.trim()
+  const key = (keyName ?? '').trim()
+  if (site && key) return `${site} ${key}`
+  return site || key || 'sub2api'
+}
+
 /**
  * magpie rejects a provider id of "magpie" (agents call the gateway itself by
  * that name) and derives an id only from ASCII letters and digits. Fall back
- * from the provider name to the gateway host, then to a fixed slug.
+ * from the provider name to the gateway host, then to a fixed slug. The key id
+ * is appended so importing another key from the same site does not replace the
+ * provider imported before it.
  */
-export function resolveMagpieProviderId(providerName: string, baseUrl: string): string {
-  const candidates = [slugify(providerName)]
+export function resolveMagpieProviderId(
+  providerName: string,
+  baseUrl: string,
+  keyId?: number | string
+): string {
+  let host = ''
   try {
-    candidates.push(slugify(new URL(baseUrl).hostname))
+    host = slugify(new URL(baseUrl).hostname)
   } catch {
     // An unparseable base URL is handled by the endpoint resolution.
   }
-  return candidates.find((id) => id && id !== 'magpie') || 'sub2api'
+  const name = slugify(providerName)
+  const hasKeyId = keyId !== undefined && keyId !== null && String(keyId).trim() !== ''
+  // With a key id the id must survive a key rename, so the site host names it;
+  // without one the name is the readable choice.
+  const candidates = hasKeyId ? [host, name] : [name, host]
+  const base = candidates.find((id) => id && id !== 'magpie') || 'sub2api'
+  const suffix = hasKeyId ? slugify(String(keyId)) : ''
+  return suffix ? `${base}-${suffix}` : base
 }
 
 export function buildMagpieImportDeeplink(input: MagpieImportDeeplinkInput): string {
   const endpoints = resolveMagpieEndpoints(input.platform, input.baseUrl)
+  const name = resolveMagpieProviderName(input.providerName, input.keyName)
   const entries: [string, string][] = [
-    ['name', input.providerName],
-    ['id', resolveMagpieProviderId(input.providerName, input.baseUrl)]
+    ['name', name],
+    ['id', resolveMagpieProviderId(name, input.baseUrl, input.keyId)]
   ]
 
   for (const param of ENDPOINT_PARAMS) {
