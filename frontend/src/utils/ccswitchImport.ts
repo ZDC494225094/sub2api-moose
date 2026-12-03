@@ -4,7 +4,7 @@ import { buildCodexApiKeyAuthConfig } from '@/utils/codexAuthConfig'
 export const OPENAI_CC_SWITCH_CODEX_MODEL = 'gpt-6.1-sol'
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
 
-export type CcSwitchClientType = 'claude' | 'gemini'
+export type CcSwitchClientType = 'claude' | 'claude-desktop' | 'gemini'
 
 export interface CcSwitchImportConfig {
   app: string
@@ -87,7 +87,9 @@ export function resolveCcSwitchImportConfig(
       }
     default:
       return {
-        app: 'claude',
+        // Claude Desktop takes the same Anthropic root as Claude Code; CC Switch
+        // imports it as its own app ("claude-desktop") with Desktop's model routes.
+        app: clientType === 'claude-desktop' ? 'claude-desktop' : 'claude',
         endpoint: baseUrl
       }
   }

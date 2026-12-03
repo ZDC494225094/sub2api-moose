@@ -287,6 +287,8 @@ export default {
       description: 'Please select the client type to import to CC-Switch:',
       claudeCode: 'Claude Code',
       claudeCodeDesc: 'Import as Claude Code configuration',
+      claudeDesktop: 'Claude Desktop',
+      claudeDesktopDesc: 'Import as Claude Desktop configuration',
       geminiCli: 'Gemini CLI',
       geminiCliDesc: 'Import as Gemini CLI configuration',
     },

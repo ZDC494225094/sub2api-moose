@@ -115,6 +115,21 @@ describe('ccswitchImport utils', () => {
     expect(params.has('config')).toBe(false)
   })
 
+  it('imports Claude keys as Claude Desktop when the desktop client is chosen', () => {
+    const params = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        platform: 'anthropic',
+        clientType: 'claude-desktop'
+      })
+    )
+
+    expect(params.get('app')).toBe('claude-desktop')
+    expect(params.get('endpoint')).toBe(baseInput.baseUrl)
+    expect(params.has('model')).toBe(false)
+    expect(params.has('config')).toBe(false)
+  })
+
   it('keeps Antigravity imports on the selected client endpoint without a model parameter', () => {
     const params = paramsFromDeeplink(
       buildCcSwitchImportDeeplink({
