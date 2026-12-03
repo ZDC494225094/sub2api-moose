@@ -108,6 +108,50 @@ describe('magpieImport utils', () => {
     expect(params.get('key')).toBe('sk-a&b=c d')
   })
 
+  it('sends an ASCII id so a Chinese-only site name can be imported', () => {
+    const params = paramsFromDeeplink(
+      buildMagpieImportDeeplink({
+        ...baseInput,
+        providerName: '麋鹿云',
+        baseUrl: 'https://api.moosecloud.cc',
+        platform: 'openai'
+      })
+    )
+
+    // magpie derives the provider id from the name when absent; a Chinese-only
+    // name yields an empty slug and magpie rejects the link.
+    expect(params.get('name')).toBe('麋鹿云')
+    expect(params.get('id')).toBe('api-moosecloud-cc')
+  })
+
+  it('slugs an ASCII provider name for the provider id', () => {
+    const params = paramsFromDeeplink(
+      buildMagpieImportDeeplink({ ...baseInput, providerName: 'Moose Cloud', platform: 'openai' })
+    )
+
+    expect(params.get('id')).toBe('moose-cloud')
+  })
+
+  it.each(['麋鹿云', '   ', 'magpie', '測試站點'])(
+    'never sends an empty or reserved provider id for name %s',
+    (providerName) => {
+      const params = paramsFromDeeplink(
+        buildMagpieImportDeeplink({ ...baseInput, providerName, baseUrl: 'https://api.example.com' })
+      )
+
+      expect(params.get('id')).toMatch(/^[a-z0-9][a-z0-9-]*$/)
+      expect(params.get('id')).not.toBe('magpie')
+    }
+  )
+
+  it('still sends an id when the base URL has no parseable host', () => {
+    const params = paramsFromDeeplink(
+      buildMagpieImportDeeplink({ ...baseInput, providerName: '麋鹿云', baseUrl: 'http://localhost:3000' })
+    )
+
+    expect(params.get('id')).toBe('localhost')
+  })
+
   it('omits website for plain-http deployments', () => {
     const params = paramsFromDeeplink(
       buildMagpieImportDeeplink({ ...baseInput, baseUrl: 'http://localhost:8080', platform: 'openai' })

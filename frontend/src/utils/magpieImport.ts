@@ -2,11 +2,14 @@ import type { GroupPlatform } from '@/types'
 
 /**
  * Builds a magpie (https://github.com/yetone/magpie) import link:
- *   magpie://import?name=…&chat=…&responses=…&anthropic=…&gemini=…&key=…
+ *   magpie://import?name=…&id=…&chat=…&responses=…&anthropic=…&gemini=…&key=…
  *
  * - chat / responses: OpenAI base URL ending in /v1
  * - anthropic: Anthropic Messages root, without /v1
  * - gemini: Gemini API base URL ending in /v1beta
+ * - id: ASCII slug of the provider, sent explicitly because magpie derives it
+ *   from `name` when absent and rejects a name with no ASCII letters or digits
+ *   (a Chinese-only site name), see provider/importurl.go in magpie.
  *
  * magpie only shows a confirmation sheet when the link opens; nothing is saved
  * until the user presses Add. No balance parameters are sent: magpie already
@@ -60,9 +63,34 @@ export function resolveMagpieEndpoints(
   }
 }
 
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+/**
+ * magpie rejects a provider id of "magpie" (agents call the gateway itself by
+ * that name) and derives an id only from ASCII letters and digits. Fall back
+ * from the provider name to the gateway host, then to a fixed slug.
+ */
+export function resolveMagpieProviderId(providerName: string, baseUrl: string): string {
+  const candidates = [slugify(providerName)]
+  try {
+    candidates.push(slugify(new URL(baseUrl).hostname))
+  } catch {
+    // An unparseable base URL is handled by the endpoint resolution.
+  }
+  return candidates.find((id) => id && id !== 'magpie') || 'sub2api'
+}
+
 export function buildMagpieImportDeeplink(input: MagpieImportDeeplinkInput): string {
   const endpoints = resolveMagpieEndpoints(input.platform, input.baseUrl)
-  const entries: [string, string][] = [['name', input.providerName]]
+  const entries: [string, string][] = [
+    ['name', input.providerName],
+    ['id', resolveMagpieProviderId(input.providerName, input.baseUrl)]
+  ]
 
   for (const param of ENDPOINT_PARAMS) {
     const value = endpoints[param]
