@@ -5,7 +5,7 @@ package service
 // chat/responses 兼容入口（anthropicCompatStream）。
 //
 // 这些转换链的上游 ctx 是
-// WithoutCancel（detachStreamUpstreamContext）、http.Client 无整体 Timeout，
+// WithoutCancel（detachUpstreamContext）、http.Client 无整体 Timeout，
 // 客户端断开后的排水阶段若上游挂住 SSE（不发数据也不断连），
 // scanner.Scan() 将永久阻塞：goroutine 钉死、resp.Body 不归还、连接池位
 // 被占用、usage 永不落库。

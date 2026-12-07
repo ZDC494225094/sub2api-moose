@@ -52,3 +52,17 @@ func TestUpstreamDrainReleaseDoesNotCancelCaller(t *testing.T) {
 	require.NoError(t, client.Err())
 	cancelClient()
 }
+
+func TestUpstreamDrainRejectsAttemptAfterClientCancellation(t *testing.T) {
+	client, cancel := context.WithCancel(context.Background())
+	parent := DetachUpstreamContext(client)
+	first, releaseFirst := NewUpstreamAttemptContext(parent, time.Second)
+	defer releaseFirst()
+	cancel()
+	require.NoError(t, first.Err(), "already dispatched work must retain its drain budget")
+	for _, base := range []context.Context{parent, DetachUpstreamContext(parent)} {
+		retry, releaseRetry := NewUpstreamAttemptContext(base, time.Second)
+		require.ErrorIs(t, retry.Err(), context.Canceled, "detachment must not permit a retry after disconnect")
+		releaseRetry()
+	}
+}

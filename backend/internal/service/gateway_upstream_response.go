@@ -1660,7 +1660,9 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 	body = reverseToolNamesIfPresent(c, body)
 
 	// 写入响应
-	c.Data(resp.StatusCode, contentType, body)
+	if !gatewayClientDisconnected(c) {
+		c.Data(resp.StatusCode, contentType, body)
+	}
 
 	return &response.Usage, nil
 }

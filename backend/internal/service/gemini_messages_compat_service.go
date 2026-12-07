@@ -738,7 +738,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		}
 		requestIDHeader = idHeader
 
-		resp, err = s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
+		resp, err = s.httpUpstream.Do(detachUpstreamRequest(upstreamReq), proxyURL, account.ID, account.Concurrency)
 		if err != nil {
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err)
 		}
@@ -1042,7 +1042,9 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			upstreamResponseModelObserverFromContext(c).ObserveGemini(collectedBytes)
 			observeGeminiImageOutputs(c, collectedBytes)
 			claudeResp, usageObj2 := convertGeminiToClaudeMessage(collected, originalModel, collectedBytes, false)
-			c.JSON(http.StatusOK, claudeResp)
+			if !gatewayClientDisconnected(c) {
+				c.JSON(http.StatusOK, claudeResp)
+			}
 			usage = usageObj2
 			if usageObj != nil && (usageObj.InputTokens > 0 || usageObj.OutputTokens > 0) {
 				usage = usageObj
@@ -1076,7 +1078,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
 		ReasoningEffort:               extractGeminiReasoningEffortFromBody(geminiReq),
-		ClientDisconnect:              clientDisconnect,
+		ClientDisconnect:              clientDisconnect || (!req.Stream && gatewayClientDisconnected(c)),
 		ImageEndpoint:                 imageCount > 0,
 		ImageCount:                    imageCount,
 		ImageSize:                     imageSize,
@@ -1295,6 +1297,9 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		}
 		requestIDHeader = idHeader
 
+		if action != "countTokens" {
+			upstreamReq = detachUpstreamRequest(upstreamReq)
+		}
 		resp, err = s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
 		if err != nil {
 			transportErr := s.handleUpstreamTransportError(ctx, c, account, err)
@@ -1582,7 +1587,9 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			b, _ := json.Marshal(collected)
 			upstreamResponseModelObserverFromContext(c).ObserveGemini(b)
 			observeGeminiImageOutputs(c, b)
-			c.Data(http.StatusOK, "application/json", b)
+			if !gatewayClientDisconnected(c) {
+				c.Data(http.StatusOK, "application/json", b)
+			}
 			usage = usageObj
 		} else if action == "predictLongRunning" {
 			var readErr error
@@ -1595,7 +1602,9 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			if contentType == "" {
 				contentType = "application/json"
 			}
-			c.Data(resp.StatusCode, contentType, responseBody)
+			if !gatewayClientDisconnected(c) {
+				c.Data(resp.StatusCode, contentType, responseBody)
+			}
 			usage = &ClaudeUsage{}
 		} else {
 			usageResp, err := s.handleNativeNonStreamingResponse(c, resp, isOAuth, account, requestID)
@@ -1632,7 +1641,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		ReasoningEffort:               extractGeminiReasoningEffortFromBody(body),
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
-		ClientDisconnect:              clientDisconnect,
+		ClientDisconnect:              clientDisconnect || (!stream && gatewayClientDisconnected(c)),
 		ImageEndpoint:                 imageCount > 0,
 		ImageCount:                    imageCount,
 		ImageSize:                     imageSize,
@@ -2185,7 +2194,9 @@ func (s *GeminiMessagesCompatService) handleNonStreamingResponse(c *gin.Context,
 	}
 
 	claudeResp, usage := convertGeminiToClaudeMessage(geminiResp, originalModel, unwrappedBody, false)
-	c.JSON(http.StatusOK, claudeResp)
+	if !gatewayClientDisconnected(c) {
+		c.JSON(http.StatusOK, claudeResp)
+	}
 
 	return usage, nil
 }
@@ -2878,7 +2889,9 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 	if contentType == "" {
 		contentType = "application/json"
 	}
-	c.Data(resp.StatusCode, contentType, respBody)
+	if !gatewayClientDisconnected(c) {
+		c.Data(resp.StatusCode, contentType, respBody)
+	}
 
 	if u := extractGeminiUsage(respBody); u != nil {
 		return u, nil

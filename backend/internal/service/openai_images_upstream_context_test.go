@@ -125,7 +125,7 @@ func TestForwardOpenAIImagesAPIKey_StreamKeepsDetachedUpstreamContext(t *testing
 		"流式路径原本就脱钩，不能被改回随客户端取消")
 }
 
-// 两个 detach 辅助函数的语义差异是本次修复的根据，锁死它们防止被悄悄改动。
+// 所有可计费请求共用脱钩语义；发送前取消由真实 HTTPUpstream 拦截。
 func TestDetachUpstreamContextSemantics(t *testing.T) {
 	t.Run("detachUpstreamContext_always_detaches", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -135,20 +135,12 @@ func TestDetachUpstreamContextSemantics(t *testing.T) {
 		require.NoError(t, detached.Err())
 	})
 
-	t.Run("detachStreamUpstreamContext_keeps_cancel_when_not_streaming", func(t *testing.T) {
+	t.Run("detachUpstreamRequest_keeps_original_cancel_for_control_flow", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(ctx)
+		detached := detachUpstreamRequest(req)
 		cancel()
-		same, release := detachStreamUpstreamContext(ctx, false)
-		defer release()
-		require.ErrorIs(t, same.Err(), context.Canceled,
-			"非流式时该函数原样返回请求 context —— 生图路径不能用它")
-	})
-
-	t.Run("detachStreamUpstreamContext_detaches_when_streaming", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		detached, release := detachStreamUpstreamContext(ctx, true)
-		defer release()
-		require.NoError(t, detached.Err())
+		require.ErrorIs(t, req.Context().Err(), context.Canceled)
+		require.NoError(t, detached.Context().Err())
 	})
 }

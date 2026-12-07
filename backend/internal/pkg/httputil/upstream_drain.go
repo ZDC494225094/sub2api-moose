@@ -42,6 +42,12 @@ func NewUpstreamAttemptContext(parent context.Context, defaultTimeout time.Durat
 	if !ok || policy.client.Done() == nil {
 		return ctx, cancel
 	}
+	// Detaching permits an in-flight attempt to finish; it must not authorize
+	// a new attempt (including a retry) after the original client has left.
+	if policy.client.Err() != nil {
+		cancel()
+		return ctx, cancel
+	}
 	timeout := policy.timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout

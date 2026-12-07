@@ -488,7 +488,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		Stream:                        claudeReq.Stream,
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
-		ClientDisconnect:              clientDisconnect,
+		ClientDisconnect:              clientDisconnect || (!claudeReq.Stream && gatewayClientDisconnected(c)),
 	}, nil
 }
 

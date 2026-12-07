@@ -531,9 +531,11 @@ returnResponse:
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal response: %w", err)
 	}
-	c.Data(http.StatusOK, "application/json", respBody)
+	if !gatewayClientDisconnected(c) {
+		c.Data(http.StatusOK, "application/json", respBody)
+	}
 
-	return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs}, nil
+	return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: gatewayClientDisconnected(c)}, nil
 }
 
 // getOrCreateGeminiParts 获取 Gemini 响应的 parts 结构，返回深拷贝和更新回调
@@ -988,7 +990,10 @@ func (s *AntigravityGatewayService) handleClaudeStreamToNonStreaming(c *gin.Cont
 
 		return nil, s.writeClaudeError(c, http.StatusBadGateway, errType, errMsg)
 	}
-	c.Data(http.StatusOK, "application/json", claudeResp)
+	streamRes.clientDisconnect = gatewayClientDisconnected(c)
+	if !streamRes.clientDisconnect {
+		c.Data(http.StatusOK, "application/json", claudeResp)
+	}
 	return streamRes, nil
 }
 

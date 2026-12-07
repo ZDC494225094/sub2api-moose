@@ -101,7 +101,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 		proxyURL = account.Proxy.URL()
 	}
 
-	upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, clientStream)
+	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	upstreamReq, _, err := s.buildNativeAnthropicUpstreamRequest(upstreamCtx, c, account, body, apiKey, targetURL)
 	releaseUpstreamCtx()
 	if err != nil {
@@ -282,7 +282,9 @@ func (s *OpenAIGatewayService) handleNativeAnthropicBufferedResponse(
 		contentType = "application/json"
 	}
 	body = reverseToolNamesIfPresent(c, body)
-	c.Data(resp.StatusCode, contentType, body)
+	if !gatewayClientDisconnected(c) {
+		c.Data(resp.StatusCode, contentType, body)
+	}
 
 	return &OpenAIForwardResult{
 		RequestID:                     resp.Header.Get("x-request-id"),
@@ -296,6 +298,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicBufferedResponse(
 		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		UpstreamEndpoint:              "/v1/messages",
 		Stream:                        false,
+		ClientDisconnect:              gatewayClientDisconnected(c),
 		ReasoningEffort:               reasoningEffort,
 		Duration:                      time.Since(startTime),
 	}, nil
