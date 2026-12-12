@@ -56,7 +56,7 @@ func (s *accountUpstreamGroupPersistenceRepoStub) Update(_ context.Context, acco
 
 func TestAccountServiceCreateNormalizesUpstreamGroup(t *testing.T) {
 	repo := newAccountUpstreamGroupPersistenceRepoStub("")
-	svc := NewAccountService(repo, nil, enabledAdminEfficiencyReader{})
+	svc := NewAccountService(repo, nil, nil, enabledAdminEfficiencyReader{})
 
 	account, err := svc.Create(context.Background(), CreateAccountRequest{
 		Name:          "general-create",
@@ -73,7 +73,7 @@ func TestAccountServiceCreateNormalizesUpstreamGroup(t *testing.T) {
 
 func TestAccountServiceCreateRejectsOverlongUnicodeUpstreamGroup(t *testing.T) {
 	repo := newAccountUpstreamGroupPersistenceRepoStub("")
-	svc := NewAccountService(repo, nil, enabledAdminEfficiencyReader{})
+	svc := NewAccountService(repo, nil, nil, enabledAdminEfficiencyReader{})
 
 	account, err := svc.Create(context.Background(), CreateAccountRequest{
 		Name:          "general-create",
@@ -100,7 +100,7 @@ func TestAccountServiceUpdateNormalizesAndClearsUpstreamGroup(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := newAccountUpstreamGroupPersistenceRepoStub("Old Group")
-			svc := NewAccountService(repo, nil, enabledAdminEfficiencyReader{})
+			svc := NewAccountService(repo, nil, nil, enabledAdminEfficiencyReader{})
 			value := tt.value
 
 			account, err := svc.Update(context.Background(), repo.account.ID, UpdateAccountRequest{
@@ -117,7 +117,7 @@ func TestAccountServiceUpdateNormalizesAndClearsUpstreamGroup(t *testing.T) {
 
 func TestAccountServiceUpdateRejectsOverlongUnicodeUpstreamGroup(t *testing.T) {
 	repo := newAccountUpstreamGroupPersistenceRepoStub("Old Group")
-	svc := NewAccountService(repo, nil, enabledAdminEfficiencyReader{})
+	svc := NewAccountService(repo, nil, nil, enabledAdminEfficiencyReader{})
 	value := strings.Repeat("界", AccountUpstreamGroupMaxLength+1)
 
 	account, err := svc.Update(context.Background(), repo.account.ID, UpdateAccountRequest{

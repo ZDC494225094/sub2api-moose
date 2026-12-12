@@ -81,6 +81,8 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 	// 上游恒为流式，非流式由缓冲路径组装）。
 	anthropicReq.Stream = true
 
+	applyChatCompletionsAnthropicAutoCache(account, upstreamModel, body, anthropicReq)
+
 	logger.L().Debug("openai chat_completions: forwarding via native anthropic endpoint",
 		zap.Int64("account_id", account.ID),
 		zap.String("original_model", originalModel),

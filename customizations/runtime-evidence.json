@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baseline": "6ddd0fe8d4e190c6ca12ea6c3af03eefeebac184",
+  "baseline": "aa5d53fe81509314f371d53e3b3aa6495ac88b00",
   "note": "Static marker and frozen-baseline provenance checks complement executed behavioral tests; they are not a call-graph proof or production acceptance. Each catalog gate must have an evidence row.",
   "entries": [
     {

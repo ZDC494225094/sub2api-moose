@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "reviewed_at": "2026-12-03",
-  "baseline": "6ddd0fe8d4e190c6ca12ea6c3af03eefeebac184",
+  "reviewed_at": "2026-12-12",
+  "baseline": "aa5d53fe81509314f371d53e3b3aa6495ac88b00",
   "note": "Exact-path ownership review, including the original 70 unmatched paths and Stage32 Seedance host seam. Records responsibility and host compatibility boundaries, not complete semantic coverage of regex-classified files. The sensitive dump.rdb runtime snapshot was removed from preservation and ownership ledgers; all other original inventory entries remain unchanged.",
   "reviews": [
     {
@@ -873,6 +873,33 @@
       "kind": "shared-host",
       "evidence": "Adds cursor-pointer and select-none to the sidebar link styles so menu items show the expected pointer cursor.",
       "next_step": "Keep base component styles upstream-compatible; scope further menu styling to the console theme layer."
+    },
+    {
+      "paths": [
+        "backend/internal/pkg/httputil/upstream_drain.go",
+        "backend/internal/pkg/httputil/upstream_drain_test.go"
+      ],
+      "owners": ["shared-infrastructure"],
+      "kind": "shared-host",
+      "evidence": "The transport allows a dispatched request to finish reading usage within a bounded window after client disconnect, but cancels new attempts after disconnect.",
+      "next_step": "Keep pre-send cancellation and the original client signal when upstream introduces new retry or response paths."
+    },
+    {
+      "paths": [
+        "frontend/src/utils/ccswitchImport.ts",
+        "frontend/src/utils/__tests__/ccswitchImport.spec.ts"
+      ],
+      "owners": ["multi-group-billing"],
+      "kind": "shared-host",
+      "evidence": "The keys page supports a separate Claude Desktop import without replacing upstream Codex HTTP and WebSocket transport selection.",
+      "next_step": "Verify both Claude apps, Codex transports and Antigravity client choices when updating CC Switch."
+    },
+    {
+      "paths": ["docs/upstream-v0.2.28-merge.md"],
+      "owners": ["shared-infrastructure"],
+      "kind": "compatibility",
+      "evidence": "Release source aa5d53fe8, conflict resolutions, local verification and deployment prerequisites.",
+      "next_step": "Keep the release tag separate from later upstream main commits."
     }
   ]
 }

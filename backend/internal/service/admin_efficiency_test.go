@@ -66,7 +66,7 @@ func TestAdminEfficiencyDisabledKeepsHistoryAndCoreUpdates(t *testing.T) {
 	require.Equal(t, "historical", repo.account.UpstreamGroup)
 	require.Equal(t, "existing", repo.account.Name)
 	require.Equal(t, 1, repo.updateCalls)
-	general := NewAccountService(repo, nil)
+	general := NewAccountService(repo, nil, nil)
 	_, err = general.Update(context.Background(), 41, UpdateAccountRequest{UpstreamGroup: &value})
 	require.Error(t, err)
 	_, err = general.Create(context.Background(), CreateAccountRequest{UpstreamGroup: "new"})

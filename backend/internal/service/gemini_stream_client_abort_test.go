@@ -34,6 +34,41 @@ func (b *geminiAbortingStreamBody) Read(p []byte) (int, error) {
 
 func (b *geminiAbortingStreamBody) Close() error { return nil }
 
+func TestGeminiResponsesNonStreamingDisconnectKeepsUsageAndState(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cache := &geminiResponsesStateMemoryCache{}
+	upstream := &gemini5MDFixUpstreamStub{
+		respond: func(_ int, _ *http.Request, _ []byte) *http.Response {
+			cancel()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewBufferString(`{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`)),
+			}
+		},
+	}
+	service := newGemini5MDTestService(upstream, cache)
+	body := []byte(`{"model":"gemini-4-hydrogen","input":"hello","stream":false,"store":true}`)
+	recorder := httptest.NewRecorder()
+	requestContext, _ := gin.CreateTestContext(recorder)
+	requestContext.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body)).WithContext(ctx)
+	SetOpenAIHTTPResponseOwner(requestContext, 501, 601)
+
+	result, err := service.ForwardAsResponses(ctx, requestContext, newGemini5MDTestAccount(), body)
+	require.NoError(t, err)
+	require.True(t, result.ClientDisconnect)
+	require.Equal(t, 10, result.Usage.InputTokens)
+	require.Equal(t, 5, result.Usage.OutputTokens)
+	require.Empty(t, recorder.Body.Bytes())
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	require.Len(t, cache.entries, 1)
+	require.Equal(t, 1, cache.setCalls)
+	require.Len(t, cache.setCtxErrs, 1)
+	require.NoError(t, cache.setCtxErrs[0])
+}
+
 const (
 	geminiAbortTextChunk  = `data: {"candidates":[{"content":{"parts":[{"text":"hello"}],"role":"model"}}]}` + "\n\n"
 	geminiAbortFinalChunk = `data: {"candidates":[{"content":{"parts":[{"text":" world"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}` + "\n\n"
