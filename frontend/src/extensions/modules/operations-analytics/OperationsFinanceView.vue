@@ -1,40 +1,118 @@
 <template>
   <AppLayout>
-    <div class="finance space-y-6">
+    <div class="finance space-y-5">
       <header class="finance-hero">
-        <div class="flex items-center gap-4"><div class="hero-icon"><Icon name="chartBar" size="lg" /></div><div><p class="mb-1 text-[10px] font-semibold tracking-[0.24em] text-indigo-500 dark:text-indigo-300">OPERATIONS INTELLIGENCE</p><h1 class="text-2xl font-semibold tracking-tight">运营分析</h1><p class="mt-2 text-xs text-gray-500 dark:text-gray-400">从充值、消耗到利润，追踪每一笔经营变化</p></div></div>
-        <div v-if="report" class="flex flex-wrap gap-2">
-          <button type="button" class="btn btn-secondary flex items-center gap-2" @click="openModal('balance')"><Icon name="chartBar" size="sm" />{{ t('admin.operations.balanceTrend.title') }}</button>
-          <button type="button" class="btn btn-secondary flex items-center gap-2" @click="openCustomers('repeat')"><Icon name="users" size="sm" /> 用户经营与留存 <Icon name="arrowRight" size="sm" /></button>
+        <div class="flex items-center gap-3">
+          <div class="hero-icon"><Icon name="chartBar" size="lg" /></div>
+          <div>
+            <h1 class="text-2xl font-semibold tracking-tight">运营分析</h1>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">付款按原币种统计 · 消耗、成本与毛利均为 USD</p>
+          </div>
+        </div>
+        <div v-if="report" class="finance-tools">
+          <button type="button" class="btn btn-secondary flex items-center gap-2" :disabled="loading" @click="openModal('balance')"><Icon name="chartBar" size="sm" />{{ t('admin.operations.balanceTrend.title') }}</button>
+          <button type="button" class="btn btn-secondary flex items-center gap-2" :disabled="loading" @click="openCustomers('repeat')"><Icon name="users" size="sm" />用户经营与留存</button>
         </div>
       </header>
-      <form class="finance-panel finance-filter" @submit.prevent="load">
-        <div class="mr-auto"><p class="mb-2 text-xs text-gray-500">统计周期 <span class="ml-2 text-gray-400">{{ timezone }} · 最多 90 天</span></p><div class="date-presets" role="group" aria-label="日期快捷选择"><button v-for="preset in presets" :key="preset.label" type="button" :aria-pressed="activePreset === preset.label" :class="{ selected: activePreset === preset.label }" @click="setRange(preset.days, preset.label)">{{ preset.label }}</button></div></div>
-        <label class="text-xs text-gray-500">开始日期<input v-model="start" type="date" required class="input mt-1" :max="end" @input="activePreset = ''"></label>
-        <label class="text-xs text-gray-500">结束日期<input v-model="end" type="date" required class="input mt-1" :min="start" @input="activePreset = ''"></label>
-        <div class="filter-actions"><button class="btn btn-primary" type="submit" :disabled="loading">查询</button>
-        <button class="btn btn-secondary" type="button" title="刷新数据" aria-label="刷新数据" :disabled="loading" @click="load"><Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" /></button></div>
+      <form class="finance-panel finance-filter" novalidate @submit.prevent="load">
+        <div class="mr-auto">
+          <p class="mb-2 text-xs text-gray-500">统计周期 <span class="ml-2">{{ timezone }} · 最多 90 天</span></p>
+          <div class="date-presets" role="group" aria-label="日期快捷选择">
+            <button v-for="(label, key) in presets" :key="key" type="button" :aria-pressed="activePreset === key" :class="{ selected: activePreset === key }" :disabled="loading && activePreset === key" @click="setRange(key)">{{ label }}</button>
+          </div>
+        </div>
+        <label class="text-xs text-gray-500">开始日期<input v-model="start" type="date" required class="input mt-1" :disabled="loading" :max="end || today" @input="activePreset = ''"></label>
+        <label class="text-xs text-gray-500">结束日期<input v-model="end" type="date" required class="input mt-1" :disabled="loading" :min="start" :max="today" @input="activePreset = ''"></label>
+        <div class="filter-actions">
+          <button class="btn btn-primary" type="submit" :disabled="loading">查询</button>
+          <button class="btn btn-secondary" type="button" title="刷新数据" aria-label="刷新数据" :disabled="loading || pendingDates" @click="load"><Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" /></button>
+        </div>
       </form>
-      <div v-if="error" role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/20">{{ error }}</div>
-      <div v-if="loading" role="status" class="finance-panel py-16 text-center text-sm text-gray-500"><Icon name="refresh" class="mx-auto mb-3 animate-spin text-indigo-500" />正在汇总经营数据…</div>
-      <template v-else-if="report">
-        <div class="section-heading"><div><span class="section-index">01</span><h2>经营概览</h2><span class="hidden text-xs text-gray-400 sm:inline">{{ report.start_date }} — {{ report.end_date }}</span></div><span class="text-xs text-gray-400">更新于 {{ new Date(report.generated_at).toLocaleString('zh-CN', { timeZone: timezone }) }}</span></div>
+      <div v-if="error" role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/20 dark:text-red-300">
+        {{ error }} <button v-if="retryable" class="ml-2 underline" @click="load">重试</button>
+      </div>
+      <p v-if="pendingDates" role="status" class="text-sm text-amber-700 dark:text-amber-300">日期尚未应用，点击「查询」更新下方报表。</p>
+      <div v-if="loading && !report" role="status" class="finance-panel py-16 text-center text-sm text-gray-500"><Icon name="refresh" class="mx-auto mb-3 animate-spin text-indigo-500" />正在汇总经营数据…</div>
+      <div v-else-if="report" class="space-y-5" :aria-busy="loading" :inert="loading || undefined">
+        <div class="section-heading">
+          <div><span class="section-index">01</span><h2>经营概览</h2><span class="text-xs text-gray-500">{{ report.start_date }} — {{ report.end_date }}</span></div>
+          <span role="status" class="text-xs text-gray-500">{{ loading ? '正在刷新，当前为上次结果…' : `数据截至 ${new Date(report.generated_at).toLocaleString('zh-CN', { timeZone: timezone })}` }}</span>
+        </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <button v-for="(metric, index) in metrics" :key="metric.label" type="button" class="metric-card" :class="{ 'metric-featured': index === 0 }" @click="metric.action()">
             <span class="flex items-center justify-between gap-2"><span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ metric.label }}</span><span class="metric-icon"><Icon :name="metric.icon" size="sm" /></span></span>
-            <strong class="my-3 block break-words text-[26px] font-semibold leading-tight tracking-tight tabular-nums" :class="metric.color">{{ metric.value }}</strong>
+            <strong class="my-3 block break-words text-[26px] font-semibold leading-tight tracking-tight tabular-nums" :class="metric.color">
+              <template v-if="Array.isArray(metric.value)">
+                <span v-for="amount in metric.value" :key="amount" class="block" :class="{ 'text-xl': metric.value.length > 1 }">{{ amount }}</span>
+              </template>
+              <template v-else>{{ metric.value }}</template>
+            </strong>
             <span class="flex items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-gray-400">{{ metric.hint }}<Icon name="chevronRight" size="xs" class="shrink-0" /></span>
           </button>
         </div>
         <div class="insight-strip"><button v-for="item in insights" :key="item.label" class="insight-item" @click="item.action()"><span class="flex items-center gap-2 text-xs text-gray-500"><Icon :name="item.icon" size="sm" />{{ item.label }}</span><strong class="mt-2 block text-lg tabular-nums">{{ item.value }}</strong><span class="mt-1 block text-[11px] text-gray-500">{{ item.hint }}</span></button></div>
-        <div class="section-heading"><div><span class="section-index">02</span><h2>趋势与结构</h2></div><div class="flex items-center gap-2"><span class="hidden text-xs text-gray-400 sm:inline">粒度 · 周从周一开始</span><div class="date-presets" aria-label="趋势统计粒度"><button v-for="item in ([{ key: 'day', label: '日' }, { key: 'week', label: '周' }, { key: 'month', label: '月' }] as const)" :key="item.key" :aria-pressed="granularity === item.key" :class="{ selected: granularity === item.key }" @click="granularity = item.key">{{ item.label }}</button></div></div></div>
+        <button v-if="cashTotals.pending > 0" class="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-300" @click="orders()">
+          <span>已支付待到账 <b class="tabular-nums">{{ money(cashTotals.pending) }}</b> · 未计入余额到账</span>
+          <span class="flex items-center gap-1 text-xs">核对付款订单 <Icon name="chevronRight" size="xs" /></span>
+        </button>
+        <div class="section-heading">
+          <div><span class="section-index">02</span><h2>{{ singleDay ? '当日经营结构' : '趋势与结构' }}</h2></div>
+          <div v-if="!singleDay" class="flex items-center gap-2">
+            <span class="hidden text-xs text-gray-500 sm:inline">周从周一开始</span>
+            <div class="date-presets" role="group" aria-label="趋势统计粒度">
+              <button v-for="item in ([{ key: 'day', label: '日' }, { key: 'week', label: '周' }, { key: 'month', label: '月' }] as const)" :key="item.key" :aria-pressed="granularity === item.key" :class="{ selected: granularity === item.key }" @click="granularity = item.key">{{ item.label }}</button>
+            </div>
+          </div>
+          <button v-else class="text-xs text-primary-600 dark:text-primary-400" @click="setRange('7d')">查看近 7 天趋势 →</button>
+        </div>
         <div class="grid min-w-0 gap-4 xl:grid-cols-3">
-          <section class="finance-panel min-w-0 xl:col-span-2"><div class="chart-heading"><div><h3>消耗、成本与毛利</h3><p>识别收入与成本的变化 · 点击数据点查看请求</p></div><span class="unit-badge">USD</span></div><div class="h-72"><Line :data="trendData" :options="lineOptions" /></div></section>
-          <section class="finance-panel min-w-0"><div class="chart-heading"><div><h3>上游成本分布</h3><p>Top 10 · 点击柱形下探账号</p></div><Icon name="server" size="sm" class="text-indigo-400" /></div><div v-if="upstreams.length" class="h-72"><Bar :data="upstreamData" :options="barOptions" /></div><div v-else class="py-20 text-center text-sm text-gray-500">暂无上游消耗</div></section>
+          <section class="finance-panel min-w-0 xl:col-span-2">
+            <div class="chart-heading"><div><h3>消耗、成本与毛利</h3><p>{{ singleDay ? '点击金额查看逐笔请求' : '点击数据点查看对应周期的请求' }}</p></div><span class="unit-badge">USD</span></div>
+            <p v-if="!report.summary.requests" class="empty-chart">所选日期暂无请求记录</p>
+            <div v-else-if="singleDay" class="space-y-4">
+              <button v-for="item in amountComparison" :key="item.label" class="block w-full text-left" @click="usage()">
+                <span class="flex flex-wrap justify-between gap-2 text-sm">{{ item.label }}<b class="tabular-nums" :class="{ 'text-red-600': item.value < 0 }">{{ money(item.value) }}</b></span>
+                <span class="mt-2 block h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700"><span class="block h-full rounded-full" :style="{ backgroundColor: item.color, width: item.width }" /></span>
+              </button>
+            </div>
+            <div v-else class="h-72"><Line aria-label="消耗、成本与毛利趋势" :data="trendData" :options="lineOptions" /></div>
+          </section>
+          <section class="finance-panel min-w-0">
+            <div class="chart-heading"><div><h3>上游成本分布</h3><p>Top 10 · 点击柱形查看账号</p></div><Icon name="server" size="sm" class="text-indigo-400" /></div>
+            <div v-if="upstreams.length && report.summary.cost" :class="singleDay ? 'h-48' : 'h-72'"><Bar aria-label="上游成本分布" :data="upstreamData" :options="barOptions" /></div>
+            <p v-else class="empty-chart">暂无上游成本</p>
+          </section>
         </div>
         <div class="grid min-w-0 gap-4 xl:grid-cols-2">
-          <section class="finance-panel min-w-0"><div class="chart-heading"><div><h3>实际付款结构</h3><p>充值与订阅付款分开统计 · 点击柱形查看构成</p></div><select v-model="cashCurrency" class="input !w-auto !py-1" aria-label="付款币种"><option v-for="currency in cashCurrencies.length ? cashCurrencies : ['CNY']" :key="currency" :value="currency">{{ currency }}</option></select></div><div class="h-56"><Bar :data="rechargeData" :options="rechargeOptions" /></div><p class="mt-3 border-t border-gray-100 pt-3 text-[11px] leading-5 text-gray-500 dark:border-dark-700">未计入 {{ (report.summary.total_orders - report.summary.paid_orders).toLocaleString() }} 笔：待支付、取消、过期、失败及退款相关状态。点击柱形核对成功订单。</p></section>
-          <section class="finance-panel min-w-0"><div class="chart-heading"><div><h3>计费毛利率</h3><p>按选定粒度重新加权汇总，不对每日百分比取平均</p></div><span class="unit-badge">毛利 / 消耗</span></div><div class="h-56"><Line :data="marginData" :options="marginOptions" /></div><p class="mt-3 border-t border-gray-100 pt-3 text-[11px] leading-5 text-gray-500 dark:border-dark-700">无计费消耗时不计算毛利率，以断点显示；计费毛利不是现金净利润。</p></section>
+          <section class="finance-panel min-w-0">
+            <div class="chart-heading">
+              <div><h3>实际付款结构</h3><p>按订单创建时间统计 · 点击核对所选币种的成功订单</p></div>
+              <select v-if="cashCurrencies.length" v-model="cashCurrency" class="input !w-auto !py-1" aria-label="付款币种">
+                <option v-for="currency in cashCurrencies" :key="currency" :value="currency">{{ currency }}</option>
+              </select>
+            </div>
+            <p v-if="!cashCurrencies.length" class="empty-chart">该范围暂无成功付款</p>
+            <button v-else-if="singleDay && cashPeriods[0]" class="w-full space-y-4 text-left text-sm" @click="orders(report.start_date, report.end_date, cashCurrency)">
+              <span class="flex flex-wrap justify-between gap-2">余额充值<b>{{ cashMoney(cashPeriods[0].recharge_paid, cashCurrency) }}</b></span>
+              <span class="flex flex-wrap justify-between gap-2">订阅付款<b>{{ cashMoney(cashPeriods[0].subscription_paid, cashCurrency) }}</b></span>
+              <span class="flex flex-wrap justify-between gap-2 text-indigo-600 dark:text-indigo-300">付款合计<b>{{ cashMoney(cashPeriods[0].recharge_paid + cashPeriods[0].subscription_paid, cashCurrency) }}</b></span>
+            </button>
+            <div v-else class="h-56"><Bar aria-label="实际付款结构" :data="rechargeData" :options="rechargeOptions" /></div>
+            <p class="mt-3 border-t border-gray-100 pt-3 text-xs leading-5 text-gray-500 dark:border-dark-700">全部币种共排除 {{ (report.summary.total_orders - report.summary.paid_orders).toLocaleString() }} 笔待支付、取消、过期、失败及退款相关订单。</p>
+          </section>
+          <section v-if="singleDay" class="finance-panel min-w-0">
+            <div class="chart-heading"><div><h3>计费模型消耗</h3><p>按用户消耗排名 · 点击查看请求</p></div><button class="text-xs text-primary-600 dark:text-primary-400" @click="showDetails('model')">全部模型</button></div>
+            <p v-if="!topModels.length" class="empty-chart">暂无模型记录</p>
+            <button v-for="model in topModels" :key="model.key" class="flex w-full justify-between gap-3 py-2 text-left text-sm hover:text-primary-600" @click="drill(model)">
+              <span class="truncate" :title="model.label">{{ model.label }}</span><b class="tabular-nums">{{ money(model.consumption) }}</b>
+            </button>
+          </section>
+          <section v-else class="finance-panel min-w-0">
+            <div class="chart-heading"><div><h3>计费毛利率</h3><p>按选定粒度加权汇总</p></div><span class="unit-badge">毛利 / 消耗</span></div>
+            <div v-if="periods.some(period => period.margin != null)" class="h-56"><Line aria-label="计费毛利率趋势" :data="marginData" :options="marginOptions" /></div>
+            <p v-else class="empty-chart">无计费消耗，无法计算毛利率</p>
+            <p class="mt-3 border-t border-gray-100 pt-3 text-xs leading-5 text-gray-500 dark:border-dark-700">无计费消耗时以断点显示。计费毛利不是现金净利润。</p>
+          </section>
         </div>
         <section class="finance-panel">
           <div class="section-heading"><div><span class="section-index">03</span><h2>多维经营分析</h2></div><span class="text-xs text-gray-400">原地打开 · 逐层分析 · 关闭后保留当前位置</span></div>
@@ -43,7 +121,7 @@
         <BaseDialog :show="modal !== null" :title="modalTitle" width="extra-wide" @close="closeModal">
           <div ref="modalContent" class="finance space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500"><button v-if="modalHistory.length" class="btn btn-secondary flex items-center gap-1" @click="backModal"><Icon name="chevronLeft" size="sm" />返回上一级</button><span><template v-if="modal !== 'balance'">{{ report.start_date }} — {{ report.end_date }} · </template>{{ timezone }}</span><span>原地分析 · Esc 关闭</span></div>
-        <section v-show="modal === 'dimensions'" class="finance-panel min-w-0 ">
+        <section v-if="modal === 'dimensions'" class="finance-panel min-w-0">
           <div class="section-heading mb-5"><div><span class="section-index">03</span><h2>多维经营分析</h2></div><span class="text-xs text-gray-400">上游 → 账号 → 请求 · 原地弹窗下探</span></div>
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div class="dimension-tabs" role="tablist" aria-label="分析维度"><button v-for="item in dimensions" :key="item.key" role="tab" :class="{ selected: dimension === item.key }" :aria-selected="dimension === item.key" @click="selectDimension(item.key)">{{ item.label }}</button></div>
@@ -64,24 +142,23 @@
                 <div class="inventory-card"><span>订阅可用额度 · USD</span><strong>{{ report.inventory ? money(report.inventory.subscription_remaining) : '—' }}</strong><p>{{ report.inventory?.limited_subscriptions ?? 0 }} 份有限额订阅的当前可用量；另有 {{ report.inventory?.unlimited_subscriptions ?? 0 }} 份无限额订阅。</p></div>
                 <div class="inventory-card"><span>剩余赠送额度 · USD</span><strong>{{ report.inventory?.gift_remaining == null ? '未单独核算' : money(report.inventory.gift_remaining) }}</strong><p>赠送已合并进余额，未独立追踪消耗；无法准确拆分，不按 0 展示。</p></div>
               </div>
-              <OperationsBalanceTrend :today="balanceToday" :timezone="timezone" />
+              <OperationsBalanceTrend :today="today" :timezone="timezone" />
               <p class="rounded-xl bg-gray-50 p-4 text-xs leading-6 text-gray-500 dark:bg-dark-900">订阅额度按每份有效订阅的日 / 周 / 月剩余限额取最小值后汇总，已按实际重置规则刷新。无限额订阅单独计数，不将多个周期相加，也不与余额相加。冻结余额：{{ report.inventory ? money(report.inventory.frozen_balance) : '—' }}。</p>
               <button class="btn btn-secondary" @click="openCustomers('balance')">查看有余额用户明细</button>
             </template>
-            <OperationsCustomers v-if="modal === 'customers' || modalHistory.includes('customers')" v-show="modal === 'customers'" ref="customers" :start-date="report.start_date" :end-date="report.end_date" :timezone="timezone" @usage="(user) => usage({ user_id: user.id }, `${user.email} · 请求消耗明细`)" />
-            <OperationsPaymentBreakdown v-if="modal === 'orders'" :payments="report.payments ?? []" :start="paymentRange.start" :end="paymentRange.end" />
+            <OperationsCustomers v-if="modal === 'customers' || modalHistory.includes('customers')" v-show="modal === 'customers'" :initial-segment="customerSegment" :start-date="report.start_date" :end-date="report.end_date" :timezone="timezone" @usage="(user) => usage({ user_id: user.id }, `${user.email} · 请求消耗明细`)" />
+            <OperationsPaymentBreakdown v-if="modal === 'orders'" :payments="report.payments ?? []" :start="paymentRange.start" :end="paymentRange.end" :currency="paymentRange.currency" />
             <OperationsRecords v-if="modal === 'orders' || modal === 'usage'" ref="records" embedded :start-date="report.start_date" :end-date="report.end_date" :timezone="timezone" @close="closeModal" />
           </div>
         </BaseDialog>
         <details class="finance-panel text-xs leading-6 text-gray-500"><summary class="cursor-pointer font-medium text-gray-700 dark:text-gray-300">统计口径与数据说明</summary><div class="mt-3 grid gap-3 md:grid-cols-2"><p><b>付款与到账：</b>按订单创建日期、服务器业务时区归属；实际付款取 pay_amount，按币种分别汇总余额充值与订阅付款，仅含 PAID / RECHARGING / COMPLETED。实际到账仅取 COMPLETED 余额订单的 amount（USD），其余成功余额订单单列待到账。退款相关状态整单排除；此处不是按付款日期统计的现金流水报表。</p><p><b>计费利润：</b>消耗、成本与毛利均为 USD 计费口径。毛利 = 实际计费额 − 账号统计价 × 账号倍率；毛利率 = 汇总毛利 ÷ 汇总消耗。零计费但产生成本的请求仍计入；此处不包含固定运营费用。</p><p><b>维度与时间：</b>日 / 周 / 月只在选定日期范围内汇总，首尾可能是不完整周期。上游归属为账号当前分组，不代表历史归属；当前用户余额为存量，包含赠送，不受日期筛选影响。</p><p><b>下探与核对：</b>卡片、趋势与明细共享筛选口径；CSV 导出当前维度全部筛选结果，而非当前页。明细为打开时的实时查询，支付状态变化可能导致与上次汇总有差异，可刷新重新核对。</p></div></details>
-      </template>
+      </div>
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Tooltip, Legend, type ChartOptions } from 'chart.js'
 import { Line, Bar } from 'vue-chartjs'
@@ -93,40 +170,14 @@ import { cashMoney, paymentTotals } from './operationsFinanceMetrics'
 import OperationsCustomers from './components/OperationsCustomers.vue'
 import OperationsRecords from './components/OperationsRecords.vue'
 import OperationsBalanceTrend from './components/OperationsBalanceTrend.vue'
-import { getOperationsFinance, type FinanceReport, type FinanceRow, type CustomerSegment } from '@/extensions/modules/operations-analytics/api'
+import type { FinanceRow, CustomerSegment } from './api'
+import { useOperationsReport } from './useOperationsReport'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Tooltip, Legend)
 const { t } = useI18n()
-const router = useRouter()
-const route = useRoute()
-const timezone = ref('Asia/Shanghai')
-const start = ref(''), end = ref(''), activePreset = ref('今天')
-const report = ref<FinanceReport | null>(null), loading = ref(false), error = ref('')
-let controller: AbortController | undefined
-const presets = [{ label: '今天', days: 1 }, { label: '昨天', days: 0 }, { label: '近7天', days: 7 }, { label: '近30天', days: 30 }, { label: '本月', days: -1 }]
+const { timezone, today, start, end, activePreset, presets, pendingDates, report, loading, error, retryable, setRange, load } = useOperationsReport()
 const money = (value: number) => '$' + value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const percent = (value: number | null) => value == null ? '—' : `${value.toFixed(2)}%`
-const presetKeys: Record<string, string> = { '今天': 'today', '昨天': 'yesterday', '近7天': '7d', '近30天': '30d', '本月': 'month' }
-function setRange(_days: number, label: string) {
-  activePreset.value = label
-  void load()
-}
-async function load() {
-  controller?.abort()
-  const request = new AbortController(); controller = request
-  closeModal(); report.value = null; error.value = ''; loading.value = false
-  const days = (Date.parse(end.value) - Date.parse(start.value)) / 86400000 + 1
-  if (!activePreset.value && (!Number.isFinite(days) || days < 1 || days > 90)) { error.value = '请选择有效日期，单次查询最多 90 天。'; return }
-  loading.value = true
-  try {
-    const result = await getOperationsFinance(activePreset.value ? { preset: presetKeys[activePreset.value] } : { start_date: start.value, end_date: end.value }, request.signal)
-    if (controller !== request) return
-    report.value = result; page.value = 1; upstreamFilter.value = ''
-    timezone.value = result.timezone || 'Asia/Shanghai'; start.value = result.start_date; end.value = result.end_date
-    void router.replace({ query: activePreset.value ? { preset: presetKeys[activePreset.value] } : { start_date: result.start_date, end_date: result.end_date } })
-  } catch { if (!request.signal.aborted) error.value = '经营数据加载失败，请重试。' }
-  finally { if (controller === request) loading.value = false }
-}
 type Dimension = FinanceRow['dimension']
 type NumericKey = 'requests' | 'consumption' | 'list_cost' | 'cost' | 'recharge' | 'subscription' | 'profit' | 'margin'
 const dimensions: { key: Dimension; label: string }[] = [{ key: 'day', label: '每日汇总' }, { key: 'upstream', label: '上游汇总' }, { key: 'account', label: '上游账号' }, { key: 'model', label: '计费模型' }]
@@ -149,21 +200,19 @@ function trapModalFocus(event: KeyboardEvent) {
   }
 }
 const modalTitle = computed(() => ({ dimensions: '多维经营分析', orders: '充值付款与到账明细', usage: '请求消耗明细', customers: '用户经营与留存', balance: '当前余额与订阅额度' })[modal.value ?? 'dimensions'])
-const paymentRange = ref<{ start?: string; end?: string }>({})
+const paymentRange = ref<{ start?: string; end?: string; currency?: string }>({})
 function openModal(mode: ModalMode) { if (modal.value && modal.value !== mode) modalHistory.value.push(modal.value); modal.value = mode }
 function closeModal() { modal.value = null; modalHistory.value = [] }
 function backModal() { modal.value = modalHistory.value.pop() ?? null }
-async function openCustomers(segment: CustomerSegment) { openModal('customers'); await nextTick(); customers.value?.open(segment) }
-// Business-timezone "today" for the balance trend; the server clock decides it, not the browser.
-const balanceToday = computed(() => report.value
-  ? new Intl.DateTimeFormat('sv-SE', { timeZone: timezone.value }).format(new Date(report.value.generated_at))
-  : '')
+const customerSegment = ref<CustomerSegment>('repeat')
+function openCustomers(segment: CustomerSegment) { customerSegment.value = segment; openModal('customers') }
 const cashTotals = computed(() => paymentTotals(report.value?.payments ?? []))
 const cashCurrency = ref('CNY')
 const cashCurrencies = computed(() => cashTotals.value.currencies.map(c => c.currency))
-watch(cashCurrencies, currencies => { if (!currencies.includes(cashCurrency.value)) cashCurrency.value = currencies[0] ?? 'CNY' })
-const cashHeadline = computed(() => cashTotals.value.currencies.length ? cashTotals.value.currencies.map(c => cashMoney(c.recharge_paid + c.subscription_paid, c.currency)).join(' / ') : '暂无成功付款')
-const customers = ref<InstanceType<typeof OperationsCustomers>>()
+watch(cashCurrencies, currencies => { if (currencies.length && !currencies.includes(cashCurrency.value)) cashCurrency.value = currencies[0] })
+const cashHeadline = computed(() => cashTotals.value.currencies.length
+  ? cashTotals.value.currencies.map(bucket => cashMoney(bucket.recharge_paid + bucket.subscription_paid, bucket.currency))
+  : '暂无成功付款')
 const records = ref<InstanceType<typeof OperationsRecords>>()
 const lossOnly = ref(false)
 const columns = computed<{ key: NumericKey; label: string }[]>(() => [
@@ -180,10 +229,11 @@ function showDetails(key: Dimension) { selectDimension(key); openModal('dimensio
 async function usage(extra: { start_date?: string; end_date?: string; account_id?: number; model?: string; user_id?: number } = {}, title = '请求消耗明细') {
   openModal('usage'); await nextTick(); void records.value?.open({ mode: 'usage', title, ...extra })
 }
-async function orders(day?: string, lastDay?: string) {
-  paymentRange.value = { start: day, end: lastDay ?? day }
+async function orders(day?: string, lastDay?: string, currency?: string) {
+  paymentRange.value = { start: day, end: lastDay ?? day, currency }
   openModal('orders'); await nextTick()
-  void records.value?.open({ mode: 'orders', title: day ? `${day}${lastDay && lastDay !== day ? ' 至 ' + lastDay : ''} · 成功付款订单` : '期间成功付款订单', ...(day ? { start_date: day, end_date: lastDay ?? day } : {}) })
+  const period = day ? `${day}${lastDay && lastDay !== day ? ' 至 ' + lastDay : ''} · ` : '期间'
+  void records.value?.open({ mode: 'orders', title: `${period}${currency ? currency + ' ' : ''}成功付款订单`, currency, ...(day ? { start_date: day, end_date: lastDay ?? day } : {}) })
 }
 function drill(row: FinanceRow) {
   if (row.dimension === 'upstream') { selectDimension('account'); upstreamFilter.value = row.key; openModal('dimensions') }
@@ -194,7 +244,7 @@ const metrics = computed(() => {
   if (!report.value) return []
   const s = report.value.summary
   return [
-    { label: '期间实际付款', icon: 'creditCard' as const, value: cashHeadline.value, hint: '充值 + 订阅 · 点击拆分付款与到账', color: '', action: () => orders() },
+    { label: '期间实际付款', icon: 'creditCard' as const, value: cashHeadline.value, hint: '按订单创建日 · 查看付款与到账', color: '', action: () => orders() },
     { label: '当前用户余额', icon: 'users' as const, value: money(report.value.current_balance), hint: '当前存量 · 含赠送', color: '', action: () => openModal('balance') },
     { label: '用户消耗', icon: 'chartBar' as const, value: money(s.consumption), hint: '期间实际计费额', color: 'text-sky-600', action: () => usage() },
     { label: '上游汇总成本', icon: 'server' as const, value: money(s.cost), hint: '账号统计价 × 账号倍率', color: 'text-amber-600', action: () => showDetails('upstream') },
@@ -229,7 +279,19 @@ const trendData = computed(() => ({ labels: periods.value.map(r => r.label), dat
   { label: '计费毛利', data: periods.value.map(r => r.profit), borderColor: '#10b981', backgroundColor: '#10b981', pointRadius: 2, tension: 0.25 }
 ] }))
 const upstreamData = computed(() => ({ labels: upstreams.value.map(r => r.label), datasets: [{ label: '上游成本', data: upstreams.value.map(r => r.cost), backgroundColor: '#818cf8', borderRadius: 5, maxBarThickness: 36 }] }))
-const cashPeriods = computed(() => periods.value.map(period => paymentTotals(report.value?.payments ?? [], period.key, period.endKey).currencies.find(c => c.currency === cashCurrency.value)))
+const singleDay = computed(() => report.value?.start_date === report.value?.end_date)
+const topModels = computed(() => (report.value?.rows ?? []).filter(row => row.dimension === 'model').sort((left, right) => right.consumption - left.consumption).slice(0, 5))
+const amountComparison = computed(() => {
+  const summary = report.value?.summary
+  if (!summary) return []
+  const largest = Math.max(summary.consumption, summary.cost, Math.abs(summary.profit)) || 1
+  return [
+    { label: '用户消耗', value: summary.consumption, color: '#6366f1' },
+    { label: '上游成本', value: summary.cost, color: '#f59e0b' },
+    { label: summary.profit < 0 ? '计费亏损' : '计费毛利', value: summary.profit, color: summary.profit < 0 ? '#e11d48' : '#10b981' }
+  ].map(item => ({ ...item, width: `${Math.abs(item.value) / largest * 100}%` }))
+})
+const cashPeriods = computed(() => periods.value.map(period => paymentTotals(report.value?.payments ?? [], period.key, period.endKey, cashCurrency.value).currencies[0]))
 const rechargeData = computed(() => ({ labels: periods.value.map(r => r.label), datasets: [
   { label: '充值付款', data: cashPeriods.value.map(r => r?.recharge_paid ?? 0), backgroundColor: '#6366f1', borderRadius: 3, maxBarThickness: 32 },
   { label: '订阅付款', data: cashPeriods.value.map(r => r?.subscription_paid ?? 0), backgroundColor: '#2dd4bf', borderRadius: 3, maxBarThickness: 32 }
@@ -238,7 +300,7 @@ const marginData = computed(() => ({ labels: periods.value.map(r => r.label), da
 const lineOptions: ChartOptions<'line'> = { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 7, padding: 20 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 9 } }, y: { title: { display: true, text: 'USD 计费额度' }, grid: { color: '#94a3b81a' } } }, onClick: (_event, elements) => { const row = periods.value[elements[0]?.index ?? -1]; if (row) usage({ start_date: row.key, end_date: row.endKey }, `${row.label} · 请求消耗明细`) } }
 const marginOptions: ChartOptions<'line'> = { ...lineOptions, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 9 } }, y: { title: { display: true, text: '%' }, grid: { color: '#94a3b81a' } } } }
 const barOptions: ChartOptions<'bar'> = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false }, ticks: { maxRotation: 35 } }, y: { beginAtZero: true, grid: { color: '#94a3b81a' }, title: { display: true, text: 'USD' } } }, onClick: (_event, elements) => { const row = upstreams.value[elements[0]?.index ?? -1]; if (row) drill(row) } }
-const rechargeOptions = computed<ChartOptions<'bar'>>(() => ({ ...barOptions, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 7, padding: 20 } } }, scales: { x: { stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 9 } }, y: { stacked: true, beginAtZero: true, grid: { color: '#94a3b81a' }, title: { display: true, text: cashCurrency.value } } }, onClick: (_event, elements) => { const row = periods.value[elements[0]?.index ?? -1]; if (row) orders(row.key, row.endKey) } } ))
+const rechargeOptions = computed<ChartOptions<'bar'>>(() => ({ ...barOptions, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 7, padding: 20 } } }, scales: { x: { stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 9 } }, y: { stacked: true, beginAtZero: true, grid: { color: '#94a3b81a' }, title: { display: true, text: cashCurrency.value } } }, onClick: (_event, elements) => { const row = periods.value[elements[0]?.index ?? -1]; if (row) orders(row.key, row.endKey, cashCurrency.value) } } ))
 const rankingMetric = ref<'cost' | 'consumption' | 'profit' | 'requests'>('cost')
 const rankingLabels = { cost: '上游成本', consumption: '用户消耗', profit: '计费毛利', requests: '请求数' }
 const rankedRows = computed(() => [...filteredRows.value].sort((a, b) => b[rankingMetric.value] - a[rankingMetric.value] || a.key.localeCompare(b.key)).slice(0, 12))
@@ -261,17 +323,14 @@ const insights = computed(() => {
   ]
 })
 function exportRows() {
-  const cell = (value: unknown) => '"' + String(value ?? '').replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""') + '"'
+  const cell = (value: unknown) => typeof value === 'number' ? String(value) : '"' + String(value ?? '').replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""') + '"'
   const values = [['名称', '上游', ...columns.value.map(c => c.label)], ...filteredRows.value.map(r => [r.label, r.upstream, ...columns.value.map(c => r[c.key])])]
   const url = URL.createObjectURL(new Blob(['\uFEFF' + values.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' }))
   const a = document.createElement('a'); a.href = url; a.download = `operations-${dimension.value}-${report.value!.start_date}-${report.value!.end_date}.csv`; a.click(); URL.revokeObjectURL(url)
 }
-if (typeof route.query.preset === 'string') activePreset.value = Object.keys(presetKeys).find(key => presetKeys[key] === route.query.preset) || '今天'
-if (typeof route.query.start_date === 'string' && typeof route.query.end_date === 'string') {
-  start.value = route.query.start_date; end.value = route.query.end_date; activePreset.value = ''
-}
-onMounted(() => { void load(); document.addEventListener('keydown', trapModalFocus) })
-onBeforeUnmount(() => { controller?.abort(); document.removeEventListener('keydown', trapModalFocus) })
+watch(report, () => { closeModal(); page.value = 1; upstreamFilter.value = '' })
+onMounted(() => document.addEventListener('keydown', trapModalFocus))
+onBeforeUnmount(() => document.removeEventListener('keydown', trapModalFocus))
 </script>
 
 <style scoped>
@@ -286,20 +345,24 @@ onBeforeUnmount(() => { controller?.abort(); document.removeEventListener('keydo
 .inventory-card p { font-size:12px; line-height:1.8; color:#64748b; }
 .finance-filter { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; }
 .filter-actions { display:flex; gap:8px; flex-shrink:0; }
-.finance-hero { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:20px; padding:12px 0 8px; }
-.hero-icon { display:grid; place-items:center; width:52px; height:52px; border-radius:16px; color:#6366f1; background:linear-gradient(140deg,#e0e7ff,#eef2ff); }
+.finance-hero { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; }
+.finance-tools { display:flex; flex-wrap:wrap; gap:8px; }
+.hero-icon { display:grid; place-items:center; width:48px; height:48px; flex-shrink:0; border-radius:14px; color:#6366f1; background:#6366f114; }
+.empty-chart { display:grid; place-items:center; min-height:140px; color:#64748b; font-size:13px; }
 .finance-panel { padding:22px; border:1px solid var(--panel-border); background:var(--panel-bg); border-radius:16px; box-shadow:0 2px 5px #0f172a03; }
 .section-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
-.section-heading > div:first-child { display:flex; align-items:center; gap:12px; }
+.section-heading > div:first-child { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .section-heading h2 { font-size:15px; font-weight:650; }
 .section-index { font-size:10px; font-weight:700; letter-spacing:1px; color:#818cf8; }
-.metric-card { padding:18px 20px; text-align:left; border:1px solid var(--panel-border); border-radius:14px; background:var(--panel-bg); transition:border-color .15s,box-shadow .15s; }
+.metric-card { display:flex; flex-direction:column; min-width:0; padding:16px 18px; text-align:left; border:1px solid var(--panel-border); border-radius:14px; background:var(--panel-bg); transition:border-color .15s,box-shadow .15s; }
+.metric-card strong, .insight-item { overflow-wrap:anywhere; }
+.metric-card > span:last-child { margin-top:auto; }
 .metric-card:hover { border-color:#a5b4fc; box-shadow:0 5px 18px #6366f110; }
 .metric-featured { border-color:#a5b4fc; background:linear-gradient(125deg,#eef2ff,var(--panel-bg)); }
 :global(.dark .finance .metric-featured) { background:linear-gradient(125deg,#252b50,var(--panel-bg)); border-color:#4f46e5; }
 .metric-icon { padding:7px; color:#818cf8; background:#818cf80d; border-radius:9px; }
 .insight-strip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--panel-border); border-radius:14px; background:var(--panel-bg); overflow:hidden; }
-.insight-item { text-align:left; padding:17px 22px; }
+.insight-item { text-align:left; padding:16px 18px; min-width:0; }
 .insight-item + .insight-item { border-left:1px solid var(--panel-border); }
 .insight-item:hover { background:#818cf808; }
 .chart-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:20px; }
@@ -307,16 +370,27 @@ onBeforeUnmount(() => { controller?.abort(); document.removeEventListener('keydo
 .chart-heading p { margin-top:6px; font-size:11px; color:#6b7280; line-height:1.6; }
 .unit-badge { flex-shrink:0; font-size:10px; padding:3px 8px; border:1px solid var(--panel-border); border-radius:6px; color:#6b7280; }
 .date-presets, .dimension-tabs { display:flex; flex-wrap:wrap; gap:3px; background:#94a3b80d; padding:4px; border-radius:10px; }
-.date-presets button, .dimension-tabs button { padding:7px 12px; font-size:12px; border-radius:7px; color:#6b7280; }
+.date-presets button, .dimension-tabs button { padding:7px 12px; font-size:12px; border-radius:7px; color:#526175; }
 .date-presets button.selected, .dimension-tabs button.selected { background:var(--panel-bg); color:#6366f1; box-shadow:0 1px 4px #0f172a12; font-weight:600; }
 .finance :deep(button:focus-visible) { outline:2px solid #818cf8; outline-offset:3px; }
-@media(max-width:767px) { .analysis-entry { display:flex; align-items:center; gap:10px; border:1px solid var(--panel-border); border-radius:12px; padding:16px; font-size:13px; text-align:left; transition:background .15s; }
-.analysis-entry:hover { background:#6366f10c; color:#6366f1; }
-.inventory-card { padding:20px; border:1px solid var(--panel-border); border-radius:14px; background:var(--panel-bg); }
-.inventory-card > span { font-size:12px; color:#64748b; }
-.inventory-card strong { display:block; margin:12px 0; font-size:24px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-:global(.dark .inventory-card > span), :global(.dark .inventory-card p) { color:#94a3b8; }
-.inventory-card p { font-size:12px; line-height:1.8; color:#64748b; }
-.finance-filter { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .finance-filter > div:first-child, .filter-actions { grid-column:1 / -1; } .finance-filter > label { min-width:0; } .finance-filter .input { min-width:0; width:100%; } .filter-actions .btn-primary { flex:1; } .finance-panel { padding:16px; } .insight-strip { grid-template-columns:repeat(2,minmax(0,1fr)); } .insight-item:nth-child(3) { border-left:0; } .insight-item:nth-child(n+3) { border-top:1px solid var(--panel-border); } .insight-item { padding:15px; } }
+:global(.dark .finance .date-presets button), :global(.dark .finance .dimension-tabs button), :global(.dark .finance .empty-chart), :global(.dark .finance .chart-heading p), :global(.dark .finance .unit-badge), :global(.dark .finance .text-gray-500) { color:#a1aec2; }
+:global(.dark .finance .date-presets button.selected), :global(.dark .finance .dimension-tabs button.selected) { color:#c7d2fe; background:#313755; }
+@media(max-width:767px) {
+  .finance-filter { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .finance-filter > div:first-child, .filter-actions { grid-column:1 / -1; }
+  .finance-filter > label { min-width:0; }
+  .finance-filter .input { min-width:0; width:100%; padding-inline:6px; }
+  .finance-filter .date-presets button { padding-inline:6px; flex:auto; }
+  .finance-filter > div:first-child { width:100%; }
+  .filter-actions .btn-primary, .finance-tools .btn { flex:1; }
+  .finance-tools { width:100%; }
+  .finance-tools .btn { padding-inline:8px; white-space:nowrap; }
+  .finance-panel { padding:14px; }
+  .insight-strip { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .insight-item:nth-child(3) { border-left:0; }
+  .insight-item:nth-child(n+3) { border-top:1px solid var(--panel-border); }
+  .insight-item { padding:12px; }
+  .analysis-entry { padding:12px 10px; gap:6px; }
+}
 @media(prefers-reduced-motion:reduce) { .metric-card { transition:none; } }
 </style>

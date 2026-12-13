@@ -1,12 +1,66 @@
 package admin
 
 import (
-	"github.com/gin-gonic/gin"
-	"github.com/stretchr/testify/require"
+	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
+
+type operationsRecordCapture struct {
+	service.OperationsRepository
+	usage  service.OperationsUsageFilter
+	orders service.OperationsOrderFilter
+}
+
+func (repo *operationsRecordCapture) ListOperationsUsage(_ context.Context, filter service.OperationsUsageFilter) ([]service.OperationsUsageRecord, int64, error) {
+	repo.usage = filter
+	return []service.OperationsUsageRecord{}, 0, nil
+}
+
+func (repo *operationsRecordCapture) ListOperationsOrders(_ context.Context, filter service.OperationsOrderFilter) ([]service.OperationsOrderRecord, int64, error) {
+	repo.orders = filter
+	return []service.OperationsOrderRecord{}, 0, nil
+}
+
+func TestOperationsRecordFilters(test *testing.T) {
+	repo := &operationsRecordCapture{}
+	handler := NewOperationsHandler(service.NewOperationsService(repo), nil, nil)
+	router := gin.New()
+	router.GET("/usage", handler.ListOperationsUsage)
+	router.GET("/orders", handler.ListOperationsOrders)
+	dates := "?start_date=2024-02-29&end_date=2024-02-29&timezone=America/New_York"
+	for _, sample := range []struct {
+		path string
+		code int
+	}{
+		{"/usage" + dates + "&model=billed&user_id=2&account_id=3&page=2", http.StatusOK},
+		{"/orders" + dates + "&currency=usd&page_size=200", http.StatusOK},
+		{"/usage" + dates + "&account_id=0", http.StatusBadRequest},
+		{"/usage" + dates + "&user_id=abc", http.StatusBadRequest},
+		{"/orders" + dates + "&currency=US", http.StatusBadRequest},
+		{"/orders?start_date=2024-01-01&end_date=2024-04-30", http.StatusBadRequest},
+	} {
+		result := httptest.NewRecorder()
+		router.ServeHTTP(result, httptest.NewRequest(http.MethodGet, sample.path, nil))
+		require.Equal(test, sample.code, result.Code, sample.path)
+	}
+	require.Equal(test, int64(2), repo.usage.UserID)
+	require.Equal(test, int64(3), repo.usage.AccountID)
+	require.NotNil(test, repo.usage.Model)
+	require.Equal(test, "billed", *repo.usage.Model)
+	require.Equal(test, 20, repo.usage.Pagination.Offset())
+	require.Equal(test, 100, repo.orders.Pagination.Limit())
+	require.Equal(test, "USD", repo.orders.Currency)
+	require.Equal(test, repo.orders.Start, repo.usage.Start)
+	require.Equal(test, operationsReportingLocation().String(), repo.orders.Start.Location().String())
+	require.Equal(test, "2024-03-01", repo.orders.End.Format(time.DateOnly))
+}
 
 func TestOperationsReportingRangeIgnoresBrowserTimezone(t *testing.T) {
 	now := time.Date(2026, 9, 14, 18, 0, 0, 0, time.UTC)
@@ -36,6 +90,10 @@ func TestOperationsReportingCustomRangeAndPresets(t *testing.T) {
 		{"start_date=2026-09-02&end_date=2026-09-01", false, 0},
 		{"start_date=2026-01-01&end_date=2026-09-01", false, 0},
 		{"start_date=2026-09-01", false, 0}, {"preset=bad", false, 0},
+		{"start_date=&end_date=", false, 0}, {"preset=today&end_date=2026-09-01", false, 0},
+		{"start_date=2026-01-01&end_date=2026-03-31", true, 90},
+		{"start_date=2026-01-01&end_date=2026-04-01", false, 0},
+		{"start_date=2026-09-01&end_date=2026-09-17", false, 0},
 	} {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("GET", "/?"+test.query, nil)

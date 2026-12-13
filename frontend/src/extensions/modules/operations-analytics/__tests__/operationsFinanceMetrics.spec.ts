@@ -22,5 +22,12 @@ describe('finance cash and credit units', () => {
     expect(cashMoney(70, 'CNY')).toBe('¥70.00 元')
     expect(cashMoney(5, 'USD')).toBe('USD 5.00')
     expect(cashMoney(8, 'EUR')).toBe('EUR 8.00')
+    expect(cashMoney(123, 'JPY')).toBe('JPY 123')
+    expect(cashMoney(8.125, 'KWD')).toBe('KWD 8.125')
+  })
+  it('filters paid amounts and USD credits by the same order currency', () => {
+    expect(paymentTotals(payments, undefined, undefined, 'USD')).toEqual({
+      currencies: [{ currency: 'USD', recharge_paid: 5, subscription_paid: 0 }], credited: 8, pending: 0
+    })
   })
 })

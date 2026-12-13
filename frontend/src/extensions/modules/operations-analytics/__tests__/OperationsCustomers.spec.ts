@@ -9,6 +9,17 @@ const data = { summary, total: 24, items: [], as_of: '2026-09-14T00:00:00Z', chu
 const create = () => mount(OperationsCustomers, { props: { startDate: '2026-09-01', endDate: '2026-09-13', timezone: 'Asia/Shanghai' }, global: { stubs: { RouterLink: true } } })
 describe('Operations customer drilldown', () => {
   beforeEach(() => { vi.clearAllMocks(); Element.prototype.scrollIntoView = vi.fn(); getCustomers.mockResolvedValue(structuredClone(data)) })
+  it('fetches only the requested initial segment and recovers a vanished last page', async () => {
+    const wrapper = mount(OperationsCustomers, { props: { startDate: '2026-09-01', endDate: '2026-09-13', timezone: 'Asia/Shanghai', initialSegment: 'balance' } })
+    await flushPromises()
+    expect(getCustomers).toHaveBeenCalledTimes(1)
+    expect(getCustomers.mock.lastCall?.[0].segment).toBe('balance')
+    getCustomers.mockResolvedValue({ ...data, total: 10 })
+    await wrapper.get('[aria-label="下一页用户"]').trigger('click'); await flushPromises()
+    expect(getCustomers.mock.calls.map(([params]) => params.page)).toEqual([1, 2, 1])
+    expect(wrapper.text()).toContain('1 / 1')
+    wrapper.unmount()
+  })
   it('opens repeat and balance segments in-place with the selected reporting period', async () => {
     const wrapper = create(); await flushPromises()
     expect(wrapper.text()).toContain('40.00%')

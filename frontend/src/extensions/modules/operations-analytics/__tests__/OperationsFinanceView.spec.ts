@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n, type MessageContext } from 'vue-i18n'
 import type { ChartConfiguration } from 'chart.js'
@@ -14,7 +15,8 @@ const { getReport, getHistory, createChart, push, replace, openRecords } = vi.ho
 vi.mock('@/extensions/modules/operations-analytics/api', () => ({ getOperationsFinance: getReport, getOperationsBalanceHistory: getHistory }))
 vi.mock('chart.js/auto', () => ({ Chart: createChart }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({ default: { props: ['show', 'title'], emits: ['close'], template: '<div v-if="show" role="dialog"><h2>{{ title }}</h2><button aria-label="关闭弹窗" @click="$emit(\'close\')">关闭</button><slot /></div>' } }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push, replace }), useRoute: () => ({ query: {} }) }))
+const route = reactive<{ query: Record<string, string> }>({ query: {} })
+vi.mock('vue-router', () => ({ useRouter: () => ({ push, replace }), useRoute: () => route }))
 vi.mock('vue-chartjs', () => ({ Line: { name: 'Line', props: ['data', 'options'], template: '<canvas />' }, Bar: { name: 'Bar', props: ['data', 'options'], template: '<canvas />' } }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 vi.mock('../components/OperationsCustomers.vue', () => ({ default: { template: '<section />', methods: { open() {} } } }))
@@ -41,7 +43,98 @@ const create = (locale = 'zh') => mount(OperationsFinanceView, { global: {
   stubs: { RouterLink: { template: '<a><slot /></a>' } }
 } })
 describe('Operations finance', () => {
-  beforeEach(() => { vi.clearAllMocks(); Element.prototype.scrollIntoView = vi.fn(); getReport.mockResolvedValue(structuredClone(data)); getHistory.mockReset().mockResolvedValue(structuredClone(history)) })
+  beforeEach(() => { route.query = {}; vi.clearAllMocks(); Element.prototype.scrollIntoView = vi.fn(); getReport.mockResolvedValue(structuredClone(data)); getHistory.mockReset().mockResolvedValue(structuredClone(history)) })
+  it('keeps only the latest preset response and never writes a stale URL', async () => {
+    let finishFirst!: (value: unknown) => void
+    getReport.mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve }))
+    const wrapper = create()
+    const signal = getReport.mock.calls[0][1] as AbortSignal
+    await wrapper.findAll('button').find(button => button.text() === '近7天')!.trigger('click')
+    await flushPromises()
+    expect(signal.aborted).toBe(true)
+    finishFirst({ ...data, start_date: '2026-01-01' }); await flushPromises()
+    expect(wrapper.findAll('input[type="date"]')[0].element.value).toBe(data.start_date)
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(replace).toHaveBeenCalledWith({ query: { preset: '7d' } })
+    wrapper.unmount()
+  })
+  it('applies route changes once and preserves other parameters', async () => {
+    route.query = { preset: '30d', source: 'toolbar' }
+    replace.mockImplementationOnce(({ query }) => { route.query = query })
+    const wrapper = create(); await flushPromises()
+    expect(getReport).toHaveBeenCalledTimes(1)
+    expect(replace).toHaveBeenLastCalledWith({ query: { preset: '30d', source: 'toolbar' } })
+    route.query = { start_date: data.start_date, end_date: data.end_date }
+    await flushPromises()
+    expect(getReport.mock.lastCall?.[0]).toEqual(route.query)
+    expect(getReport).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+  it('rejects an invalid calendar date from a saved link without silently loading today', async () => {
+    route.query = { start_date: '2026-02-29', end_date: '2026-03-02' }
+    const wrapper = create(); await flushPromises()
+    expect(getReport).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alert"]').text()).toContain('有效日期')
+    wrapper.unmount()
+  })
+  it('offers retry instead of rendering an invalid trend date', async () => {
+    getReport.mockResolvedValueOnce({ ...data, rows: [{ ...row, dimension: 'day', key: '2026-09-1' }] })
+    const wrapper = create(); await flushPromises()
+    expect(wrapper.find('canvas').exists()).toBe(false)
+    await wrapper.get('[role="alert"] button').trigger('click'); await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('canvas').exists()).toBe(true)
+    wrapper.unmount()
+  })
+  it('identifies unapplied edits and retains a labelled snapshot only for a failed refresh', async () => {
+    const wrapper = create(); await flushPromises()
+    getReport.mockRejectedValueOnce(new Error('offline'))
+    await wrapper.get('[aria-label="刷新数据"]').trigger('click'); await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('上次成功')
+    expect(wrapper.findAll('.metric-card')).toHaveLength(8)
+    await wrapper.get('[role="alert"] button').trigger('click'); await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    await wrapper.get('input[type="date"]').setValue('2026-09-03')
+    expect(wrapper.text()).toContain('日期尚未应用')
+    getReport.mockRejectedValueOnce(new Error('offline'))
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.find('.metric-card').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).not.toContain('上次成功')
+    wrapper.unmount()
+  })
+  it('keeps the chart currency for both the breakdown and paginated orders', async () => {
+    const wrapper = create(); await flushPromises()
+    await wrapper.get('[aria-label="付款币种"]').setValue('USD')
+    const chart = wrapper.findAllComponents({ name: 'Bar' }).find(component => component.props('data').datasets[0].label === '充值付款')!
+    chart.props('options').onClick({}, [{ index: 0 }]); await flushPromises()
+    expect(openRecords).toHaveBeenCalledWith(expect.objectContaining({ mode: 'orders', start_date: '2026-09-01', end_date: '2026-09-01', currency: 'USD' }))
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.text()).toContain('USD 4.00')
+    expect(dialog.text()).toContain('$5.00')
+    expect(dialog.text()).not.toContain('CNY')
+    expect(dialog.text()).not.toContain('$50.00')
+    wrapper.unmount()
+  })
+  it('shows a single-day breakdown and lets the operator open the selected currency', async () => {
+    getReport.mockResolvedValue({ ...data, end_date: data.start_date, rows: [...data.rows, { ...row, dimension: 'model', label: 'model-a', key: 'model-a' }] })
+    const wrapper = create(); await flushPromises()
+    expect(wrapper.findComponent({ name: 'Line' }).exists()).toBe(false)
+    expect(wrapper.text()).toContain('计费亏损')
+    expect(wrapper.text()).toContain('model-a')
+    await wrapper.get('[aria-label="付款币种"]').setValue('USD')
+    await wrapper.findAll('button').find(button => button.text().includes('付款合计'))!.trigger('click'); await flushPromises()
+    expect(openRecords).toHaveBeenCalledWith(expect.objectContaining({ currency: 'USD', start_date: data.start_date, end_date: data.start_date }))
+    wrapper.unmount()
+  })
+  it('does not show a zero trend or a fictitious currency when there is no activity', async () => {
+    getReport.mockResolvedValue({ ...data, rows: [], summary: { ...row, margin: null, requests: 0, cost: 0, consumption: 0, paid_orders: 0 }, payments: [] })
+    const wrapper = create(); await flushPromises()
+    expect(wrapper.find('canvas').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="付款币种"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('暂无请求记录')
+    expect(wrapper.text()).toContain('无法计算毛利率')
+    wrapper.unmount()
+  })
   it('uses the server date despite a changed local clock', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2040-01-01T00:00:00Z'))

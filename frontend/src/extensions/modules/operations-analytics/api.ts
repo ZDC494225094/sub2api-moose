@@ -1,4 +1,5 @@
 import { apiClient } from '@/api/client'
+import type { PaginatedResponse } from '@/types'
 
 export interface FinanceRow {
   dimension: 'day' | 'upstream' | 'account' | 'model'
@@ -47,6 +48,51 @@ export interface FinanceReport {
 
 export async function getOperationsFinance(params: { start_date?: string; end_date?: string; preset?: string }, signal?: AbortSignal) {
   const { data } = await apiClient.get<FinanceReport>('/admin/dashboard/operations-finance', { params, signal })
+  return data
+}
+
+interface RecordPage {
+  start_date: string
+  end_date: string
+  page: number
+  page_size: number
+}
+
+export interface OperationsUsageRecord {
+  id: number
+  request_id: string
+  created_at: string
+  user_id: number
+  email: string
+  account_id: number
+  account_name: string
+  model: string
+  consumption: number
+  cost: number
+  duration_ms: number | null
+}
+
+export interface OperationsOrderRecord {
+  id: number
+  user_id: number
+  out_trade_no: string
+  order_type: 'balance' | 'subscription'
+  payment_type: string
+  currency: string
+  pay_amount: number
+  amount: number
+  status: 'PAID' | 'RECHARGING' | 'COMPLETED'
+  created_at: string
+  paid_at: string | null
+}
+
+export async function getOperationsUsage(params: RecordPage & { account_id?: number; user_id?: number; model?: string }, signal: AbortSignal) {
+  const { data } = await apiClient.get<PaginatedResponse<OperationsUsageRecord>>('/admin/operations/usage', { params, signal })
+  return data
+}
+
+export async function getOperationsOrders(params: RecordPage & { currency?: string }, signal: AbortSignal) {
+  const { data } = await apiClient.get<PaginatedResponse<OperationsOrderRecord>>('/admin/operations/orders', { params, signal })
   return data
 }
 

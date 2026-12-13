@@ -19,11 +19,6 @@ func (h *OperationsHandler) GetOperationsFinance(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	// Unlike the legacy funnel, never silently truncate a requested finance period.
-	if requested := c.Query("start_date"); requested != "" && requested != start.Format("2006-01-02") {
-		response.BadRequest(c, "Date range must not exceed 90 days")
-		return
-	}
 	result, err := h.operationsService.GetOperationsFinance(c.Request.Context(), start, end)
 	if err != nil {
 		slog.Error("operations_finance_failed", "error", err)
@@ -37,10 +32,6 @@ func (h *OperationsHandler) GetOperationsCustomers(c *gin.Context) {
 	start, end, err := parseOperationsReportingRange(c, timezone.Now())
 	if err != nil {
 		response.BadRequest(c, err.Error())
-		return
-	}
-	if requested := c.Query("start_date"); requested != "" && requested != start.Format("2006-01-02") {
-		response.BadRequest(c, "Date range must not exceed 90 days")
 		return
 	}
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -86,6 +77,11 @@ func parseOperationsReportingRange(c *gin.Context, now time.Time) (time.Time, ti
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	start, end := today, today.AddDate(0, 0, 1)
 	preset := c.Query("preset")
+	params := c.Request.URL.Query()
+	custom := params.Has("start_date") || params.Has("end_date")
+	if custom && preset != "" {
+		return time.Time{}, time.Time{}, fmt.Errorf("choose a preset or a date range")
+	}
 	switch preset {
 	case "today":
 	case "yesterday":
@@ -97,14 +93,14 @@ func parseOperationsReportingRange(c *gin.Context, now time.Time) (time.Time, ti
 	case "month":
 		start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
 	case "":
-		if c.Query("start_date") != "" || c.Query("end_date") != "" {
+		if custom {
 			var err error
 			start, err = time.ParseInLocation("2006-01-02", c.Query("start_date"), loc)
-			if err != nil {
+			if err != nil || start.Year() < 1 {
 				return time.Time{}, time.Time{}, fmt.Errorf("invalid start_date")
 			}
 			end, err = time.ParseInLocation("2006-01-02", c.Query("end_date"), loc)
-			if err != nil {
+			if err != nil || end.After(today) {
 				return time.Time{}, time.Time{}, fmt.Errorf("invalid end_date")
 			}
 			end = end.AddDate(0, 0, 1)

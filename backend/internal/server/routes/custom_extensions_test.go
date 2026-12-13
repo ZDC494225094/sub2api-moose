@@ -120,6 +120,8 @@ func TestCustomRouteRegistrarsEnforceGatesAfterHostMiddleware(t *testing.T) {
 		{"GET", "/api/v1/admin/dashboard/operations-funnel"},
 		{"GET", "/api/v1/admin/dashboard/operations-finance"},
 		{"GET", "/api/v1/admin/operations/balance/history"},
+		{"GET", "/api/v1/admin/operations/usage"},
+		{"GET", "/api/v1/admin/operations/orders"},
 		{"GET", "/api/v1/admin/dashboard/operations-customers"},
 		{"GET", "/api/v1/admin/dashboard/operations-users"},
 		{"GET", "/api/v1/admin/dashboard/operations-marketing-recipients"},

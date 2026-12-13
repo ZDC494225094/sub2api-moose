@@ -98,7 +98,9 @@ func (s *OperationsService) GetOperationsFinance(ctx context.Context, start, end
 	}
 	result.StartDate = start.Format("2006-01-02")
 	result.EndDate = end.AddDate(0, 0, -1).Format("2006-01-02")
-	result.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
+	if result.GeneratedAt == "" {
+		result.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
+	}
 	result.Timezone = start.Location().String()
 	for i := range result.Rows {
 		row := &result.Rows[i]

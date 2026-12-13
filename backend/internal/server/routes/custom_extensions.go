@@ -67,6 +67,8 @@ func registerCustomOperationsRoutes(admin *gin.RouterGroup, h *handler.Handlers,
 	}
 	operations := admin.Group("/operations", extensions.Require("operations-analytics"))
 	operations.GET("/balance/history", h.Extensions.Operations.GetOperationsBalanceHistory)
+	operations.GET("/usage", h.Extensions.Operations.ListOperationsUsage)
+	operations.GET("/orders", h.Extensions.Operations.ListOperationsOrders)
 }
 
 func registerCustomDashboardRoutes(dashboard *gin.RouterGroup, h *handler.Handlers, extensions *customize.Manager) {

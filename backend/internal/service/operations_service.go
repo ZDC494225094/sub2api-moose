@@ -11,6 +11,8 @@ type OperationsRepository interface {
 	GetOperationsFunnel(context.Context, time.Time, time.Time) (*OperationsFunnelStats, error)
 	ListOperationsUserDetails(context.Context, OperationsUserDetailFilter) ([]OperationsUserDetail, int64, error)
 	GetOperationsFinance(context.Context, time.Time, time.Time) (*OperationsFinanceResponse, error)
+	ListOperationsUsage(context.Context, OperationsUsageFilter) ([]OperationsUsageRecord, int64, error)
+	ListOperationsOrders(context.Context, OperationsOrderFilter) ([]OperationsOrderRecord, int64, error)
 	GetOperationsCustomers(context.Context, OperationsCustomerFilter) (*OperationsCustomersResponse, error)
 }
 

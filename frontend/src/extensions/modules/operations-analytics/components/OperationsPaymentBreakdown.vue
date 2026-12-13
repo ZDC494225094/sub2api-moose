@@ -1,7 +1,7 @@
 <template>
   <section class="mb-5 space-y-4" aria-label="付款与到账构成">
     <div class="rounded-xl border border-indigo-100 bg-indigo-50/60 p-4 dark:border-indigo-900 dark:bg-indigo-950/30">
-      <p class="text-xs font-medium text-indigo-600 dark:text-indigo-300">实际付款 · 按原币种分别统计</p>
+      <p class="text-xs font-medium text-indigo-600 dark:text-indigo-300">实际付款 · {{ currency ? `仅 ${currency} 订单` : '按原币种分别统计' }}</p>
       <div v-for="item in totals.currencies" :key="item.currency" class="mt-3 grid gap-4 sm:grid-cols-3">
         <div><span class="text-xs text-gray-500">充值付款 · {{ item.currency }}</span><strong class="mt-1 block text-xl tabular-nums">{{ cashMoney(item.recharge_paid, item.currency) }}</strong></div>
         <div><span class="text-xs text-gray-500">订阅付款 · {{ item.currency }}</span><strong class="mt-1 block text-xl tabular-nums">{{ cashMoney(item.subscription_paid, item.currency) }}</strong></div>
@@ -20,7 +20,7 @@
 import { computed } from 'vue'
 import type { PaymentDay } from '@/extensions/modules/operations-analytics/api'
 import { cashMoney, paymentTotals } from '../operationsFinanceMetrics'
-const props = defineProps<{ payments: PaymentDay[]; start?: string; end?: string }>()
-const totals = computed(() => paymentTotals(props.payments, props.start, props.end))
+const props = defineProps<{ payments: PaymentDay[]; start?: string; end?: string; currency?: string }>()
+const totals = computed(() => paymentTotals(props.payments, props.start, props.end, props.currency))
 const credits = (n: number) => '$' + n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 </script>

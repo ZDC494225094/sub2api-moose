@@ -8,6 +8,11 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
+const operationsUsageCost = `COALESCE(ul.account_stats_cost, ul.total_cost) * COALESCE(ul.account_rate_multiplier, 1)`
+const operationsOrderTypes = `order_type IN ('balance','subscription')`
+const operationsPeriodOrders = `FROM payment_orders WHERE created_at >= $1 AND created_at < $2 AND ` + operationsOrderTypes
+const operationsPaidOrders = operationsPeriodOrders + ` AND status IN ($4,$5,$6)`
+
 // Keep success filtering inside each amount aggregate: total_orders and excluded_recharge
 // deliberately retain unsuccessful orders to explain the gap without inflating recharge.
 const operationsFinancePaymentsQuery = `
@@ -16,20 +21,21 @@ const operationsFinancePaymentsQuery = `
 	 COALESCE(SUM(amount) FILTER (WHERE order_type = 'subscription' AND status IN ($4,$5,$6)),0) AS subscription,
 	 COUNT(*) AS total_orders, COUNT(*) FILTER (WHERE status IN ($4,$5,$6)) AS paid_orders,
 	 COALESCE(SUM(amount) FILTER (WHERE order_type = 'balance' AND status NOT IN ($4,$5,$6)),0) AS excluded_recharge
-	 FROM payment_orders WHERE created_at >= $1 AND created_at < $2 AND order_type IN ('balance','subscription')
+	 ` + operationsPeriodOrders + `
 	 GROUP BY 1`
 
 // Currency normalization mirrors PaymentOrderCurrency, including legacy CNY fallback.
+const operationsOrderCurrency = `CASE WHEN upper(btrim(provider_snapshot->>'currency')) ~ '^[A-Z]{3}$'
+ THEN upper(btrim(provider_snapshot->>'currency')) ELSE 'CNY' END`
+
 const operationsFinanceCashQuery = `
  SELECT to_char(created_at AT TIME ZONE $3, 'YYYY-MM-DD') AS day,
- CASE WHEN upper(btrim(provider_snapshot->>'currency')) ~ '^[A-Z]{3}$'
- THEN upper(btrim(provider_snapshot->>'currency')) ELSE 'CNY' END AS currency,
+ ` + operationsOrderCurrency + ` AS currency,
  COALESCE(SUM(pay_amount) FILTER (WHERE order_type='balance'),0) AS recharge_paid,
  COALESCE(SUM(pay_amount) FILTER (WHERE order_type='subscription'),0) AS subscription_paid,
  COALESCE(SUM(amount) FILTER (WHERE order_type='balance' AND status=$6),0) AS credited,
  COALESCE(SUM(amount) FILTER (WHERE order_type='balance' AND status IN ($4,$5)),0) AS pending_credit
- FROM payment_orders WHERE created_at >= $1 AND created_at < $2
- AND order_type IN ('balance','subscription') AND status IN ($4,$5,$6)
+ ` + operationsPaidOrders + `
  GROUP BY 1,2`
 
 const operationsInventorySubscriptionsQuery = `
@@ -46,25 +52,24 @@ const operationsInventorySubscriptionsQuery = `
 func (r *operationsRepository) GetOperationsFinance(ctx context.Context, start, end time.Time) (*service.OperationsFinanceResponse, error) {
 	// One statement gives all dimensions and inventory the same database snapshot.
 	// Include zero-charge requests: they may still incur upstream costs.
-	const query = `WITH usage AS MATERIALIZED (
+	const query = `WITH usage AS (
 	 SELECT to_char(ul.created_at AT TIME ZONE $3, 'YYYY-MM-DD') AS day,
 	 ul.account_id::text AS account, COALESCE(a.name, 'Deleted account #' || ul.account_id::text) AS account_name,
 	 COALESCE(NULLIF(a.upstream_group, ''), '未分组') AS upstream,
 	 ul.model, ul.actual_cost AS consumption, ul.total_cost AS list_cost,
-	 COALESCE(ul.account_stats_cost, ul.total_cost) * COALESCE(ul.account_rate_multiplier, 1) AS cost
+	 ` + operationsUsageCost + ` AS cost
 	 FROM usage_logs ul LEFT JOIN accounts a ON a.id = ul.account_id
 	 WHERE ul.created_at >= $1 AND ul.created_at < $2
 	), dimensions AS (
-	 SELECT d.dimension, d.key, d.label, d.upstream,
-	 COUNT(*) AS requests, COALESCE(SUM(u.consumption),0) AS consumption,
-	 COALESCE(SUM(u.list_cost),0) AS list_cost, COALESCE(SUM(u.cost),0) AS cost
-	 FROM usage u CROSS JOIN LATERAL (VALUES
-	 ('day', u.day, u.day, ''),
-	 ('upstream', u.upstream, u.upstream, ''),
-	 ('account', u.account, u.account_name, u.upstream),
-	 ('model', u.model, u.model, '')
-	 ) d(dimension,key,label,upstream)
-	 GROUP BY d.dimension,d.key,d.label,d.upstream
+	 SELECT CASE WHEN GROUPING(day)=0 THEN 'day' WHEN GROUPING(account)=0 THEN 'account'
+	             WHEN GROUPING(upstream)=0 THEN 'upstream' ELSE 'model' END AS dimension,
+	 COALESCE(day,account,upstream,model) AS key,
+	 COALESCE(day,account_name,upstream,NULLIF(model,''),'未标记模型') AS label,
+	 CASE WHEN GROUPING(account)=0 THEN upstream ELSE '' END AS upstream,
+	 COUNT(*) AS requests, COALESCE(SUM(consumption),0) AS consumption,
+	 COALESCE(SUM(list_cost),0) AS list_cost, COALESCE(SUM(cost),0) AS cost
+	 FROM usage
+	 GROUP BY GROUPING SETS ((day),(upstream),(account,account_name,upstream),(model))
 	), payments AS (` + operationsFinancePaymentsQuery + `
 	), cash AS (` + operationsFinanceCashQuery + `
  ), inventory_subscriptions AS (` + operationsInventorySubscriptionsQuery + `
@@ -85,13 +90,13 @@ func (r *operationsRepository) GetOperationsFinance(ctx context.Context, start, 
 	 SELECT dimension,key,label,upstream,requests,consumption,list_cost,cost,0,0,0,0,0
 	 FROM dimensions WHERE dimension <> 'day'
 	)
-	SELECT result.*, (SELECT COALESCE(SUM(balance),0) FROM users WHERE deleted_at IS NULL),
+	SELECT result.*,
  CASE WHEN result.dimension='day' AND result.key=to_char($1::timestamptz AT TIME ZONE $3,'YYYY-MM-DD')
  THEN jsonb_build_object(
  'Payments',COALESCE((SELECT jsonb_agg(cash ORDER BY day,currency) FROM cash),'[]'::jsonb),
  'Subscriptions',COALESCE((SELECT jsonb_agg(data) FROM inventory_subscriptions),'[]'::jsonb),
- 'AsOf',now(),'FrozenBalance',(SELECT COALESCE(SUM(frozen_balance),0) FROM users WHERE deleted_at IS NULL))
- ELSE '{}'::jsonb END
+ 'AsOf',now(),'Balances',(SELECT jsonb_build_object('Current',COALESCE(SUM(balance),0),'Frozen',COALESCE(SUM(frozen_balance),0))
+ FROM users WHERE deleted_at IS NULL)) END
 	FROM result ORDER BY dimension,key`
 	rows, err := r.sql.QueryContext(ctx, query, start, end, start.Location().String(),
 		service.OrderStatusPaid, service.OrderStatusRecharging, service.OrderStatusCompleted)
@@ -104,28 +109,31 @@ func (r *operationsRepository) GetOperationsFinance(ctx context.Context, start, 
 		var row service.OperationsFinanceRow
 		var metadata []byte
 		if err := rows.Scan(&row.Dimension, &row.Key, &row.Label, &row.Upstream, &row.Requests,
-			&row.Consumption, &row.ListCost, &row.Cost, &row.Recharge, &row.Subscription, &row.TotalOrders, &row.PaidOrders, &row.ExcludedRecharge, &result.CurrentBalance, &metadata); err != nil {
+			&row.Consumption, &row.ListCost, &row.Cost, &row.Recharge, &row.Subscription, &row.TotalOrders, &row.PaidOrders, &row.ExcludedRecharge, &metadata); err != nil {
 			return nil, err
+		}
+		result.Rows = append(result.Rows, row)
+		if len(metadata) == 0 {
+			continue
 		}
 		var snapshot struct {
 			Payments      []service.OperationsPaymentDay
 			Subscriptions []service.UserSubscription
 			AsOf          time.Time
-			FrozenBalance float64
+			Balances      struct{ Current, Frozen float64 }
 		}
 		if err := json.Unmarshal(metadata, &snapshot); err != nil {
 			return nil, err
 		}
-		if !snapshot.AsOf.IsZero() {
-			result.Payments = snapshot.Payments
-			result.Inventory.FrozenBalance = snapshot.FrozenBalance
-			for _, sub := range snapshot.Subscriptions {
-				if sub.Group != nil {
-					result.Inventory.AddSubscription(sub, *sub.Group, snapshot.AsOf)
-				}
+		result.GeneratedAt = snapshot.AsOf.UTC().Format(time.RFC3339)
+		result.Payments = snapshot.Payments
+		result.CurrentBalance = snapshot.Balances.Current
+		result.Inventory.FrozenBalance = snapshot.Balances.Frozen
+		for _, sub := range snapshot.Subscriptions {
+			if sub.Group != nil {
+				result.Inventory.AddSubscription(sub, *sub.Group, snapshot.AsOf)
 			}
 		}
-		result.Rows = append(result.Rows, row)
 	}
 	return result, rows.Err()
 }

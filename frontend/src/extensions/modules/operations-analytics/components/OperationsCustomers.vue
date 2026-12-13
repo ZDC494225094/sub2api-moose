@@ -22,7 +22,7 @@
       </form>
       <button class="customers-refresh btn btn-secondary" title="刷新用户数据" aria-label="刷新用户数据" :disabled="loading" @click="load"><Icon name="refresh" size="sm" /></button>
     </div>
-    <p v-if="error" role="alert" class="py-4 text-sm text-red-600">{{ error }}</p>
+    <p v-if="error" role="alert" class="py-4 text-sm text-red-600">{{ error }} <button class="underline" @click="load">重试</button></p>
     <p v-else-if="loading" role="status" class="py-8 text-center text-sm text-gray-500">正在加载用户数据…</p>
     <template v-else-if="result">
       <div class="customers-table-scroll" tabindex="0" role="region" aria-label="用户经营明细">
@@ -39,7 +39,7 @@
         </table>
       </div>
       <div class="mt-3 flex items-center justify-end gap-3 text-xs text-gray-500"><span>共 {{ result.total }} 人 · {{ page }} / {{ totalPages }}</span><button class="btn btn-secondary" :disabled="page <= 1" aria-label="上一页用户" @click="changePage(-1)"><Icon name="chevronLeft" size="sm" /></button><button class="btn btn-secondary" :disabled="page >= totalPages" aria-label="下一页用户" @click="changePage(1)"><Icon name="chevronRight" size="sm" /></button></div>
-      <p class="mt-4 text-xs leading-6 text-gray-500">截至 {{ date(result.as_of) }}。回购用户：期间有付款且累计至少两次付款；回购率 = 回购用户 ÷ 期间付款用户。首购用户可能在同一期间再次购买。流失用户：前 {{ churnDays * 2 }} 至 {{ churnDays }} 天有使用，最近 {{ churnDays }} 天无使用；流失率分母为前一观察周期活跃用户。活跃使用排除无计费、无 Token 的失败占位请求。累计付款及最后活动截至统计时点，余额为当前存量。</p>
+      <p class="mt-4 text-xs leading-6 text-gray-500">截至 {{ date(result.as_of) }}。用户付款按支付时间统计，概览按订单创建时间统计，跨日付款可能归属不同日期。回购用户：期间有付款且累计至少两次付款；回购率 = 回购用户 ÷ 期间付款用户。首购用户可能在同一期间再次购买。流失用户：前 {{ churnDays * 2 }} 至 {{ churnDays }} 天有使用，最近 {{ churnDays }} 天无使用；流失率分母为前一观察周期活跃用户。活跃使用包含图片和视频，不含无费用且无实际用量的占位请求。余额为当前存量。搜索仅筛选列表，不改变上方全体用户指标。</p>
     </template>
   </section>
 </template>
@@ -50,9 +50,9 @@ import Icon from '@/components/icons/Icon.vue'
 import { getOperationsCustomers, type CustomersReport, type CustomerSegment } from '@/extensions/modules/operations-analytics/api'
 
 const emit = defineEmits<{ usage: [user: { id: number; email: string }] }>()
-const props = defineProps<{ startDate: string; endDate: string; timezone: string }>()
+const props = defineProps<{ startDate: string; endDate: string; timezone: string; initialSegment?: CustomerSegment }>()
 const result = ref<CustomersReport | null>(null)
-const segment = ref<CustomerSegment>('all'), churnDays = ref(30), page = ref(1)
+const segment = ref<CustomerSegment>(props.initialSegment ?? 'all'), churnDays = ref(30), page = ref(1)
 const searchInput = ref(''), search = ref(''), loading = ref(false), error = ref('')
 let controller: AbortController | undefined
 const segments: { key: CustomerSegment; label: string }[] = [
@@ -88,13 +88,22 @@ async function load() {
   loading.value = true; error.value = ''; result.value = null
   try {
     const data = await getOperationsCustomers({ start_date: props.startDate, end_date: props.endDate, timezone: props.timezone, segment: segment.value, churn_days: churnDays.value, page: page.value, search: search.value }, request.signal)
-    if (controller === request) result.value = data
+    if (request.signal.aborted) return
+    result.value = data
+    if (page.value > totalPages.value) {
+      page.value = totalPages.value
+      if (data.total) void load()
+    }
   } catch { if (!request.signal.aborted) error.value = '用户经营数据加载失败，请重试。' }
   finally { if (controller === request) loading.value = false }
 }
 function reload() { page.value = 1; void load() }
 function applySearch() { search.value = searchInput.value.trim(); reload() }
-function changePage(delta: number) { page.value += delta; void load() }
+function changePage(delta: number) {
+  if (loading.value || page.value + delta < 1 || page.value + delta > totalPages.value) return
+  page.value += delta
+  void load()
+}
 function open(value: CustomerSegment) { segment.value = value; search.value = ''; searchInput.value = ''; reload() }
 watch(() => [props.startDate, props.endDate, props.timezone], reload, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
