@@ -2002,12 +2002,27 @@ export interface UsageRunInfo {
   request_count: number
 }
 
+export interface AdminErrorDiagnostic {
+  log_id: number
+  gateway_status?: number
+  upstream_status?: number
+  attempt_count?: number
+  account_count?: number
+  evidence?: {
+    attempt?: number
+    account_id?: number
+    status?: number
+    message: string
+  }
+}
+
 export interface AdminUsageLog extends UsageLog {
   request_kind?: 'success' | 'error' | null
   status_code?: number | null
   error_message?: string | null
   error_phase?: string | null
   error_severity?: string | null
+  error_diagnostic?: AdminErrorDiagnostic
   upstream_model?: string | null
   upstream_reasoning_effort?: string | null
   upstream_response_model?: string | null

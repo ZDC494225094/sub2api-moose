@@ -190,6 +190,7 @@ type UsageLog struct {
 	FirstTokenMs       *int
 	StatusCode         *int
 	ErrorMessage       *string
+	ErrorDiagnostic    *OpsErrorDiagnostic
 	ErrorPhase         *string
 	ErrorSeverity      *string
 	UserAgent          *string

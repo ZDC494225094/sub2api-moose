@@ -76,6 +76,32 @@ describe('OpsErrorLogTable user/api-key/account columns', () => {
 })
 
 describe('OpsErrorLogTable column order', () => {
+  it('distinguishes provider image permission failures from local ones', async () => {
+    const message = 'Image generation is not enabled for this group'
+    const wrapper = mountTable({
+      id: 5, message: 'Upstream access forbidden, please contact administrator',
+      error_diagnostic: { log_id: 5, gateway_status: 502, upstream_status: 403, attempt_count: 4, account_count: 1,
+        evidence: { attempt: 4, account_id: 7728, status: 403, message } }
+    })
+    const summary = wrapper.get('[data-testid="admin-error-summary"]')
+    expect(summary.text()).toContain('admin.ops.errorDiagnostic.reason.imageUpstream')
+    expect(summary.text()).toContain('admin.ops.errorDiagnostic.sameAccount')
+    expect(summary.text()).toContain('#7728')
+    const local = mountTable({ phase: 'request', error_owner: 'client', status_code: 403, message })
+    expect(local.text()).toContain('admin.ops.errorDiagnostic.reason.imageLocal')
+    wrapper.unmount()
+    local.unmount()
+  })
+
+  it('distinguishes a routing failure from an unexplained upstream 502', () => {
+    const routing = mountTable({ phase: 'routing', message: 'Service temporarily unavailable', status_code: 503 })
+    expect(routing.text()).toContain('admin.ops.errorDiagnostic.reason.routing')
+    const upstream = mountTable({ phase: 'upstream', message: 'Upstream service temporarily unavailable', status_code: 502 })
+    expect(upstream.text()).toContain('admin.ops.errorDiagnostic.reason.upstreamUnknown')
+    routing.unmount()
+    upstream.unmount()
+  })
+
   it('puts time and response content first for ops without changing time sorting', async () => {
     const wrapper = mountTable({})
     await wrapper.setProps({ summaryFirst: true })

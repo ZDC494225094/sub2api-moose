@@ -1139,6 +1139,23 @@ describe('UsageTable call source and run rows', () => {
     })
   }
 
+  it('opens the exact ops log from a gateway error and keeps runs separate', async () => {
+    const wrapper = mountRows([runRow, {
+      ...baseImageRow, request_id: 'failed-17', id: -17, request_kind: 'error', status_code: 502,
+      error_phase: 'upstream', error_message: 'Upstream service temporarily unavailable',
+      error_diagnostic: { log_id: 17, upstream_status: 502, attempt_count: 3, account_count: 3,
+        evidence: { attempt: 1, account_id: 252, status: 502, message: 'Invalid tools schema' } }
+    }])
+    const buttons = wrapper.findAll('[data-testid="usage-error-detail"]')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0].text()).toContain('Invalid tools schema')
+    expect(buttons[0].text()).toContain('#252')
+    expect(buttons[0].text()).not.toContain('temporarily unavailable')
+    await buttons[0].trigger('click')
+    expect(wrapper.emitted('openErrorDetail')).toEqual([[17]])
+    wrapper.unmount()
+  })
+
   it('shows a failed run with its stage, upstream state and error, and asks for its detail', async () => {
     const wrapper = mountRows([runRow])
     const row = wrapper.get('[data-request-id="run:run-7"]')

@@ -518,8 +518,9 @@ type OpsUpstreamErrorEvent struct {
 	Scope  string `json:"scope,omitempty"`
 	Reason string `json:"reason,omitempty"`
 
-	Message string `json:"message,omitempty"`
-	Detail  string `json:"detail,omitempty"`
+	Message    string         `json:"message,omitempty"`
+	Detail     string         `json:"detail,omitempty"`
+	ImageCheck *OpsImageCheck `json:"image_check,omitempty"`
 
 	// ReportedHeaders are the request headers this attempt sent upstream that
 	// were produced by header-override variables ({{user_id}} etc.), keyed by

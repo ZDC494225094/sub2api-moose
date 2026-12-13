@@ -123,11 +123,7 @@
         </template>
 
         <template #cell-message="{ row }">
-          <span
-            v-if="row.message"
-            class="block max-w-[280px] truncate text-sm text-gray-600 dark:text-gray-400"
-            :title="row.message"
-          >{{ formatSmartMessage(row.message) || '-' }}</span>
+          <OpsErrorSummary v-if="row.message || row.error_diagnostic" :row="row" class="max-w-[320px] text-sm text-gray-700 dark:text-gray-300" />
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
         </template>
 
@@ -186,6 +182,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
+import OpsErrorSummary from './OpsErrorSummary.vue'
 import type { OpsErrorLog } from '@/api/admin/ops'
 import type { Column } from '@/components/common/types'
 import { getSeverityClass, formatDateTime } from '../utils/opsFormatters'
@@ -318,26 +315,4 @@ function onSort(key: string, order: 'asc' | 'desc') {
 }
 
 const getStatusClass = statusCodeBadgeClass
-
-function formatSmartMessage(msg: string): string {
-  if (!msg) return ''
-
-  if (msg.startsWith('{') || msg.startsWith('[')) {
-    try {
-      const obj = JSON.parse(msg)
-      if (obj?.error?.message) return String(obj.error.message)
-      if (obj?.message) return String(obj.message)
-      if (obj?.detail) return String(obj.detail)
-      if (typeof obj === 'object') return JSON.stringify(obj).substring(0, 150)
-    } catch {
-      // ignore parse error
-    }
-  }
-
-  if (msg.includes('context deadline exceeded')) return t('admin.ops.errorLog.commonErrors.contextDeadlineExceeded')
-  if (msg.includes('connection refused')) return t('admin.ops.errorLog.commonErrors.connectionRefused')
-  if (msg.toLowerCase().includes('rate limit')) return t('admin.ops.errorLog.commonErrors.rateLimit')
-
-  return msg.length > 200 ? msg.substring(0, 200) + '...' : msg
-}
 </script>

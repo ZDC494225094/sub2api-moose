@@ -5,12 +5,23 @@
  */
 
 import { apiClient, buildGatewayUrl } from '../client'
-import type { PaginatedResponse } from '@/types'
+import type { AdminErrorDiagnostic, PaginatedResponse } from '@/types'
 
 export type OpsQueryMode = 'auto' | 'raw' | 'preagg'
 
 export interface OpsRequestOptions {
   signal?: AbortSignal
+}
+
+export interface OpsImageSignals {
+  bytes: number
+  tools: number
+  image_model?: boolean
+  hosted?: boolean
+  namespace?: boolean
+  image_function?: boolean
+  additional_tools?: boolean
+  tool_choice?: boolean
 }
 
 export type OpsUpstreamErrorEvent = {
@@ -20,6 +31,12 @@ export type OpsUpstreamErrorEvent = {
   account_name?: string
   upstream_status_code?: number
   upstream_request_id?: string
+  proxy_name?: string
+  dropped_earlier_attempts?: number
+  upstream_response_body?: string
+  stage?: string
+  reason?: string
+  image_check?: { before?: OpsImageSignals; outbound?: OpsImageSignals; bridge_injected?: boolean }
   kind?: string
   message?: string
   detail?: string
@@ -903,6 +920,7 @@ export interface OpsSystemLogSinkHealth {
 }
 
 export interface OpsErrorLog {
+  error_diagnostic?: AdminErrorDiagnostic
   id: number
   created_at: string
 

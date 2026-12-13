@@ -164,13 +164,23 @@
                 {{ requestSourceLabel(row) }}
               </span>
             </div>
-            <div v-if="row.error_message" class="max-w-[360px] whitespace-pre-wrap break-words rounded bg-rose-50 px-2 py-1 text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
+            <div v-if="row.error_message || row.error_diagnostic" class="max-w-[360px] break-words rounded bg-rose-50 px-2 py-1.5 text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
               <div v-if="row.status_code != null || row.error_phase" class="mb-0.5 text-[11px] font-medium text-rose-600 dark:text-rose-300">
                 <span v-if="row.status_code != null">HTTP {{ row.status_code }}</span>
                 <span v-if="row.status_code != null && row.error_phase" class="mx-1">·</span>
                 <span v-if="row.error_phase">{{ t('admin.usage.errorPhase') }}: {{ row.error_phase }}</span>
               </div>
-              {{ row.error_message }}
+              <button
+                v-if="row.error_diagnostic?.log_id"
+                type="button"
+                data-testid="usage-error-detail"
+                class="block w-full text-left hover:underline focus-visible:underline"
+                @click.stop="$emit('openErrorDetail', row.error_diagnostic.log_id)"
+              >
+                <OpsErrorSummary :row="row" />
+                <span class="mt-1 inline-flex items-center gap-0.5 text-[11px] font-medium">{{ t('admin.ops.errorLog.details') }} <Icon name="chevronRight" size="xs" /></span>
+              </button>
+              <OpsErrorSummary v-else :row="row" />
             </div>
           </div>
         </template>
@@ -674,6 +684,7 @@ import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
 import UsageRunCell from '@/extensions/modules/playground/records/UsageRunCell.vue'
+import OpsErrorSummary from '@/views/admin/ops/components/OpsErrorSummary.vue'
 import type { AdminUsageLog } from '@/types'
 import type { Column } from '@/components/common/types'
 
@@ -705,6 +716,7 @@ const emit = defineEmits<{
   ipGeoBatchFailed: []
   /** A failed / canceled playground or canvas run row asks for its detail. */
   runDetail: [row: AdminUsageLog]
+  openErrorDetail: [id: number]
 }>()
 const { t } = useI18n()
 const appStore = useAppStore()

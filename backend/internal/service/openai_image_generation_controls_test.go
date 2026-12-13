@@ -80,6 +80,64 @@ func TestOpenAIGatewayServiceForward_DisabledGroupAllowsTextOnlyResponses(t *tes
 	require.NotNil(t, upstream.lastReq)
 }
 
+func TestOpenAITextModelImagePermissionDiagnostic(t *testing.T) {
+	for _, test := range []struct {
+		name, userAgent, tools        string
+		hosted, injected, passthrough bool
+	}{
+		{name: "ordinary plugin", userAgent: "vscode-plugin", tools: `[{"type":"function","name":"Read"}]`},
+		{name: "plugin hosted tool", userAgent: "vscode-plugin", tools: `[{"type":"image_generation"}]`, hosted: true},
+		{name: "passthrough hosted tool", userAgent: "vscode-plugin", tools: `[{"type":"image_generation"}]`, hosted: true, passthrough: true},
+		{name: "bridge injection", userAgent: "codex_cli_rs/0.98.0", tools: `[]`, injected: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusForbidden,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"permission_error","message":"Image generation is not enabled for this group"}}`)),
+			}}
+			gateway := newOpenAIImageGenerationControlTestService(upstream)
+			gateway.cfg.Gateway.CodexImageGenerationBridgeEnabled = true
+			request, _ := newOpenAIImageGenerationControlTestContext(true, test.userAgent)
+			body := []byte(`{"model":"gpt-5.4","input":"private text about image_generation","tools":` + test.tools + `,"tool_choice":"auto"}`)
+			account := newOpenAIImageGenerationControlTestAccount()
+			if test.passthrough {
+				account.Extra = map[string]any{"openai_passthrough": true}
+				account.Credentials["pool_mode"] = true
+			}
+			_, err := gateway.Forward(context.Background(), request, account, body)
+			var failover *UpstreamFailoverError
+			require.ErrorAs(t, err, &failover)
+			require.Equal(t, http.StatusForbidden, failover.StatusCode)
+			events := request.MustGet(OpsUpstreamErrorsKey).([]*OpsUpstreamErrorEvent)
+			require.Len(t, events, 1)
+			check := events[0].ImageCheck
+			require.NotNil(t, check)
+			require.False(t, check.Before.ImageModel)
+			require.Equal(t, test.hosted, check.Before.Hosted)
+			require.Equal(t, test.injected, check.BridgeInjected)
+			require.Equal(t, test.hosted || test.injected, check.Outbound.Hosted)
+			require.Equal(t, len(upstream.lastBody), check.Outbound.Bytes)
+			encoded, err := json.Marshal(check)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), "private text")
+			require.NotContains(t, string(encoded), "Read")
+		})
+	}
+}
+
+func TestOpenAIImagePermissionDiagnosticNestedTools(t *testing.T) {
+	body := []byte(`{"model":"gpt-5.4","tools":[{"type":"namespace","name":"image_gen"}],"input":[{"type":"additional_tools","tools":[{"type":"image_generation"}]}],"tool_choice":{"type":"image_generation"}}`)
+	require.Nil(t, openAIImagePermissionCheck("access forbidden", body, body, false))
+	check := openAIImagePermissionCheck(ImageGenerationPermissionMessage(), body, []byte(`{"model":"gpt-5.4"}`), false)
+	require.True(t, check.Before.Namespace)
+	require.True(t, check.Before.AdditionalTools)
+	require.True(t, check.Before.ToolChoice)
+	require.False(t, check.Outbound.ToolChoice)
+	require.Zero(t, check.Outbound.Tools)
+	require.True(t, opsImageSignals([]byte(`{"tools":[{"type":"function","function":{"name":"image_gen__imagegen"}}]}`)).ImageFunction)
+}
+
 func TestOpenAIGatewayServiceForward_CodexImageInjectionRespectsGroupCapability(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

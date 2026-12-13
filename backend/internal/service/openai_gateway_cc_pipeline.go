@@ -117,6 +117,7 @@ func (s *OpenAIGatewayService) failoverOpenAIUpstreamHTTPError(
 	respBody []byte,
 	upstreamMsg string,
 	upstreamModel string,
+	imageChecks ...*OpsImageCheck,
 ) *UpstreamFailoverError {
 	shouldFailover := s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMsg, respBody)
 	tempUnscheduled := false
@@ -141,6 +142,10 @@ func (s *OpenAIGatewayService) failoverOpenAIUpstreamHTTPError(
 		}
 		upstreamDetail = truncateString(string(respBody), maxBytes)
 	}
+	var imageCheck *OpsImageCheck
+	if len(imageChecks) > 0 {
+		imageCheck = imageChecks[0]
+	}
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 		ProxyID:            opsUpstreamProxyID(account),
 		ProxyName:          opsUpstreamProxyName(account),
@@ -152,6 +157,7 @@ func (s *OpenAIGatewayService) failoverOpenAIUpstreamHTTPError(
 		Kind:               "failover",
 		Message:            upstreamMsg,
 		Detail:             upstreamDetail,
+		ImageCheck:         imageCheck,
 	})
 	shouldDisable := tempUnscheduled
 	if account.Platform != PlatformGrok && !tempUnscheduled {

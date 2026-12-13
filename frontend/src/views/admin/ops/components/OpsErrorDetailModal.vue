@@ -12,6 +12,57 @@
     </div>
 
     <div v-else class="space-y-6 p-6">
+      <section v-if="summary" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-900/60 dark:bg-amber-900/10 dark:text-amber-100" data-testid="error-diagnostic">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h3 class="break-words font-bold">{{ summary.title }}</h3>
+          <span v-if="summary.meta" class="text-xs font-medium">{{ summary.meta }}</span>
+        </div>
+        <p v-if="summary.message && summary.message !== summary.title" class="mt-1 break-words font-mono text-xs">{{ summary.message }}</p>
+        <p v-if="summary.hint" class="mt-2">{{ summary.hint }}</p>
+        <p v-if="summary.imageUpstream && !evidenceEvent?.image_check" class="mt-1">{{ t('admin.ops.errorDiagnostic.noImageCheck') }}</p>
+        <p v-if="diagnostic?.account_count === 1 && events.filter(event => event.upstream_status_code === 403).length > 1" class="mt-1">{{ t('admin.ops.errorDiagnostic.retry403') }}</p>
+      </section>
+
+      <section v-if="attempts.length" class="space-y-2" data-testid="error-attempts">
+        <h3 class="text-sm font-bold text-gray-900 dark:text-white">{{ t('admin.ops.errorDiagnostic.timeline') }}</h3>
+        <p v-if="dropped" class="text-xs text-gray-500">{{ t('admin.ops.errorDiagnostic.dropped', { count: dropped }) }}</p>
+        <ol class="max-h-[440px] divide-y divide-gray-100 overflow-y-auto rounded-xl border border-gray-200 dark:divide-dark-700 dark:border-dark-700">
+          <li v-for="attempt in attempts" :key="attempt.number" class="space-y-1.5 px-4 py-3 text-xs text-gray-600 dark:text-gray-300" :class="{ 'bg-amber-50/50 dark:bg-amber-900/10': attempt.highlight }">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span class="font-mono text-gray-400">{{ attempt.number }}.</span>
+              <span v-if="attempt.event.upstream_status_code" :class="statusBadgeClass(attempt.event.upstream_status_code)" class="rounded px-1.5 py-0.5 font-semibold ring-1 ring-inset">{{ attempt.event.upstream_status_code }}</span>
+              <span class="break-all font-semibold text-gray-900 dark:text-white">{{ attempt.event.account_name }} <span v-if="attempt.event.account_id">#{{ attempt.event.account_id }}</span></span>
+              <span v-if="attempt.highlight" class="font-medium text-amber-700 dark:text-amber-400">{{ t('admin.ops.errorDiagnostic.evidence') }}</span>
+              <span class="break-all">{{ attempt.event.proxy_name }}</span>
+              <span class="ml-auto font-mono">{{ attempt.time }}</span>
+              <span v-if="attempt.gap != null">{{ t('admin.ops.errorDiagnostic.delta', { ms: attempt.gap }) }}</span>
+            </div>
+            <p class="break-words text-sm">{{ attempt.message || t('admin.ops.errorDiagnostic.noMessage') }}</p>
+            <button
+              v-if="attempt.event.upstream_request_id"
+              type="button"
+              class="flex max-w-full items-center gap-1.5 text-left font-mono text-primary-700 hover:underline dark:text-primary-300"
+              :title="t('keys.copyToClipboard')"
+              @click="copyToClipboard(attempt.event.upstream_request_id, t('admin.usage.upstreamRequestIdCopied'))"
+            >
+              <span class="break-all">{{ t('admin.usage.upstreamRequestId') }}: {{ attempt.event.upstream_request_id }}</span>
+              <Icon name="copy" size="xs" class="shrink-0" />
+            </button>
+            <details v-if="attempt.event.image_check" :open="attempt.highlight" class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-dark-900" data-testid="image-check">
+              <summary class="cursor-pointer font-semibold">{{ t('admin.ops.errorDiagnostic.imageCheck') }}</summary>
+              <div v-for="side in attempt.signals" :key="side.key" class="mt-2 flex flex-wrap items-center gap-2">
+                <span class="font-medium">{{ t('admin.ops.errorDiagnostic.' + side.key) }}</span>
+                <span>{{ t('admin.ops.errorDiagnostic.shape', { bytes: side.value.bytes, count: side.value.tools }) }}</span>
+                <span class="break-all font-mono">{{ side.labels.join(' · ') || t('admin.ops.errorDiagnostic.noSignal') }}</span>
+              </div>
+              <p v-if="attempt.event.image_check.bridge_injected" class="mt-2 font-medium">{{ t('admin.ops.errorDiagnostic.bridge') }}</p>
+              <p v-else-if="attempt.declared" class="mt-2 font-medium">{{ t('admin.ops.errorDiagnostic.declared') }}</p>
+              <p v-if="attempt.noOutbound" class="mt-2 font-medium">{{ t('admin.ops.errorDiagnostic.noOutbound') }}</p>
+            </details>
+          </li>
+        </ol>
+      </section>
+
       <!-- Summary -->
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
@@ -90,10 +141,10 @@
         </div>
 
         <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
-          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.status') }}</div>
+          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t(detail.error_diagnostic?.gateway_status ? 'admin.ops.errorDiagnostic.gatewayStatus' : 'admin.ops.errorDetail.status') }}</div>
           <div class="mt-1">
             <span :class="['inline-flex items-center rounded-lg px-2 py-1 text-xs font-black ring-1 ring-inset shadow-sm', statusClass]">
-              {{ detail.status_code }}
+              {{ gatewayStatus || '—' }}
             </span>
           </div>
         </div>
@@ -102,7 +153,7 @@
           <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.upstreamStatus') }}</div>
           <div class="mt-1">
             <span :class="['inline-flex items-center rounded-lg px-2 py-1 text-xs font-black ring-1 ring-inset shadow-sm', upstreamStatusClass]">
-              {{ detail.upstream_status_code ?? '—' }}
+              {{ detail.upstream_status_code || '—' }}
             </span>
           </div>
         </div>
@@ -116,9 +167,14 @@
 
         <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
           <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.message') }}</div>
-          <div class="mt-1 break-words text-sm font-medium text-gray-900 dark:text-white" :title="rootCauseMessage">
-            {{ rootCauseMessage || '—' }}
+          <div class="mt-1 break-words text-sm font-medium text-gray-900 dark:text-white">
+            {{ detail.message || '—' }}
           </div>
+        </div>
+
+        <div v-if="detail.user_agent" class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900 sm:col-span-2">
+          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('usage.userAgent') }}</div>
+          <div class="mt-1 break-all font-mono text-sm text-gray-900 dark:text-white">{{ detail.user_agent }}</div>
         </div>
 
         <div v-if="detail.api_key_prefix" class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
@@ -128,11 +184,6 @@
           </div>
         </div>
 
-      </div>
-
-      <div v-if="rootCauseMessage" class="rounded-xl bg-amber-50 p-6 dark:bg-amber-900/10">
-        <h3 class="text-sm font-black uppercase tracking-wider text-amber-900 dark:text-amber-200">{{ t('admin.ops.errorDetail.rootCause') }}</h3>
-        <div class="mt-3 break-words text-sm font-medium text-amber-900 dark:text-amber-100">{{ rootCauseMessage }}</div>
       </div>
 
       <!-- 身份上报请求头：账号请求头覆写变量实际发给上游的值 -->
@@ -281,7 +332,8 @@ import { useAppStore } from '@/stores'
 import { opsAPI, type OpsErrorDetail } from '@/api/admin/ops'
 import { formatDateTime } from '@/utils/format'
 import { useClipboard } from '@/composables/useClipboard'
-import { extractReportedHeaderGroups, resolveUpstreamPayload } from '../utils/errorDetailResponse'
+import { extractReportedHeaderGroups, parseUpstreamEvents, resolveUpstreamPayload } from '../utils/errorDetailResponse'
+import { attemptMessage, describeError, detailDiagnostic, imageSignalLabels } from '../utils/errorDiagnostic'
 
 interface Props {
   show: boolean
@@ -304,21 +356,43 @@ const appStore = useAppStore()
 const loading = ref(false)
 const detail = ref<OpsErrorDetail | null>(null)
 
-const showUpstreamList = computed(() => props.errorType === 'request')
+const showUpstreamList = computed(() => props.errorType === 'request' && (correlatedUpstreamLoading.value || correlatedUpstreamErrors.value.length > 0))
 
 const requestId = computed(() => detail.value?.request_id || detail.value?.client_request_id || '')
 
 type DiagnosticPayloadKey = 'client' | 'upstream_message' | 'upstream_detail' | 'upstream_events'
 
-const rootCauseMessage = computed(() => {
-  const current = detail.value
-  if (!current) return ''
-  for (const candidate of [current.upstream_error_message, current.upstream_error_detail, current.message, current.error_body]) {
-    const value = meaningfulPayload(candidate)
-    if (value) return value
+const events = computed(() => parseUpstreamEvents(detail.value?.upstream_errors))
+const diagnostic = computed(() => detail.value ? detailDiagnostic(detail.value, events.value) : undefined)
+const summary = computed(() => detail.value ? describeError({ ...detail.value, error_diagnostic: diagnostic.value }, t) : undefined)
+const dropped = computed(() => events.value[0]?.dropped_earlier_attempts || 0)
+const evidenceEvent = computed(() => events.value[(diagnostic.value?.evidence?.attempt || 0) - dropped.value - 1])
+const attempts = computed(() => events.value.map((event, index) => {
+  const timestamp = event.at_unix_ms
+  const previous = events.value[index - 1]?.at_unix_ms
+  const signals = (['before', 'outbound'] as const).flatMap(key => {
+    const value = event.image_check?.[key]
+    return value ? [{ key, value, labels: imageSignalLabels(value, t) }] : []
+  })
+  return {
+    number: dropped.value + index + 1,
+    event,
+    highlight: event === evidenceEvent.value,
+    time: timestamp ? formatAttemptTime(timestamp) : '',
+    gap: timestamp && previous && timestamp >= previous ? timestamp - previous : null,
+    message: attemptMessage(event),
+    signals,
+    declared: signals.some(side => side.key === 'before' && side.labels.length > Number(!!side.value.image_model)),
+    noOutbound: signals.some(side => side.key === 'outbound' && !side.labels.length)
   }
-  return ''
-})
+}))
+
+function formatAttemptTime(timestamp: number): string {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+  const time = formatDateTime(date, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+  return `${time}.${String(date.getMilliseconds()).padStart(3, '0')}`
+}
 
 const diagnosticPayloadSections = computed(() => {
   const current = detail.value
@@ -336,7 +410,7 @@ const diagnosticPayloadSections = computed(() => {
 
 const { copyToClipboard } = useClipboard()
 
-const reportedHeaderGroups = computed(() => extractReportedHeaderGroups(detail.value?.upstream_errors))
+const reportedHeaderGroups = computed(() => extractReportedHeaderGroups(events.value))
 
 function copyReportedHeader(name: string, value: string) {
   void copyToClipboard(`${name}: ${value}`, t('admin.ops.errorDetail.reportedHeaders.copied'))
@@ -394,7 +468,7 @@ function displayModel(d: OpsErrorDetail | null): string {
 const correlatedUpstream = ref<OpsErrorDetail[]>([])
 const correlatedUpstreamLoading = ref(false)
 
-const correlatedUpstreamErrors = computed<OpsErrorDetail[]>(() => correlatedUpstream.value)
+const correlatedUpstreamErrors = computed(() => correlatedUpstream.value.filter(item => item.id !== detail.value?.id))
 
 const expandedUpstreamDetailIds = ref(new Set<number>())
 
@@ -419,12 +493,12 @@ async function fetchCorrelatedUpstreamErrors(requestErrorId: number) {
       { page: 1, page_size: 100, view: 'all' },
       { include_detail: true }
     )
-    correlatedUpstream.value = res.items || []
+    if (props.errorId === requestErrorId) correlatedUpstream.value = res.items || []
   } catch (err) {
     console.error('[OpsErrorDetailModal] Failed to load correlated upstream errors', err)
-    correlatedUpstream.value = []
+    if (props.errorId === requestErrorId) correlatedUpstream.value = []
   } finally {
-    correlatedUpstreamLoading.value = false
+    if (props.errorId === requestErrorId) correlatedUpstreamLoading.value = false
   }
 }
 
@@ -450,19 +524,24 @@ async function fetchDetail(id: number) {
   loading.value = true
   try {
     const kind = props.errorType || (detail.value?.phase === 'upstream' ? 'upstream' : 'request')
-    const d = kind === 'upstream' ? await opsAPI.getUpstreamErrorDetail(id) : await opsAPI.getRequestErrorDetail(id)
-    detail.value = d
+    const response = kind === 'upstream' ? await opsAPI.getUpstreamErrorDetail(id) : await opsAPI.getRequestErrorDetail(id)
+    if (!props.show || props.errorId !== id) return
+    detail.value = response
+    if (props.errorType === 'request' && !events.value.length) void fetchCorrelatedUpstreamErrors(id)
   } catch (err: any) {
+    if (!props.show || props.errorId !== id) return
     detail.value = null
     appStore.showError(err?.message || t('admin.ops.failedToLoadErrorDetail'))
   } finally {
-    loading.value = false
+    if (props.errorId === id) loading.value = false
   }
 }
 
 watch(
   () => [props.show, props.errorId] as const,
   ([show, id]) => {
+    correlatedUpstream.value = []
+    correlatedUpstreamLoading.value = false
     if (!show) {
       detail.value = null
       return
@@ -470,11 +549,6 @@ watch(
     if (typeof id === 'number' && id > 0) {
       expandedUpstreamDetailIds.value = new Set()
       fetchDetail(id)
-      if (props.errorType === 'request') {
-        fetchCorrelatedUpstreamErrors(id)
-      } else {
-        correlatedUpstream.value = []
-      }
     }
   },
   { immediate: true }
@@ -487,7 +561,8 @@ function statusBadgeClass(code: number): string {
   return 'bg-gray-50 text-gray-700 ring-gray-600/20 dark:bg-gray-900/30 dark:text-gray-400 dark:ring-gray-500/30'
 }
 
-const statusClass = computed(() => statusBadgeClass(detail.value?.status_code ?? 0))
+const gatewayStatus = computed(() => diagnostic.value?.gateway_status ?? detail.value?.status_code ?? 0)
+const statusClass = computed(() => statusBadgeClass(gatewayStatus.value))
 
 const upstreamStatusClass = computed(() => statusBadgeClass(detail.value?.upstream_status_code ?? 0))
 

@@ -136,6 +136,7 @@
             @userClick="handleUserClick"
             @ipGeoBatchFailed="handleIpGeoBatchFailed"
             @runDetail="openRunDetail"
+            @openErrorDetail="openError"
           />
           <Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" />
         </div>
@@ -205,6 +206,7 @@ import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
 import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/views/admin/ops/components/OpsErrorDetailModal.vue'
+import { describeError } from '@/views/admin/ops/utils/errorDiagnostic'
 import { listErrorLogs } from '@/api/admin/ops'
 import type { OpsErrorLog } from '@/api/admin/ops'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'; import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'; import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
@@ -622,7 +624,9 @@ const requestFailureExportText = (log: AdminUsageLog): string => {
     const stage = log.run.failure_stage ? t(`playgroundRecords.stages.${log.run.failure_stage}`) : ''
     return [stage, t(`usage.upstreamState.${log.run.upstream_state || 'unknown'}`), log.run.error_message || ''].filter(Boolean).join(' / ')
   }
-  return log.error_message || ''
+  if (!log.error_diagnostic) return log.error_message || ''
+  const summary = describeError(log, t)
+  return [...new Set([summary.title, summary.meta, summary.message, log.error_message].filter(Boolean))].join(' / ')
 }
 
 const exportToExcel = async () => {

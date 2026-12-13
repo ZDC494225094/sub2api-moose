@@ -4,6 +4,7 @@ const GENERIC_UPSTREAM_MESSAGES = new Set([
   'upstream request failed',
   'upstream request failed after retries',
   'upstream gateway error',
+  'service temporarily unavailable',
   'upstream service temporarily unavailable'
 ])
 
@@ -34,7 +35,7 @@ function parseGatewayErrorBody(raw: string): ParsedGatewayError | null {
 function isGenericGatewayUpstreamError(raw: string): boolean {
   const parsed = parseGatewayErrorBody(raw)
   if (!parsed) return false
-  if (parsed.type !== 'upstream_error') return false
+  if (parsed.type !== 'upstream_error' && parsed.type !== 'api_error' && parsed.type !== 'service_unavailable') return false
   return GENERIC_UPSTREAM_MESSAGES.has(parsed.message.toLowerCase())
 }
 
@@ -98,26 +99,29 @@ export interface ReportedHeaderGroup {
   headers: Array<{ name: string; value: string }>
 }
 
+export function parseUpstreamEvents(raw: string | null | undefined): OpsUpstreamErrorEvent[] {
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (Array.isArray(parsed)) return parsed.filter(event => event && typeof event === 'object' && !Array.isArray(event))
+  } catch {
+    return []
+  }
+  return []
+}
+
 /**
  * 从错误记录的上游事件里提取"身份上报请求头"（账号请求头覆写变量实际发出的值）。
  * 同一账号、内容相同的多次尝试合并为一组；没有上报时返回空数组。
  */
 export function extractReportedHeaderGroups(
-  upstreamErrors: string | null | undefined
+  upstreamErrors: string | OpsUpstreamErrorEvent[] | null | undefined
 ): ReportedHeaderGroup[] {
-  const text = String(upstreamErrors || '').trim()
-  if (!text) return []
-  let events: unknown
-  try {
-    events = JSON.parse(text)
-  } catch {
-    return []
-  }
-  if (!Array.isArray(events)) return []
+  const events = Array.isArray(upstreamErrors) ? upstreamErrors : parseUpstreamEvents(upstreamErrors)
 
   const groups: ReportedHeaderGroup[] = []
   const seen = new Set<string>()
-  for (const raw of events as Array<OpsUpstreamErrorEvent | null>) {
+  for (const raw of events) {
     const reported = raw?.reported_headers
     if (!raw || !reported || typeof reported !== 'object' || Array.isArray(reported)) continue
     const headers = Object.entries(reported)

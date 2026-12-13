@@ -856,6 +856,7 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		ErrorMessage:            l.ErrorMessage,
 		ErrorPhase:              l.ErrorPhase,
 		ErrorSeverity:           l.ErrorSeverity,
+		ErrorDiagnostic:         l.ErrorDiagnostic,
 		UsageLog:                usageLog,
 		UpstreamModel:           l.UpstreamModel,
 		UpstreamReasoningEffort: adminUpstreamReasoningEffort(l),

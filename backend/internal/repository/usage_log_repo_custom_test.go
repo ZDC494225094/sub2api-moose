@@ -11,6 +11,8 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,6 +83,29 @@ func TestAdminUsageMergedCTEBranchesMatchUsageColumns(t *testing.T) {
 
 func adminMergedTestColumns() []string {
 	return splitSQLColumns(adminMergedUsageSelectColumns)
+}
+
+func TestAdminUsageErrorDiagnosticsBatchOnlyGatewayErrors(t *testing.T) {
+	database, mock := newSQLMock(t)
+	repo := &usageLogRepository{sql: database}
+	logs := []service.UsageLog{
+		{ID: 42, RequestKind: "success"},
+		{ID: service.UsageRunRowID(3), RequestKind: "error"},
+		{ID: -42, RequestKind: "error"},
+		{ID: -43, RequestKind: "error"},
+	}
+	require.NoError(t, repo.hydrateAdminUsageDiagnostics(context.Background(), logs[:2]))
+	mock.ExpectQuery(`FROM ops_error_logs WHERE id = ANY\(\$1\)`).WithArgs(pq.Array([]int64{42, 43})).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "status_code", "upstream_status_code", "message", "detail", "events"}).
+			AddRow(43, 503, 0, "", "", "").
+			AddRow(42, 502, 403, "forbidden", "", ""))
+	require.NoError(t, repo.hydrateAdminUsageDiagnostics(context.Background(), logs))
+	require.Nil(t, logs[0].ErrorDiagnostic)
+	require.Nil(t, logs[1].ErrorDiagnostic)
+	require.Equal(t, int64(42), logs[2].ErrorDiagnostic.LogID)
+	require.Equal(t, "forbidden", logs[2].ErrorDiagnostic.Evidence.Message)
+	require.Nil(t, logs[3].ErrorDiagnostic.Evidence)
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // adminMergedRow returns one merged admin row; columns without an override

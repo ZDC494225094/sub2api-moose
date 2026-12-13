@@ -424,9 +424,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			// 5xx 应先触发多账号 failover，且此时尚未写入下游响应。
 			// probeBody 已在上方任务探测时读取过一次，直接复用避免重复读取。
 			if shouldFailoverOpenAIPassthroughResponse(account, resp.StatusCode, probeBody) {
-				return nil, s.handleFailoverErrorResponsePassthrough(ctx, resp, c, account, body, probeBody)
+				return nil, s.handleFailoverErrorResponsePassthrough(ctx, resp, c, account, canonicalImageIntentBody, body, probeBody)
 			}
-			return nil, s.handleErrorResponsePassthrough(ctx, resp, c, account, body, probeBody)
+			return nil, s.handleErrorResponsePassthrough(ctx, resp, c, account, canonicalImageIntentBody, body, probeBody)
 		}
 
 		if mapping, ok := openAIResponsesClientToolMapping(c); ok && isEventStreamResponse(resp.Header) {
@@ -459,9 +459,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 					_ = resp.Body.Close()
 					compactResp, compactBody := openAICompactFallbackErrorResponse(resp, signal)
 					if shouldFailoverOpenAIPassthroughResponse(account, compactResp.StatusCode, compactBody) {
-						return nil, s.handleFailoverErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody)
+						return nil, s.handleFailoverErrorResponsePassthrough(ctx, compactResp, c, account, canonicalImageIntentBody, body, compactBody)
 					}
-					return nil, s.handleErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody)
+					return nil, s.handleErrorResponsePassthrough(ctx, compactResp, c, account, canonicalImageIntentBody, body, compactBody)
 				}
 				_ = resp.Body.Close()
 				return nil, handleErr
@@ -486,9 +486,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 					_ = resp.Body.Close()
 					compactResp, compactBody := openAICompactFallbackErrorResponse(resp, signal)
 					if shouldFailoverOpenAIPassthroughResponse(account, compactResp.StatusCode, compactBody) {
-						return nil, s.handleFailoverErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody)
+						return nil, s.handleFailoverErrorResponsePassthrough(ctx, compactResp, c, account, canonicalImageIntentBody, body, compactBody)
 					}
-					return nil, s.handleErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody)
+					return nil, s.handleErrorResponsePassthrough(ctx, compactResp, c, account, canonicalImageIntentBody, body, compactBody)
 				}
 				_ = resp.Body.Close()
 				return nil, handleErr
@@ -1025,6 +1025,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 	resp *http.Response,
 	c *gin.Context,
 	account *Account,
+	before []byte,
 	requestBody []byte,
 	responseBody []byte,
 ) error {
@@ -1057,6 +1058,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 		Kind:                 "failover",
 		Message:              upstreamMsg,
 		Detail:               upstreamDetail,
+		ImageCheck:           openAIImagePermissionCheck(upstreamMsg, before, requestBody, false),
 		UpstreamResponseBody: upstreamDetail,
 	})
 	return s.newOpenAIAccountFailoverError(
@@ -1075,6 +1077,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	resp *http.Response,
 	c *gin.Context,
 	account *Account,
+	before []byte,
 	requestBody []byte,
 	responseBody []byte,
 ) error {
@@ -1125,6 +1128,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 		Kind:                 "http_error",
 		Message:              upstreamMsg,
 		Detail:               upstreamDetail,
+		ImageCheck:           openAIImagePermissionCheck(upstreamMsg, before, requestBody, false),
 		UpstreamResponseBody: upstreamDetail,
 	})
 	// 优先遵循管理员配置的错误透传规则，使 openai_passthrough=true 账号与非透传路径

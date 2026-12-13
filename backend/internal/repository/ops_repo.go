@@ -386,12 +386,50 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 		return nil, err
 	}
 
+	if filter.IncludeErrorDiagnostic {
+		ids := make([]int64, 0, len(out))
+		for _, item := range out {
+			ids = append(ids, item.ID)
+		}
+		diagnostics, err := loadOpsErrorDiagnostics(ctx, r.db, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range out {
+			item.ErrorDiagnostic = diagnostics[item.ID]
+		}
+	}
 	return &service.OpsErrorLogList{
 		Errors:   out,
 		Total:    total,
 		Page:     page,
 		PageSize: pageSize,
 	}, nil
+}
+
+func loadOpsErrorDiagnostics(ctx context.Context, queryer sqlQueryer, ids []int64) (map[int64]*service.OpsErrorDiagnostic, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := queryer.QueryContext(ctx, `
+SELECT id, COALESCE(status_code, 0), COALESCE(upstream_status_code, 0),
+       COALESCE(upstream_error_message, ''), COALESCE(upstream_error_detail, ''), COALESCE(upstream_errors::text, '')
+FROM ops_error_logs WHERE id = ANY($1)`, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[int64]*service.OpsErrorDiagnostic, len(ids))
+	for rows.Next() {
+		var id int64
+		var gatewayStatus, upstreamStatus int
+		var message, detail, events string
+		if err := rows.Scan(&id, &gatewayStatus, &upstreamStatus, &message, &detail, &events); err != nil {
+			return nil, err
+		}
+		result[id] = service.BuildOpsErrorDiagnostic(id, gatewayStatus, upstreamStatus, message, detail, events)
+	}
+	return result, rows.Err()
 }
 
 func (r *opsRepository) GetErrorLogByID(ctx context.Context, id int64) (*service.OpsErrorLogDetail, error) {
@@ -449,7 +487,8 @@ SELECT
   e.time_to_first_token_ms,
   COALESCE(e.api_key_prefix, ''),
   COALESCE(ak.name, ''),
-  ak.deleted_at
+  ak.deleted_at,
+  COALESCE(e.status_code, 0)
 FROM ops_error_logs e
 LEFT JOIN users u ON e.user_id = u.id
 LEFT JOIN accounts a ON e.account_id = a.id
@@ -459,6 +498,7 @@ WHERE e.id = $1
 LIMIT 1`
 
 	var out service.OpsErrorLogDetail
+	var gatewayStatus int
 	var statusCode sql.NullInt64
 	var upstreamStatusCode sql.NullInt64
 	var resolvedAt sql.NullTime
@@ -524,6 +564,7 @@ LIMIT 1`
 		&out.APIKeyPrefix,
 		&detailAPIKeyName,
 		&detailAPIKeyDeletedAt,
+		&gatewayStatus,
 	)
 	if err != nil {
 		return nil, err
@@ -595,6 +636,7 @@ LIMIT 1`
 		out.UpstreamErrors = ""
 	}
 
+	out.ErrorDiagnostic = service.BuildOpsErrorDiagnostic(out.ID, gatewayStatus, int(upstreamStatusCode.Int64), out.UpstreamErrorMessage, out.UpstreamErrorDetail, out.UpstreamErrors)
 	return &out, nil
 }
 

@@ -48,9 +48,10 @@ type OpsErrorLog struct {
 	ResolvedByUserName string     `json:"resolved_by_user_name"`
 	ResolvedStatusRaw  string     `json:"-"`
 
-	ClientRequestID string `json:"client_request_id"`
-	RequestID       string `json:"request_id"`
-	Message         string `json:"message"`
+	ClientRequestID string              `json:"client_request_id"`
+	RequestID       string              `json:"request_id"`
+	Message         string              `json:"message"`
+	ErrorDiagnostic *OpsErrorDiagnostic `json:"error_diagnostic,omitempty"`
 
 	UserID      *int64 `json:"user_id"`
 	UserEmail   string `json:"user_email"`
@@ -140,6 +141,7 @@ type OpsErrorLogFilter struct {
 	// health lists need status<400 recovered rows; request-error endpoints do
 	// not set this flag and retain client-error semantics.
 	IncludeRecoveredUpstream bool
+	IncludeErrorDiagnostic   bool
 
 	// ErrorPhasesAny / ErrorTypesAny add plain ANY() filters WITHOUT touching the
 	// special-cased single `Phase` field. With IncludeRecoveredUpstream, an ANY

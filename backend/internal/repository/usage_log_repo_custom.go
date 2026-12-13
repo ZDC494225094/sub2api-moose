@@ -41,7 +41,28 @@ func (r *usageLogRepository) ListAdminWithFilters(ctx context.Context, params pa
 	if err := r.hydrateUsageRunInfo(ctx, logs); err != nil {
 		return nil, nil, err
 	}
+	if err := r.hydrateAdminUsageDiagnostics(ctx, logs); err != nil {
+		return nil, nil, err
+	}
 	return logs, page, nil
+}
+
+func (repo *usageLogRepository) hydrateAdminUsageDiagnostics(ctx context.Context, logs []service.UsageLog) error {
+	ids := make([]int64, 0)
+	for index := range logs {
+		row := &logs[index]
+		if row.RequestKind == "error" && row.ID < 0 && !isUsageRunRowID(row.ID) {
+			ids = append(ids, -row.ID)
+		}
+	}
+	diagnostics, err := loadOpsErrorDiagnostics(ctx, repo.sql, ids)
+	if err != nil {
+		return err
+	}
+	for index := range logs {
+		logs[index].ErrorDiagnostic = diagnostics[-logs[index].ID]
+	}
+	return nil
 }
 
 // listAdminMergedUsageLogs pages the merged rows with ListWithFilters' total

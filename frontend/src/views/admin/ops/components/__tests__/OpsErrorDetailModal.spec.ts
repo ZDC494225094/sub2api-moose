@@ -39,6 +39,62 @@ describe('OpsErrorDetailModal', () => {
     mocks.listRequestErrorUpstreamErrors.mockResolvedValue({ items: [] })
   })
 
+  it('shows the earlier specific failure with its own account and upstream request ID', async () => {
+    const events = [
+      { at_unix_ms: 1797174408730, account_id: 252, upstream_status_code: 502, detail: '{"error":{"message":"Upstream access forbidden, please contact administrator"}}', upstream_request_id: 'upstream-a' },
+      { at_unix_ms: 1797174418625, account_id: 253, upstream_status_code: 502, detail: 'error code: 502' },
+      { at_unix_ms: 1797174428521, account_id: 164, upstream_status_code: 502, detail: 'error code: 502' }
+    ]
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 7, phase: 'upstream', status_code: 502, upstream_status_code: 502, account_id: 164,
+      message: 'Upstream service temporarily unavailable', upstream_error_detail: 'error code: 502',
+      upstream_errors: JSON.stringify(events), user_agent: 'test-plugin'
+    })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 7, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    const summary = wrapper.get('[data-testid="error-diagnostic"]').text()
+    expect(summary).toContain('admin.ops.errorDiagnostic.reason.forbidden')
+    expect(summary).toContain('#252')
+    expect(summary).not.toContain('#164')
+    const rows = wrapper.findAll('[data-testid="error-attempts"] li')
+    expect(rows).toHaveLength(3)
+    expect(rows[0].text()).toContain('admin.ops.errorDiagnostic.evidence')
+    expect(rows[0].text()).toContain('.730')
+    expect(rows[1].text()).toContain('admin.ops.errorDiagnostic.delta')
+    expect(wrapper.text()).toContain('test-plugin')
+    await rows[0].get('button').trigger('click')
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith('upstream-a', 'admin.usage.upstreamRequestIdCopied')
+  })
+
+  it('distinguishes a provider image permission error, its tool signals and the gateway status', async () => {
+    const message = 'Image generation is not enabled for this group'
+    const attempt = { account_id: 7728, upstream_status_code: 403, message }
+    const check = { before: { tools: 0, bytes: 40 }, outbound: { tools: 1, bytes: 110, hosted: true }, bridge_injected: true }
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 10, phase: 'upstream', status_code: 403, upstream_status_code: 403, model: 'gpt-5.4',
+      error_diagnostic: { log_id: 10, gateway_status: 502, upstream_status: 403, attempt_count: 4, account_count: 1, evidence: { attempt: 4, ...attempt } },
+      upstream_errors: JSON.stringify([attempt, attempt, attempt, { ...attempt, image_check: check }])
+    })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 10, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    const summary = wrapper.get('[data-testid="error-diagnostic"]').text()
+    expect(summary).toContain('admin.ops.errorDiagnostic.reason.imageUpstream')
+    expect(summary).toContain('admin.ops.errorDiagnostic.sameAccount')
+    expect(summary).not.toContain('admin.ops.errorDiagnostic.noImageCheck')
+    expect(wrapper.text()).toContain('502')
+    expect(wrapper.text()).toContain('403')
+    const checkPanel = wrapper.get('[data-testid="image-check"]')
+    expect(checkPanel.text()).toContain('admin.ops.errorDiagnostic.bridge')
+    expect(checkPanel.text()).toContain('tools: image_generation')
+    expect(checkPanel.attributes('open')).toBeDefined()
+  })
+
   it('prioritizes upstream root cause and deduplicates diagnostic payloads', async () => {
     mocks.getRequestErrorDetail.mockResolvedValue({
       id: 1,
