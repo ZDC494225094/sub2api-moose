@@ -38,6 +38,15 @@
               <span v-if="attempt.gap != null">{{ t('admin.ops.errorDiagnostic.delta', { ms: attempt.gap }) }}</span>
             </div>
             <p class="break-words text-sm">{{ attempt.message || t('admin.ops.errorDiagnostic.noMessage') }}</p>
+            <div
+              v-if="attempt.event.upstream_status_code === 502 && (attempt.event.upstream_url || attempt.event.upstream_model || attempt.event.cf_ray)"
+              class="flex flex-wrap gap-x-4 gap-y-1 break-all text-gray-500 dark:text-gray-400"
+              data-testid="upstream-attempt-route"
+            >
+              <span v-if="attempt.event.upstream_url">{{ t('admin.ops.errorDetail.upstreamEndpoint') }}: <code>{{ attempt.event.upstream_url }}</code></span>
+              <span v-if="attempt.event.upstream_model">{{ t('admin.ops.errorDetail.upstreamModel') }}: <code>{{ attempt.event.upstream_model }}</code></span>
+              <span v-if="attempt.event.cf_ray">CF-Ray: <code class="select-all">{{ attempt.event.cf_ray }}</code></span>
+            </div>
             <button
               v-if="attempt.event.upstream_request_id"
               type="button"
@@ -401,7 +410,7 @@ const diagnosticPayloadSections = computed(() => {
     { key: 'client', value: meaningfulPayload(current.error_body) },
     { key: 'upstream_message', value: meaningfulPayload(current.upstream_error_message) },
     { key: 'upstream_detail', value: meaningfulPayload(current.upstream_error_detail) },
-    { key: 'upstream_events', value: meaningfulPayload(current.upstream_errors) }
+    { key: 'upstream_events', value: meaningfulPayload(JSON.stringify(events.value)) }
   ]
   return candidates.filter((section, index, all) => {
     return section.value && all.findIndex(candidate => candidate.value === section.value) === index

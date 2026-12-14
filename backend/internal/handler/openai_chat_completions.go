@@ -478,6 +478,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 						zap.Int("max_switches", maxAccountSwitches),
 					}, failoverErr)
 					reqLog.Warn("openai_chat_completions.upstream_failover_switching", switchFields...)
+					selectionCtx = service.WithOpenAI502Failover(selectionCtx, account, failoverErr)
 					continue
 				}
 				h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, reqModel, false, nil), false, nil, err)

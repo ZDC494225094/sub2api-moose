@@ -1184,6 +1184,14 @@ func (s *OpenAIGatewayService) selectBestAccount(ctx context.Context, groupID *i
 		}
 		return s.isBetterAccount(a, b)
 	})
+	if failed := openAIFailedOriginsFromContext(ctx); len(failed) > 0 {
+		// Only reorder the best price tier when low-rate priority is enabled.
+		end := 1
+		for end < len(eligible) && rateOrder.compare(eligible[0], eligible[end]) == 0 {
+			end++
+		}
+		deferFailedOpenAIOrigins(failed, eligible[:end], func(a *Account) *Account { return a })
+	}
 	return eligible[0], compactBlocked, filterStats
 }
 
@@ -1420,6 +1428,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 		})
 	}
 
+	failedOrigins := openAIFailedOriginsFromContext(ctx)
 	tryAcquireFromLoadMap := func(loadMap map[int64]*AccountLoadInfo) (*AccountSelectionResult, bool, error) {
 		var available []accountWithLoad
 		for _, acc := range candidates {
@@ -1459,6 +1468,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			}
 		})
 		shuffleWithinSortGroups(available)
+		deferFailedOpenAIOrigins(failedOrigins, available, func(a accountWithLoad) *Account { return a.account })
 		if rateOrder.enabled {
 			sort.SliceStable(available, func(i, j int) bool {
 				return rateOrder.compare(available[i].account, available[j].account) < 0
@@ -1515,6 +1525,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 	if err != nil {
 		ordered := append([]*Account(nil), candidates...)
 		sortAccountsByPriorityAndLastUsed(ordered, false)
+		deferFailedOpenAIOrigins(failedOrigins, ordered, func(a *Account) *Account { return a })
 		if rateOrder.enabled {
 			sort.SliceStable(ordered, func(i, j int) bool {
 				return rateOrder.compare(ordered[i], ordered[j]) < 0
@@ -1565,6 +1576,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 
 	// ============ Layer 3: Fallback wait ============
 	sortAccountsByPriorityAndLastUsed(candidates, false)
+	deferFailedOpenAIOrigins(failedOrigins, candidates, func(a *Account) *Account { return a })
 	if rateOrder.enabled {
 		sort.SliceStable(candidates, func(i, j int) bool {
 			return rateOrder.compare(candidates[i], candidates[j]) < 0

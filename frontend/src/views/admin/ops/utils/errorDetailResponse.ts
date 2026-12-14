@@ -46,7 +46,7 @@ export function resolveUpstreamPayload(
 
   const candidates = [
     detail.upstream_error_detail,
-    detail.upstream_errors,
+    JSON.stringify(parseUpstreamEvents(detail.upstream_errors)),
     detail.upstream_error_message
   ]
 
@@ -99,10 +99,27 @@ export interface ReportedHeaderGroup {
   headers: Array<{ name: string; value: string }>
 }
 
+// Historical URLs can include credentials and custom path segments. Keep only
+// the HTTP origin and known endpoint suffixes in both the timeline and JSON.
+function safeUpstreamUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !/^https?:\/\/[^/\\?#\s]/i.test(raw)) return undefined
+  try {
+    const url = new URL(raw)
+    const endpoint = url.pathname.match(/\/(?:v1\/)?(?:responses(?:\/compact)?|chat\/completions|messages)$/)
+    return url.origin + (endpoint?.[0] || '')
+  } catch {
+    return undefined
+  }
+}
+
 export function parseUpstreamEvents(raw: string | null | undefined): OpsUpstreamErrorEvent[] {
   if (!raw) return []
   try {
-    const parsed: unknown = JSON.parse(raw)
+    const parsed: unknown = JSON.parse(raw, (key, value) => {
+      if (key === 'upstream_url') return safeUpstreamUrl(value)
+      if (key === 'upstream_model' || key === 'cf_ray') return typeof value === 'string' ? value.trim() : undefined
+      return value
+    })
     if (Array.isArray(parsed)) return parsed.filter(event => event && typeof event === 'object' && !Array.isArray(event))
   } catch {
     return []

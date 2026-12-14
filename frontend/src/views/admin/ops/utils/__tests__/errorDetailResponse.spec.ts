@@ -98,6 +98,25 @@ describe('errorDetailResponse', () => {
     }))).toBe('message payload')
   })
 
+  it('keeps only HTTP origins and known endpoint suffixes in correlated event previews', () => {
+    const upstream_errors = JSON.stringify([
+      { upstream_url: 'https://user:pass@relay.test/private/chat/completions?key=secret' },
+      { upstream_url: 'http://relay.test:8080/v1/responses/compact' },
+      { upstream_url: 'https://relay.test/private/endpoint' },
+      { upstream_url: 'file:///private' },
+      { upstream_url: 'https:///private' },
+      { upstream_url: null, upstream_model: { invalid: true }, cf_ray: 1, detail: 'error code: 502' }
+    ])
+    expect(JSON.parse(resolveUpstreamPayload({ upstream_errors }))).toEqual([
+      { upstream_url: 'https://relay.test/chat/completions' },
+      { upstream_url: 'http://relay.test:8080/v1/responses/compact' },
+      { upstream_url: 'https://relay.test' },
+      {},
+      {},
+      { detail: 'error code: 502' }
+    ])
+  })
+
   it('treats empty JSON placeholders in upstream payload as empty', () => {
     expect(resolveUpstreamPayload(makeDetail({
       upstream_error_detail: '',

@@ -69,6 +69,38 @@ describe('OpsErrorDetailModal', () => {
     expect(mocks.copyToClipboard).toHaveBeenCalledWith('upstream-a', 'admin.usage.upstreamRequestIdCopied')
   })
 
+  it('shows only the route observed for each 502 attempt and redacts historical URLs in the JSON', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 8, phase: 'upstream', status_code: 502, upstream_model: 'last-model',
+      upstream_errors: JSON.stringify([
+        {
+          account_id: 253, upstream_status_code: 502, detail: 'error code: 502',
+          upstream_url: 'https://private-user:private-password@relay.test:8443/private-path/v1/responses?private-query#private-fragment',
+          upstream_model: 'first-model', cf_ray: '1234567890abcdef-HKG'
+        },
+        { account_id: 164, upstream_status_code: 502, upstream_model: 'last-model' },
+        { account_id: 42, upstream_status_code: 502, detail: 'error code: 502' },
+        { account_id: 43, upstream_status_code: 429, upstream_url: 'https://other.test/v1/responses' }
+      ])
+    })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 8, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+
+    const rows = wrapper.findAll('[data-testid="error-attempts"] li')
+    const route = '[data-testid="upstream-attempt-route"]'
+    expect(rows[0].get(route).text()).toContain('https://relay.test:8443/v1/responses')
+    expect(rows[0].get(route).text()).toContain('first-model')
+    expect(rows[0].get(route).text()).toContain('CF-Ray: 1234567890abcdef-HKG')
+    expect(rows[1].get(route).text()).toBe('admin.ops.errorDetail.upstreamModel: last-model')
+    expect(rows[2].find(route).exists()).toBe(false)
+    expect(rows[3].find(route).exists()).toBe(false)
+    expect(wrapper.get('pre').text()).toContain('https://relay.test:8443/v1/responses')
+    expect(wrapper.html()).not.toContain('private-')
+  })
+
   it('distinguishes a provider image permission error, its tool signals and the gateway status', async () => {
     const message = 'Image generation is not enabled for this group'
     const attempt = { account_id: 7728, upstream_status_code: 403, message }

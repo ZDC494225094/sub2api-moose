@@ -566,6 +566,14 @@ const (
 	opsUpstreamErrorsQueueMaxBytes = 512 * 1024
 )
 
+func opsAttemptModel(model string) string {
+	model = truncateString(strings.TrimSpace(model), 200)
+	if strings.ContainsAny(model, "\x00\r\n") {
+		return ""
+	}
+	return model
+}
+
 func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 	if entry == nil || len(entry.UpstreamErrors) == 0 {
 		return nil
@@ -598,6 +606,8 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 		out.AccountName = truncateString(strings.TrimSpace(out.AccountName), 128)
 		out.ProxyName = truncateString(strings.TrimSpace(out.ProxyName), 128)
 		out.UpstreamRequestID = truncateString(strings.TrimSpace(out.UpstreamRequestID), 128)
+		out.UpstreamModel = opsAttemptModel(out.UpstreamModel)
+		out.CFRay = validOpsCFRay(out.CFRay)
 		out.UpstreamURL = truncateString(strings.TrimSpace(out.UpstreamURL), urlMaxLen)
 		if body := strings.TrimSpace(out.UpstreamResponseBody); keepBody && body != "" {
 			out.UpstreamResponseBody, _ = sanitizeErrorBodyForStorage(body, OpsErrorLogQueueBodyMaxBytes)

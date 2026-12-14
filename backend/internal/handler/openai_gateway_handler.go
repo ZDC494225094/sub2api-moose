@@ -1169,6 +1169,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					}
 					failoverSwitchFields = appendUpstreamRetryAfterField(failoverSwitchFields, failoverErr)
 					reqLog.Warn("openai.upstream_failover_switching", failoverSwitchFields...)
+					if previousResponseID == "" && !requireCompact && !imageIntent && !gjson.GetBytes(body, "conversation").Exists() {
+						selectionCtx = service.WithOpenAI502Failover(selectionCtx, account, failoverErr)
+					}
 					continue
 				}
 				h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, forwardModel, requireCompact, result), false, nil, err)
@@ -1803,6 +1806,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 						zap.Int("max_switches", maxAccountSwitches),
 					}, failoverErr)
 					reqLog.Warn("openai_messages.upstream_failover_switching", switchFields...)
+					selectionCtx = service.WithOpenAI502Failover(selectionCtx, account, failoverErr)
 					continue
 				}
 				if result != nil && result.ClientDisconnect {

@@ -146,7 +146,7 @@ func (s *OpenAIGatewayService) failoverOpenAIUpstreamHTTPError(
 	if len(imageChecks) > 0 {
 		imageCheck = imageChecks[0]
 	}
-	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+	appendOpenAIHTTPUpstreamError(c, resp, upstreamModel, OpsUpstreamErrorEvent{
 		ProxyID:            opsUpstreamProxyID(account),
 		ProxyName:          opsUpstreamProxyName(account),
 		Platform:           account.Platform,
