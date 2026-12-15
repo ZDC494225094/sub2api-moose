@@ -18,6 +18,15 @@
     ]
   },
   {
+    "id": "request-trace",
+    "patterns": [
+      "^backend/internal/customize/modules/requesttrace/",
+      "^backend/internal/customize/migrations/sql/request-trace/",
+      "^backend/internal/customize/wiring/request_trace",
+      "^frontend/src/extensions/modules/request-trace/"
+    ]
+  },
+  {
     "id": "iq-monitor",
     "patterns": [
       "^backend/internal/customize/modules/iqmonitor/",

@@ -31,6 +31,7 @@ export const extensionPaths = {
   invoices: ['/invoices', '/admin/invoices'],
   // Per-user access is checked by the module itself (allowlist or all users).
   'iq-monitor': ['/iq-monitor', '/admin/iq-monitor'],
+  'request-trace': ['/request-trace', '/admin/request-trace'],
 } as const
 
 export type ExtensionId = keyof typeof extensionPaths

@@ -262,5 +262,15 @@
     "disable_behavior": "关闭后停止新一轮测试与投稿审核，公开页与管理接口停用；已有轮次、结果、回答、题库、目标和投稿全部保留，重新开启后继续。",
     "paths": ["/iq-monitor", "/admin/iq-monitor"],
     "gates": ["/api/v1/iq-monitor/*", "/api/v1/admin/iq-monitor/*"]
+  },
+  {
+    "id": "request-trace",
+    "name": "请求追踪",
+    "description": "按请求 ID 关联本站用量与账号状态，展示账号额度及重置时间。管理员可单独控制用户入口和可见范围。",
+    "managed": true,
+    "audience": "public",
+    "disable_behavior": "关闭后停止同步，隐藏用户和管理入口，停用查询与配置接口，保留配置及历史关联。",
+    "paths": ["/request-trace", "/admin/request-trace"],
+    "gates": ["/api/v1/request-trace/*", "/api/v1/admin/request-trace/*"]
   }
 ]

@@ -25,6 +25,7 @@ var ProviderSet = wire.NewSet(
 	ProvideGatewayLogArchive,
 	ProvideInvoices,
 	ProvideIQMonitor,
+	ProvideRequestTrace,
 	repository.NewOperationsRepository,
 	service.NewOperationsService,
 	service.NewOperationsMarketingEmailService,

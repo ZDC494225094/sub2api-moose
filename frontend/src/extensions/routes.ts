@@ -40,6 +40,19 @@ export const customExtensionRoutes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, requiresAdmin: false, title: '降智监测' },
   },
   {
+    path: '/admin/request-trace',
+    name: 'AdminRequestTrace',
+    component: () => import('./modules/request-trace/RequestTraceView.vue'),
+    props: { admin: true },
+    meta: { requiresAuth: true, requiresAdmin: true, title: '请求追踪' },
+  },
+  {
+    path: '/request-trace',
+    name: 'RequestTrace',
+    component: () => import('./modules/request-trace/RequestTraceView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: '请求追踪' },
+  },
+  {
     path: '/admin/guide',
     name: 'AdminUserGuide',
     component: () => import('./modules/user-guide/AdminGuideView.vue'),

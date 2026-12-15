@@ -634,6 +634,48 @@
       "scope": "管理接口在管理员认证之后校验开关；审核状态迁移为条件更新，作废与驳回在同一事务内释放订单；关闭后保留全部已提交数据。"
     },
     {
+      "module": "request-trace",
+      "checkpoint": "/api/v1/request-trace/*",
+      "read": {
+        "file": "backend/internal/customize/http.go",
+        "marker": "m.Enabled(c.Request.Context(), id)"
+      },
+      "call": {
+        "file": "backend/internal/server/routes/custom_extensions.go",
+        "marker": "h.Extensions.RequestTrace.RegisterUser(authenticated, extensions)"
+      },
+      "test": {
+        "file": "backend/internal/server/routes/custom_extensions_test.go",
+        "marker": "TestCustomRouteRegistrarsEnforceGatesAfterHostMiddleware"
+      },
+      "feature": {
+        "file": "backend/internal/customize/modules/requesttrace/http.go",
+        "marker": "func (h *Handler) RegisterUser("
+      },
+      "scope": "用户查询校验插件与展示开关，按登录身份读取本站请求，默认只展示本人关联的账号。"
+    },
+    {
+      "module": "request-trace",
+      "checkpoint": "/api/v1/admin/request-trace/*",
+      "read": {
+        "file": "backend/internal/customize/http.go",
+        "marker": "m.Enabled(c.Request.Context(), id)"
+      },
+      "call": {
+        "file": "backend/internal/server/routes/custom_extensions.go",
+        "marker": "h.Extensions.RequestTrace.RegisterAdmin(admin, extensions)"
+      },
+      "test": {
+        "file": "backend/internal/server/routes/custom_extensions_test.go",
+        "marker": "TestCustomRouteRegistrarsEnforceGatesAfterHostMiddleware"
+      },
+      "feature": {
+        "file": "backend/internal/customize/modules/requesttrace/http.go",
+        "marker": "func (h *Handler) RegisterAdmin("
+      },
+      "scope": "管理接口继承管理员鉴权，凭证加密保存。关闭插件后停止发起同步，保留配置和历史关联。"
+    },
+    {
       "module": "iq-monitor",
       "checkpoint": "/api/v1/iq-monitor/*",
       "read": {

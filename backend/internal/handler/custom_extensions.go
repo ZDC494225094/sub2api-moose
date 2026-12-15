@@ -7,6 +7,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/iqmonitor"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/marketing"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/rechargecampaigns"
+	"github.com/Wei-Shaw/sub2api/internal/customize/modules/requesttrace"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/userguide"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/wechat"
 	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
@@ -21,6 +22,7 @@ type ExtensionHandlers struct {
 	GatewayLogArchive *gatewaylogarchive.Handler
 	Invoices          *invoices.Handler
 	IQMonitor         *iqmonitor.Handler
+	RequestTrace      *requesttrace.Handler
 	Marketing         *marketing.Handler[service.RedeemCode]
 	Wechat            *wechat.Handler
 	Operations        *admin.OperationsHandler
@@ -28,6 +30,10 @@ type ExtensionHandlers struct {
 	Playground        *PlaygroundHandler
 }
 
-func NewExtensionHandlers(operations *admin.OperationsHandler, playground *PlaygroundHandler, campaigns *rechargecampaigns.Handler, marketingHandler *marketing.Handler[service.RedeemCode], wechatHandler *wechat.Handler, bot *botnotify.Handler, guide *userguide.Handler, archive *gatewaylogarchive.Handler, invoicesHandler *invoices.Handler, iqMonitor *iqmonitor.Handler) *ExtensionHandlers {
-	return &ExtensionHandlers{Operations: operations, Playground: playground, RechargeCampaigns: campaigns, Marketing: marketingHandler, Wechat: wechatHandler, BotNotify: bot, UserGuide: guide, GatewayLogArchive: archive, Invoices: invoicesHandler, IQMonitor: iqMonitor}
+func NewExtensionHandlers(operations *admin.OperationsHandler, playground *PlaygroundHandler, campaigns *rechargecampaigns.Handler, marketingHandler *marketing.Handler[service.RedeemCode], wechatHandler *wechat.Handler, bot *botnotify.Handler, guide *userguide.Handler, archive *gatewaylogarchive.Handler, invoicesHandler *invoices.Handler, iqMonitor *iqmonitor.Handler, trace *requesttrace.Handler) *ExtensionHandlers {
+	return &ExtensionHandlers{
+		Operations: operations, Playground: playground, RechargeCampaigns: campaigns, Marketing: marketingHandler,
+		Wechat: wechatHandler, BotNotify: bot, UserGuide: guide, GatewayLogArchive: archive,
+		Invoices: invoicesHandler, IQMonitor: iqMonitor, RequestTrace: trace,
+	}
 }

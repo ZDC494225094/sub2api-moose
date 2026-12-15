@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/iqmonitor"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/marketing"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/rechargecampaigns"
+	"github.com/Wei-Shaw/sub2api/internal/customize/modules/requesttrace"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/userguide"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/wechat"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
@@ -90,7 +91,10 @@ func TestCustomRouteRegistrarsEnforceGatesAfterHostMiddleware(t *testing.T) {
 	m := customize.NewManager(s)
 	r := gin.New()
 	r.Use(m.PageMiddleware())
-	h := &handler.Handlers{Extensions: &handler.ExtensionHandlers{Playground: &handler.PlaygroundHandler{}, Operations: &adminhandler.OperationsHandler{}, RechargeCampaigns: &rechargecampaigns.Handler{}}}
+	h := &handler.Handlers{Extensions: &handler.ExtensionHandlers{
+		Playground: &handler.PlaygroundHandler{}, Operations: &adminhandler.OperationsHandler{},
+		RechargeCampaigns: &rechargecampaigns.Handler{}, RequestTrace: &requesttrace.Handler{},
+	}}
 	authenticated := r.Group("/api/v1", func(c *gin.Context) {
 		if c.GetHeader("X-Test-Auth") != "yes" {
 			c.AbortWithStatus(http.StatusUnauthorized)
@@ -115,6 +119,14 @@ func TestCustomRouteRegistrarsEnforceGatesAfterHostMiddleware(t *testing.T) {
 	admin.GET("/dashboard/stats", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	for _, tc := range []struct{ method, path string }{
+		{"GET", "/api/v1/request-trace/access"},
+		{"GET", "/api/v1/request-trace/accounts"},
+		{"GET", "/api/v1/request-trace/records"},
+		{"GET", "/api/v1/admin/request-trace/accounts"},
+		{"GET", "/api/v1/admin/request-trace/records"},
+		{"GET", "/api/v1/admin/request-trace/config"},
+		{"PUT", "/api/v1/admin/request-trace/config"},
+		{"POST", "/api/v1/admin/request-trace/sync"},
 		{"POST", "/api/v1/playground/runs"},
 		{"POST", "/api/v1/canvas/runs"}, {"GET", "/api/v1/canvas/config"},
 		{"GET", "/api/v1/admin/dashboard/operations-funnel"},

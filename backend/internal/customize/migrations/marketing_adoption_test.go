@@ -33,7 +33,7 @@ func TestMarketingAdoptionIsSeparateFromFrozenV1(t *testing.T) {
 			require.Equal(t, 1, recorded(t, conn))
 			require.NoError(t, (Runner{}).Apply(ctx, conn))
 			current := flags(t, conn)
-			require.Len(t, current, 20)
+			require.Len(t, current, 21)
 			want := "false"
 			if legacy {
 				want = "true"
@@ -85,7 +85,7 @@ func TestMarketingAdoptionLedgerFailureRollsBackOnlyItsMigration(t *testing.T) {
 	execute(t, conn, `CREATE TRIGGER reject_marketing_ledger BEFORE INSERT ON custom_extension_schema_migrations
  WHEN NEW.module_id='marketing-tools' BEGIN SELECT RAISE(ABORT,'marketing ledger failed'); END`)
 	require.ErrorContains(t, (Runner{}).Apply(ctx, conn), "marketing ledger failed")
-	require.Equal(t, 16, recorded(t, conn))
+	require.Equal(t, 17, recorded(t, conn))
 	require.Len(t, flags(t, conn), 13)
 	require.NotContains(t, flags(t, conn), customize.Key("marketing-tools"))
 	execute(t, conn, "DROP TRIGGER reject_marketing_ledger")

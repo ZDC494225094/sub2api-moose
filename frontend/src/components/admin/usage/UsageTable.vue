@@ -309,8 +309,15 @@
           </div>
         </template>
 
-        <template #cell-created_at="{ value }">
+        <template #cell-created_at="{ value, row }">
           <span class="text-sm text-gray-600 dark:text-gray-400">{{ formatDateTime(value) }}</span>
+          <router-link
+            v-if="tracePath && row.id > 0 && !row.run && row.request_kind !== 'error'"
+            :to="{ path: tracePath, query: { usage_id: row.id } }"
+            class="mt-0.5 flex w-fit items-center gap-1 text-xs text-primary-600 hover:underline dark:text-primary-400"
+          >
+            <Icon name="link" size="xs" />请求追踪
+          </router-link>
         </template>
 
         <template #cell-request_id="{ row }">
@@ -626,6 +633,7 @@
 import { computed, nextTick, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { traceAccess } from '@/extensions/modules/request-trace/access'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { getTooltipPosition } from '@/utils/floatingPanel'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
@@ -722,6 +730,10 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const copiedRequestId = ref<string | null>(null)
 const showAccountBilling = props.showAccountBilling
+const tracePath = computed(() => {
+  if (showAccountBilling) return traceAccess.value.admin ? '/admin/request-trace' : ''
+  return traceAccess.value.user ? '/request-trace' : ''
+})
 const showUpstreamEndpoint = props.showUpstreamEndpoint
 const ipGeoBatchLoading = ref(false)
 

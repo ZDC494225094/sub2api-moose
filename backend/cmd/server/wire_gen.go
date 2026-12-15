@@ -358,7 +358,8 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	gatewaylogarchiveHandler := wiring.ProvideGatewayLogArchive(db, secretEncryptor, settingService)
 	invoicesHandler := wiring.ProvideInvoices(db)
 	iqmonitorHandler := wiring.ProvideIQMonitor(db, settingService, botnotifyHandler)
-	extensionHandlers := handler.NewExtensionHandlers(operationsHandler, playgroundHandler, rechargecampaignsHandler, marketingHandler, wechatHandler, botnotifyHandler, userguideHandler, gatewaylogarchiveHandler, invoicesHandler, iqmonitorHandler)
+	requesttraceHandler := wiring.ProvideRequestTrace(db, secretEncryptor, settingService)
+	extensionHandlers := handler.NewExtensionHandlers(operationsHandler, playgroundHandler, rechargecampaignsHandler, marketingHandler, wechatHandler, botnotifyHandler, userguideHandler, gatewaylogarchiveHandler, invoicesHandler, iqmonitorHandler, requesttraceHandler)
 	modelPlazaHandler := handler.NewModelPlazaHandler(modelPlazaService, apiKeyService, settingService)
 	imageTaskStore := repository.NewImageTaskStore(redisClient)
 	imageTaskService := service.ProvideImageTaskService(imageTaskStore, imageStorageSettingService)
@@ -509,6 +510,9 @@ func provideCleanup(
 		}
 		if extensions != nil && extensions.IQMonitor != nil {
 			extensions.IQMonitor.Runtime.Stop()
+		}
+		if extensions != nil && extensions.RequestTrace != nil {
+			extensions.RequestTrace.Runtime.Stop()
 		}
 
 		if playgroundRuns != nil {

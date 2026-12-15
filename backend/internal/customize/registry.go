@@ -229,6 +229,8 @@ func RequestExtension(method, path string) string {
 		return "iq-monitor"
 	case pathUnder(path, "/admin/iq-monitor"):
 		return "iq-monitor"
+	case pathUnder(path, "/request-trace"), pathUnder(path, "/admin/request-trace"):
+		return "request-trace"
 	case method == "POST" && path == "/api/v1/playground/runs":
 		return "playground"
 	case path == "/api/v1/canvas/config" || (method == "POST" && path == "/api/v1/canvas/runs"):

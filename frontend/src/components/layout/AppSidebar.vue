@@ -209,6 +209,7 @@
 import { useExtensionStore } from '@/extensions/store'
 import { useInvoiceAccess } from '@/extensions/modules/invoices/useInvoiceAccess'
 import { useIQMonitorAccess } from '@/extensions/modules/iq-monitor/useIQMonitorAccess'
+import { refreshTraceAccess, traceAccess } from '@/extensions/modules/request-trace/access'
 import { useThemeMode } from '@/extensions/modules/console-theme/themeMode'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -543,6 +544,10 @@ const IQMonitorIcon = {
   render: () => h(Icon, { name: 'beaker' })
 }
 
+const TraceIcon = {
+  render: () => h(Icon, { name: 'link' })
+}
+
 const UserGuideIcon = {
   render: () => h(Icon, { name: 'book' })
 }
@@ -825,6 +830,7 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
     { path: '/canvas/', label: t('nav.infiniteCanvas'), icon: PlaygroundIcon, externalUrl: '/canvas/', featureFlag: flagInfiniteCanvas },
     { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },
     { path: '/usage', label: t('nav.usage'), icon: ChartIcon, hideInSimpleMode: true },
+    { path: '/request-trace', label: '请求追踪', icon: TraceIcon, featureFlag: () => traceAccess.value.user },
     { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, hideInSimpleMode: true, featureFlag: flagAvailableChannels },
     { path: '/monitor', label: t('nav.channelStatus'), icon: SignalIcon, featureFlag: flagChannelMonitor },
     { path: '/iq-monitor', label: '降智监测', icon: IQMonitorIcon, featureFlag: flagIQMonitorAccess },
@@ -945,6 +951,7 @@ const adminNavItems = computed((): NavItem[] => {
     },
     { path: '/admin/invoices', label: '发票管理', icon: OrderIcon, hideInSimpleMode: true },
     { path: '/admin/usage', label: t('nav.usage'), icon: ChartIcon },
+    { path: '/admin/request-trace', label: '请求追踪', icon: TraceIcon },
     { path: '/admin/storage-assets', label: '存储素材', icon: PlaygroundIcon },
     { path: '/admin/canvas-runs', label: '画布任务', icon: PlaygroundIcon },
     { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
@@ -1061,6 +1068,12 @@ watch(
 watch(
   () => [useExtensionStore().enabled('invoices'), authStore.user?.id] as const,
   () => { void refreshInvoiceAccess() },
+  { immediate: true },
+)
+
+watch(
+  () => [useExtensionStore().enabled('request-trace'), authStore.user?.id, authStore.isAdmin] as const,
+  () => { void refreshTraceAccess() },
   { immediate: true },
 )
 

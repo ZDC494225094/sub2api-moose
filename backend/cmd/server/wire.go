@@ -155,6 +155,9 @@ func provideCleanup(
 		if extensions != nil && extensions.IQMonitor != nil {
 			extensions.IQMonitor.Runtime.Stop()
 		}
+		if extensions != nil && extensions.RequestTrace != nil {
+			extensions.RequestTrace.Runtime.Stop()
+		}
 		// Stop producers before shutting down billing workers and storage.
 		if playgroundRuns != nil {
 			playgroundRuns.Stop()

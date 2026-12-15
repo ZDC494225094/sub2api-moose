@@ -18,6 +18,9 @@ func registerCustomUserRoutes(authenticated *gin.RouterGroup, h *handler.Handler
 	if h != nil && h.Extensions != nil && h.Extensions.IQMonitor != nil {
 		h.Extensions.IQMonitor.RegisterUser(authenticated, extensions)
 	}
+	if h != nil && h.Extensions != nil && h.Extensions.RequestTrace != nil {
+		h.Extensions.RequestTrace.RegisterUser(authenticated, extensions)
+	}
 	// Core-only hosts and upstream route tests do not have to construct plugins.
 	if h == nil || h.Extensions == nil || h.Extensions.Playground == nil {
 		return
@@ -57,6 +60,9 @@ func registerCustomOperationsRoutes(admin *gin.RouterGroup, h *handler.Handlers,
 	}
 	if h != nil && h.Extensions != nil && h.Extensions.IQMonitor != nil {
 		h.Extensions.IQMonitor.RegisterAdmin(admin, extensions)
+	}
+	if h != nil && h.Extensions != nil && h.Extensions.RequestTrace != nil {
+		h.Extensions.RequestTrace.RegisterAdmin(admin, extensions)
 	}
 	if h != nil && h.Extensions != nil && h.Extensions.Playground != nil {
 		// Detail of a failed playground / canvas run listed in usage records.
