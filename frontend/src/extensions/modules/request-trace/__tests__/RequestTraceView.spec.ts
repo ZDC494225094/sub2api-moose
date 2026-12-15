@@ -53,13 +53,36 @@ beforeEach(() => {
   route.query = {}
   auth.user.id = 1
   extensions.flags['request-trace'] = true
-  push.mockReset()
+  push.mockReset().mockImplementation(({ query }) => { route.query = query ?? {} })
   vi.mocked(traceAPI.accounts).mockReset().mockResolvedValue(overview)
   vi.mocked(traceAPI.records).mockReset().mockResolvedValue(records)
 })
 
 describe('RequestTraceView', () => {
+  it.each([true, false])('opens the pool table first, then filters and traces an account (admin=%s)', async admin => {
+    const limited = { ...overview.accounts[0], code: '001122334455', status: 'limited' as const, schedulable: false }
+    vi.mocked(traceAPI.accounts).mockResolvedValue({ ...overview, accounts: [...overview.accounts, limited] })
+    const wrapper = mountView(admin)
+    await flushPromises()
+    expect(wrapper.get('h1').text()).toBe('Claude 号池与溯源')
+    expect(wrapper.findAll('table[aria-label="Claude 号池"] tbody tr')).toHaveLength(2)
+    expect(traceAPI.records).not.toHaveBeenCalled()
+    await wrapper.get('button[data-status="limited"]').trigger('click')
+    expect(wrapper.get('button[data-status="limited"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.get('tbody').text()).toContain(limited.code)
+    await wrapper.get('tbody .trace-action').trigger('click')
+    await flushPromises()
+    expect(traceAPI.records).toHaveBeenCalledWith(admin, { page: 1, code: limited.code })
+    expect(wrapper.get('.trace-table').text()).toContain('local-request')
+    await wrapper.get('.trace-tab').trigger('click')
+    await flushPromises()
+    expect(route.query).toEqual({})
+    expect(wrapper.get('.pool-table tbody').text()).toContain(limited.code)
+  })
+
   it('discards late admin responses after switching to the user view', async () => {
+    route.query = { tab: 'requests' }
     let finishAdmin!: (result: Records) => void
     vi.mocked(traceAPI.accounts).mockResolvedValueOnce({
       ...overview, all_accounts: true, accounts: [{ ...overview.accounts[0], name: 'private-name' }],
@@ -76,8 +99,10 @@ describe('RequestTraceView', () => {
     expect(wrapper.get('tbody').text()).toContain('local-request')
     expect(wrapper.get('tbody').text()).toContain(code)
     expect(wrapper.text()).not.toContain('private')
-    await wrapper.get('button[aria-pressed="false"]').trigger('click')
-    expect(wrapper.get('article h3').text()).toBe(code)
+    await wrapper.get('.trace-tab[aria-pressed="false"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.pool-table tbody').text()).toContain(code)
+    expect(wrapper.text()).not.toContain('private')
   })
 
   it('uses the local usage ID for a deep link and only the public code for reverse lookup', async () => {
@@ -93,6 +118,7 @@ describe('RequestTraceView', () => {
   })
 
   it('removes the open detail, account summary and records on a denied refresh', async () => {
+    route.query = { request_id: 'local-request' }
     const wrapper = mountView()
     await flushPromises()
     await wrapper.get('tbody td:last-child button').trigger('click')
@@ -106,6 +132,7 @@ describe('RequestTraceView', () => {
   })
 
   it('clears the previous account on session change and stops loading when the extension closes', async () => {
+    route.query = { tab: 'requests' }
     const wrapper = mountView()
     await flushPromises()
     await wrapper.get('tbody td:last-child button').trigger('click')

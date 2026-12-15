@@ -1,5 +1,6 @@
 import type { RouteRecordRaw } from 'vue-router'
 import { marketingRoutes } from './modules/marketing/routes'
+import { requestTraceTitle } from './modules/request-trace/display'
 
 // Host route registration stays one spread, independent of the number of extensions.
 export const customExtensionRoutes: RouteRecordRaw[] = [
@@ -44,13 +45,13 @@ export const customExtensionRoutes: RouteRecordRaw[] = [
     name: 'AdminRequestTrace',
     component: () => import('./modules/request-trace/RequestTraceView.vue'),
     props: { admin: true },
-    meta: { requiresAuth: true, requiresAdmin: true, title: '请求追踪' },
+    meta: { requiresAuth: true, requiresAdmin: true, title: requestTraceTitle },
   },
   {
     path: '/request-trace',
     name: 'RequestTrace',
     component: () => import('./modules/request-trace/RequestTraceView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: false, title: '请求追踪' },
+    meta: { requiresAuth: true, requiresAdmin: false, title: requestTraceTitle },
   },
   {
     path: '/admin/guide',
