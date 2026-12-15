@@ -4,9 +4,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { formatDateOnly, formatDateTimeToMinute } from '@/utils/format'
 import AccountQuotas from './AccountQuotas.vue'
 import AccountStatus from './AccountStatus.vue'
-import QuotaMeter from './QuotaMeter.vue'
 import type { TraceAccount } from './api'
-import { quotaWindows } from './display'
 
 const props = defineProps<{ accounts: TraceAccount[] }>()
 const emit = defineEmits<{ trace: [code: string] }>()
@@ -25,7 +23,7 @@ watch(() => props.accounts, rows => {
           <th scope="col">账号<span class="inline-plan"> / 套餐</span></th>
           <th scope="col" class="plan">套餐</th>
           <th scope="col" class="status">状态</th>
-          <th v-for="window in quotaWindows" :key="window.key" scope="col" class="quota">{{ window.label }} 已用</th>
+          <th scope="col" class="quota">用量窗口</th>
           <th scope="col" class="created">创建时间</th>
           <th scope="col" class="action">操作</th>
         </tr>
@@ -55,9 +53,8 @@ watch(() => props.accounts, rows => {
               <div v-if="account.banned_today" class="secondary">今日停用</div>
               <time class="compact-date secondary" :datetime="account.created_at" :title="`创建于 ${formatDateTimeToMinute(account.created_at)}`">{{ formatDateOnly(account.created_at) }}</time>
             </td>
-            <td v-for="window in quotaWindows" :key="window.key" class="quota">
-              <QuotaMeter v-if="account[window.key]" :value="account[window.key]" :label="window.label" compact />
-              <span v-else class="text-gray-400 dark:text-gray-500" aria-label="暂无额度数据">—</span>
+            <td class="quota">
+              <AccountQuotas :account="account" />
             </td>
             <td class="created">
               <time :datetime="account.created_at" :title="formatDateTimeToMinute(account.created_at)">{{ formatDateOnly(account.created_at) }}</time>
@@ -71,7 +68,7 @@ watch(() => props.accounts, rows => {
           <tr v-if="expanded === account.code" class="details-row">
             <td colspan="3">
               <div class="mb-3 flex flex-wrap items-center justify-between gap-1 text-xs text-gray-500 dark:text-gray-400">
-                <span>额度已用比例</span><span>创建于 {{ formatDateTimeToMinute(account.created_at) }}</span>
+                <span>用量窗口</span><span>创建于 {{ formatDateTimeToMinute(account.created_at) }}</span>
               </div>
               <AccountQuotas :account="account" />
             </td>
@@ -92,7 +89,7 @@ thead th { @apply whitespace-nowrap border-gray-200 bg-gray-50 py-3 text-xs font
 .account-row { @apply transition-colors hover:bg-gray-50/80 dark:hover:bg-dark-700/40; }
 .plan { width: 13%; }
 .status { width: 104px; }
-.quota { width: 15%; }
+.quota { width: 45%; }
 .created { @apply w-28 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400; }
 .action { @apply w-24 pr-5 text-right; }
 .trace-action { @apply inline-flex items-center gap-1 whitespace-nowrap py-1 text-sm font-medium text-primary-700 hover:underline dark:text-primary-400; }
@@ -103,13 +100,13 @@ thead th { @apply whitespace-nowrap border-gray-200 bg-gray-50 py-3 text-xs font
   .inline-plan { display: block; }
   span.inline-plan { display: inline; }
   .status { width: 90px; }
-  .quota { width: 16%; }
+  .quota { width: 48%; }
   .action { width: 88px; }
   th, td { @apply px-2; }
 }
 @container (max-width: 850px) {
   .created { display: none; }
-  .quota { width: 17%; }
+  .quota { width: 51%; }
   .compact-date { display: block; }
 }
 @container (max-width: 730px) {

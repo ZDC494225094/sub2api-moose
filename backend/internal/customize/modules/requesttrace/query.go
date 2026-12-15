@@ -92,6 +92,41 @@ type records struct {
 	HasMore bool     `json:"has_more"`
 }
 
+// Return only the IDs on this usage page with an account in the trace window.
+func (s *Store) linkedUsageIDs(ctx context.Context, uid int64, usageIDs []int64) ([]int64, error) {
+	ids := make([]int64, 0)
+	if len(usageIDs) == 0 {
+		return ids, nil
+	}
+	args := []any{time.Now().Add(-retention)}
+	placeholders := make([]string, len(usageIDs))
+	for i, id := range usageIDs {
+		args = append(args, id)
+		placeholders[i] = fmt.Sprintf("$%d", len(args))
+	}
+	query := `SELECT l.usage_id FROM request_trace_links l
+		JOIN usage_logs u ON u.id=l.usage_id AND u.user_id=l.user_id
+		WHERE l.created_at >= $1 AND l.code<>'' AND l.state IN ('candidate','confirmed')
+		AND l.usage_id IN (` + strings.Join(placeholders, ",") + `)`
+	if uid != 0 {
+		args = append(args, uid)
+		query += fmt.Sprintf(" AND u.user_id=$%d", len(args))
+	}
+	rows, err := s.DB.QueryContext(ctx, query+" ORDER BY l.usage_id", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) records(ctx context.Context, f filter) (records, error) {
 	result := records{Items: []record{}}
 	// A deep link from usage also shows an unlinked local row. Ordinary

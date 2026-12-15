@@ -12,10 +12,12 @@ const appStoreMocks = vi.hoisted(() => ({
 vi.mock('@/utils/ipGeoLookup', () => ipGeoMocks)
 vi.mock('@/stores/app', () => ({ useAppStore: () => appStoreMocks }))
 
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
+import { traceAccess } from '@/extensions/modules/request-trace/access'
+import { traceAPI } from '@/extensions/modules/request-trace/api'
 import en from '@/i18n/locales/en/admin/resources'
 import zh from '@/i18n/locales/zh/admin/resources'
 import UsageTable from '../UsageTable.vue'
@@ -151,6 +153,79 @@ const baseImageRow = {
   image_size_source: null,
   image_size_breakdown: null,
 }
+
+describe('usage trace links', () => {
+  const page = [
+    { id: 41, account_id: 8, upstream_request_id: 'unmatched' },
+    { id: 42 },
+    { id: 42, request_kind: 'error' },
+    { id: 42, run: { id: 9 } },
+    { id: 99, request_kind: 'error' },
+  ]
+
+  function mountPage(admin: boolean) {
+    return mount(UsageTable, {
+      props: { data: page, columns: [], showAccountBilling: admin },
+      global: {
+        stubs: {
+          DataTable: {
+            props: ['data'],
+            template: '<div><slot v-for="row in data" name="cell-created_at" :row="row" :value="row.created_at" /></div>',
+          },
+          RouterLink: RouterLinkStub,
+          Icon: true,
+        },
+      },
+    })
+  }
+
+  afterEach(() => {
+    traceAccess.value = { user: false, admin: false, userId: 0 }
+    vi.restoreAllMocks()
+  })
+
+  it.each([true, false])('only links attributed usage logs in a single page lookup (admin=%s)', async admin => {
+    const lookup = vi.spyOn(traceAPI, 'linkedUsageIds').mockResolvedValue([42])
+    const wrapper = mountPage(admin)
+    try {
+      expect(lookup).not.toHaveBeenCalled()
+      traceAccess.value = { user: true, admin, userId: 7 }
+      await flushPromises()
+      expect(lookup).toHaveBeenCalledTimes(1)
+      expect(lookup).toHaveBeenCalledWith(admin, [41, 42], expect.any(AbortSignal))
+      const links = wrapper.findAllComponents(RouterLinkStub)
+      expect(links).toHaveLength(1)
+      expect(links[0].props('to')).toEqual({
+        path: admin ? '/admin/request-trace' : '/request-trace', query: { usage_id: 42 },
+      })
+      await wrapper.setProps({ loading: true })
+      expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false)
+      expect(lookup).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('ignores late link results after switching users and hides links on lookup failure', async () => {
+    let finish!: (ids: number[]) => void
+    const lookup = vi.spyOn(traceAPI, 'linkedUsageIds')
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('unavailable'))
+    traceAccess.value = { user: true, admin: false, userId: 7 }
+    const wrapper = mountPage(false)
+    try {
+      traceAccess.value = { user: true, admin: false, userId: 8 }
+      await flushPromises()
+      expect(lookup).toHaveBeenCalledTimes(2)
+      expect(lookup.mock.calls[0][2].aborted).toBe(true)
+      finish([42])
+      await flushPromises()
+      expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})
 
 describe('admin UsageTable tooltip', () => {
   it('shows the two OpenAI cache-write buckets without Anthropic lifetime labels', async () => {

@@ -24,6 +24,7 @@ func (h *Handler) RegisterUser(group *gin.RouterGroup, manager *customize.Manage
 	g.GET("/access", h.access)
 	g.GET("/accounts", h.forUser(h.accounts))
 	g.GET("/records", h.forUser(h.records))
+	g.POST("/linked-usage-ids", h.forUser(h.linkedUsageIDs))
 }
 
 func (h *Handler) RegisterAdmin(group *gin.RouterGroup, manager *customize.Manager) {
@@ -33,6 +34,7 @@ func (h *Handler) RegisterAdmin(group *gin.RouterGroup, manager *customize.Manag
 	g.POST("/sync", h.sync)
 	g.GET("/accounts", func(c *gin.Context) { h.accounts(c, 0) })
 	g.GET("/records", func(c *gin.Context) { h.records(c, 0) })
+	g.POST("/linked-usage-ids", func(c *gin.Context) { h.linkedUsageIDs(c, 0) })
 }
 
 func (h *Handler) allowed(c *gin.Context) (int64, bool) {
@@ -94,6 +96,23 @@ func (h *Handler) records(c *gin.Context, uid int64) {
 		return
 	}
 	response.Success(c, result)
+}
+
+func (h *Handler) linkedUsageIDs(c *gin.Context, uid int64) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	var in struct {
+		UsageIDs []int64 `json:"usage_ids" binding:"required,min=1,max=1000,dive,gt=0"`
+	}
+	if c.ShouldBindJSON(&in) != nil {
+		response.BadRequest(c, "用量编号列表无效")
+		return
+	}
+	ids, err := h.Runtime.Store.linkedUsageIDs(c.Request.Context(), uid, in.UsageIDs)
+	if err != nil {
+		response.InternalError(c, "读取请求关联状态失败")
+		return
+	}
+	response.Success(c, gin.H{"usage_ids": ids})
 }
 
 func (h *Handler) getConfig(c *gin.Context) {

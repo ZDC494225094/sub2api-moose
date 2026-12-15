@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import UsageTokenCell from '@/components/admin/usage/UsageTokenCell.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -239,7 +240,7 @@ function showRecords(query: { code?: string; request_id?: string } = {}) {
             <div v-if="records?.items.length" class="overflow-x-auto">
               <table class="trace-table w-full whitespace-nowrap text-left">
                 <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-900/50 dark:text-gray-400">
-                  <tr><th>时间 / 请求 ID</th><th>模型</th><th>输入 / 输出</th><th>关联账号</th><th>当前状态</th><th><span class="sr-only">详情</span></th></tr>
+                  <tr><th>时间 / 请求 ID</th><th>模型</th><th>Token</th><th>关联账号</th><th>当前状态</th><th><span class="sr-only">详情</span></th></tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
                   <tr v-for="row in records.items" :key="row.id" class="hover:bg-gray-50 dark:hover:bg-dark-700/50">
@@ -250,7 +251,14 @@ function showRecords(query: { code?: string; request_id?: string } = {}) {
                       </button>
                     </td>
                     <td>{{ row.model }}<div class="trace-secondary">{{ row.stream ? '流式' : '非流式' }}{{ row.user_id ? ` · 用户 #${row.user_id}` : '' }}</div></td>
-                    <td class="tabular-nums"><span class="compact-label">输入 / 输出 </span>{{ format(row.input) }} <span class="text-gray-400">/</span> {{ format(row.output) }}</td>
+                    <td class="tabular-nums">
+                      <UsageTokenCell :usage="{
+                        input_tokens: row.input,
+                        output_tokens: row.output,
+                        cache_creation_tokens: row.cache_write,
+                        cache_read_tokens: row.cache_read,
+                      }" />
+                    </td>
                     <td>
                       <button v-if="row.code" class="trace-link font-mono" @click="selected = row">{{ row.name || row.code }}</button>
                       <div :class="row.code ? 'trace-secondary' : 'text-gray-400'">{{ selectedState[row.state] }}</div>
@@ -329,7 +337,6 @@ function showRecords(query: { code?: string; request_id?: string } = {}) {
 .trace-pagination { @apply flex items-center justify-end gap-3 border-t border-gray-100 px-5 py-3 text-xs tabular-nums text-gray-500 dark:border-dark-700 dark:text-gray-400; }
 th, td { @apply px-5 py-3; }
 th { @apply font-medium; }
-.compact-label { display: none; }
 @media (max-width: 900px), (min-width: 1024px) and (max-width: 1199px) {
   .trace-table, tbody { display: block; }
   thead { @apply sr-only; }
@@ -346,6 +353,5 @@ th { @apply font-medium; }
   td:nth-child(5) { grid-area: status; }
   td:nth-child(6) { grid-area: detail; }
   td:nth-child(n+4) { text-align: right; }
-  .compact-label { @apply inline text-xs text-gray-500 dark:text-gray-400; }
 }
 </style>

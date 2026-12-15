@@ -1,6 +1,9 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
+import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import dashboard from '@/i18n/locales/zh/dashboard'
+import adminResources from '@/i18n/locales/zh/admin/resources'
 import { traceAPI, type Overview, type Records } from '../api'
 import RequestTraceView from '../RequestTraceView.vue'
 
@@ -38,7 +41,9 @@ function mountView(admin = false) {
   return mount(RequestTraceView, {
     props: { admin },
     global: {
+      plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...dashboard, admin: adminResources } } })],
       stubs: {
+        Teleport: true,
         TraceSettings: true,
         BaseDialog: { props: ['show'], template: '<aside v-if="show"><slot /></aside>' },
         RouterLink: true,
@@ -59,6 +64,62 @@ beforeEach(() => {
 })
 
 describe('RequestTraceView', () => {
+  it('shows input, output and nonzero cache counts with exact token details in the same cell', async () => {
+    route.query = { tab: 'requests' }
+    const base = records.items[0]
+    vi.mocked(traceAPI.records).mockResolvedValueOnce({
+      has_more: false,
+      items: [
+        { ...base, input: 1234, output: 2587, cache_read: 128500, cache_write: 3856 },
+        { ...base, id: 43 },
+      ],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.get('thead th:nth-child(3)').text()).toBe('Token')
+    const [cached, uncached] = wrapper.findAll('tbody td:nth-child(3)')
+    expect(cached.findAll('span').map(span => span.text())).toEqual(['1,234', '2,587', '128.5K', '3.9K'])
+    expect(uncached.findAll('span').map(span => span.text())).toEqual(['10', '2'])
+    await cached.get('button').trigger('mouseenter')
+    const detail = cached.get('.fixed').text()
+    expect(detail).toContain('输入 Token1,234')
+    expect(detail).toContain('输出 Token2,587')
+    expect(detail).toContain('缓存创建 Token3,856')
+    expect(detail).toContain('缓存读取 Token128,500')
+    expect(detail).toContain('总 Token136,177')
+    await cached.get('button').trigger('mouseleave')
+    expect(cached.find('.fixed').exists()).toBe(false)
+  })
+
+  it('groups the available usage windows in one cell per account, including zero usage', async () => {
+    const base = overview.accounts[0]
+    vi.mocked(traceAPI.accounts).mockResolvedValueOnce({
+      ...overview,
+      accounts: [
+        {
+          ...base,
+          five_hour: { percent: 4.4, resetAt: null },
+          seven_day: { percent: 0.8, resetAt: null },
+          fable: { percent: 0.5, resetAt: null },
+        },
+        { ...base, code: '001122334455', seven_day: { percent: 0, resetAt: null } },
+        { ...base, code: '112233445566' },
+      ],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('thead th.quota').map(th => th.text())).toEqual(['用量窗口'])
+    const cells = wrapper.findAll('tbody td.quota')
+    expect(cells).toHaveLength(3)
+    expect(cells[0].findAll('.quota-row').map(row => row.text())).toEqual([
+      '5 小时4.4%—', '7 天总量0.8%—', 'Fable 7 天0.5%—',
+    ])
+    expect(cells[0].findAll('.quota-track')).toHaveLength(3)
+    expect(cells[1].text()).toBe('7 天总量0%—')
+    expect(cells[2].text()).toBe('暂无额度数据')
+  })
+
   it.each([true, false])('opens the pool table first, then filters and traces an account (admin=%s)', async admin => {
     const limited = { ...overview.accounts[0], code: '001122334455', status: 'limited' as const, schedulable: false }
     vi.mocked(traceAPI.accounts).mockResolvedValue({ ...overview, accounts: [...overview.accounts, limited] })

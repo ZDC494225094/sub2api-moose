@@ -91,6 +91,12 @@ export const traceAPI = {
     const { data } = await apiClient.get<Records>(`${admin ? adminPath : userPath}/records`, { params })
     return data
   },
+  async linkedUsageIds(admin: boolean, usageIds: number[], signal: AbortSignal) {
+    const { data } = await apiClient.post<{ usage_ids: number[] }>(
+      `${admin ? adminPath : userPath}/linked-usage-ids`, { usage_ids: usageIds }, { signal },
+    )
+    return data.usage_ids
+  },
   async config() {
     const { data } = await apiClient.get<TraceConfig>(`${adminPath}/config`)
     return data

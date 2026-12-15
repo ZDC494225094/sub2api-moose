@@ -1,15 +1,23 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import QuotaMeter from './QuotaMeter.vue'
 import type { TraceAccount } from './api'
 import { quotaWindows } from './display'
-defineProps<{ account: TraceAccount }>()
+
+const props = defineProps<{ account: TraceAccount }>()
+const windows = computed(() => quotaWindows.flatMap(({ key, label }) => {
+  const value = props.account[key]
+  return value ? [{ key, label, value }] : []
+}))
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-4">
-    <template v-for="window in quotaWindows" :key="window.key">
-      <QuotaMeter v-if="account[window.key]" :label="window.label" :value="account[window.key]" />
-    </template>
-    <span v-if="!account.five_hour && !account.seven_day && !account.fable" class="col-span-full text-xs text-gray-400">暂无额度数据</span>
+  <div class="quota-windows space-y-2">
+    <QuotaMeter v-for="item in windows" :key="item.key" :label="item.label" :value="item.value" />
+    <span v-if="!windows.length" class="text-xs text-gray-400">暂无额度数据</span>
   </div>
 </template>
+
+<style scoped>
+.quota-windows { container-type: inline-size; }
+</style>
