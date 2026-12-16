@@ -31,142 +31,70 @@
 
     <!-- Navigation -->
     <nav ref="sidebarNavRef" class="sidebar-nav scrollbar-hide">
-      <!-- Admin View: Admin menu first, then personal menu -->
-      <template v-if="isAdmin">
-        <!-- Admin Section -->
-        <div class="sidebar-section">
-          <template v-for="item in adminNavItems" :key="item.path">
-            <!-- Collapsible group (has children) -->
-            <template v-if="item.children?.length">
-              <button
-                type="button"
-                class="sidebar-link mb-1 w-full"
-                :class="{
-                  'sidebar-link-active': isGroupActive(item) && !isGroupExpanded(item),
-                  'sidebar-link-collapsed': sidebarCollapsed
-                }"
-                :title="sidebarCollapsed ? item.label : undefined"
-                @click="handleGroupClick(item)"
-              >
-                <component :is="item.icon" class="h-5 w-5 flex-shrink-0" />
-                <span
-                  class="sidebar-label sidebar-label-flex"
-                  :class="{ 'sidebar-label-collapsed': sidebarCollapsed }"
-                  :aria-hidden="sidebarCollapsed ? 'true' : 'false'"
-                >
-                  <span class="min-w-0 truncate">{{ item.label }}</span>
-                  <ChevronDownIcon
-                    class="h-4 w-4 flex-shrink-0 transition-transform duration-200"
-                    :class="isGroupExpanded(item) ? 'rotate-180' : ''"
-                  />
-                </span>
-              </button>
-              <!-- Children -->
-              <div v-if="!sidebarCollapsed && isGroupExpanded(item)" class="mb-1 ml-4 border-l border-gray-200 pl-2 dark:border-dark-600">
-                <router-link
-                  v-for="child in item.children"
-                  :key="child.path"
-                  :to="child.path"
-                  class="sidebar-link mb-0.5 py-1.5 text-sm"
-                  :class="{ 'sidebar-link-active': route.path === child.path }"
-                  @click="handleMenuItemClick(child.path)"
-                >
-                  <component :is="child.icon" class="h-4 w-4 flex-shrink-0" />
-                  <span>{{ child.label }}</span>
-                </router-link>
-              </div>
-            </template>
-            <!-- Normal item (no children) -->
-            <component
-              v-else
-              :is="item.externalUrl ? 'a' : RouterLink"
-              :to="item.externalUrl ? undefined : item.path"
-              :href="item.externalUrl || undefined"
-              :target="item.externalUrl ? '_blank' : undefined"
-              :rel="item.externalUrl ? 'noopener noreferrer' : undefined"
-              class="sidebar-link mb-1"
-              :class="{ 'sidebar-link-active': !item.externalUrl && isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
-              :title="sidebarCollapsed ? item.label : undefined"
-              :id="
-                item.path === '/admin/accounts'
-                  ? 'sidebar-channel-manage'
-                  : item.path === '/admin/groups'
-                    ? 'sidebar-group-manage'
-                    : item.path === '/admin/redeem'
-                      ? 'sidebar-wallet'
-                      : undefined
-              "
-              @click="handleMenuItemClick(item.path)"
-            >
-              <Icon v-if="item.iconName" :name="item.iconName" size="md" class="flex-shrink-0" />
-              <span v-else-if="item.iconSvg" class="h-5 w-5 flex-shrink-0 sidebar-svg-icon" v-html="sanitizeSvg(item.iconSvg)"></span>
-              <component v-else-if="item.icon" :is="item.icon" class="h-5 w-5 flex-shrink-0" />
-              <Icon v-else name="link" size="md" class="flex-shrink-0" />
-              <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
-            </component>
-          </template>
+      <div v-for="section in sections" :key="section.id" class="sidebar-section">
+        <div v-if="section.id === 'personal'" class="sidebar-section-title" :class="{ 'sidebar-section-title-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed">
+          <span class="sidebar-section-title-text" :class="{ 'sidebar-section-title-text-collapsed': sidebarCollapsed }">{{ t('nav.myAccount') }}</span>
         </div>
-
-        <!-- Personal Section for Admin (hidden in simple mode) -->
-        <div v-if="!authStore.isSimpleMode" class="sidebar-section">
-          <div class="sidebar-section-title" :class="{ 'sidebar-section-title-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">
-            <span class="sidebar-section-title-text" :class="{ 'sidebar-section-title-text-collapsed': sidebarCollapsed }">
-              {{ t('nav.myAccount') }}
+        <template v-for="item in section.items" :key="item.path">
+          <button
+            v-if="item.children?.length"
+            type="button"
+            class="sidebar-link mb-1 w-full"
+            :class="{ 'sidebar-link-active': isGroupActive(item) && !isGroupExpanded(item), 'sidebar-link-collapsed': sidebarCollapsed }"
+            :aria-expanded="!sidebarCollapsed && isGroupExpanded(item)"
+            :title="sidebarCollapsed ? item.label : undefined"
+            @click="handleGroupClick(item)"
+          >
+            <component :is="item.icon" class="h-5 w-5 flex-shrink-0" />
+            <span class="sidebar-label sidebar-label-flex" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }">
+              <span class="min-w-0 truncate">{{ item.label }}</span>
+              <ChevronDownIcon class="h-4 w-4 flex-shrink-0 transition-transform" :class="{ 'rotate-180': isGroupExpanded(item) }" />
             </span>
+          </button>
+          <div
+            v-if="!item.children || (!sidebarCollapsed && isGroupExpanded(item))"
+            :class="item.children ? 'mb-1 ml-4 border-l border-gray-200 pl-2 dark:border-dark-600' : 'contents'"
+          >
+            <component
+              v-for="link in item.children || [item]"
+              :key="link.path"
+              :is="link.externalUrl ? 'a' : RouterLink"
+              :to="link.externalUrl ? undefined : link.path"
+              :href="link.externalUrl || undefined"
+              :target="link.externalUrl ? '_blank' : undefined"
+              :rel="link.externalUrl ? 'noopener noreferrer' : undefined"
+              class="sidebar-link mb-1"
+              :class="{
+                'sidebar-link-active': !link.externalUrl && (item.children ? route.path === link.path : isActive(link.path)),
+                'sidebar-link-collapsed': sidebarCollapsed,
+                'py-1.5 text-sm': item.children
+              }"
+              :title="sidebarCollapsed ? link.label : undefined"
+              :id="tourIds[link.path]"
+              :data-tour="link.path === '/keys' ? 'sidebar-my-keys' : undefined"
+              @click="handleMenuItemClick(link.path)"
+            >
+              <Icon v-if="link.iconName" :name="link.iconName" size="md" class="flex-shrink-0" />
+              <span v-else-if="link.iconSvg" class="h-5 w-5 flex-shrink-0 sidebar-svg-icon" v-html="sanitizeSvg(link.iconSvg)"></span>
+              <component v-else-if="link.icon" :is="link.icon" class="flex-shrink-0" :class="item.children ? 'h-4 w-4' : 'h-5 w-5'" />
+              <Icon v-else name="link" size="md" class="flex-shrink-0" />
+              <span class="sidebar-label truncate" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed">{{ link.label }}</span>
+            </component>
           </div>
-
-          <component
-            v-for="item in personalNavItems"
-            :key="item.path"
-            :is="item.externalUrl ? 'a' : RouterLink"
-            :to="item.externalUrl ? undefined : item.path"
-            :href="item.externalUrl || undefined"
-            :target="item.externalUrl ? '_blank' : undefined"
-            :rel="item.externalUrl ? 'noopener noreferrer' : undefined"
-            class="sidebar-link mb-1"
-            :class="{ 'sidebar-link-active': !item.externalUrl && isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
-            :title="sidebarCollapsed ? item.label : undefined"
-            :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
-            @click="handleMenuItemClick(item.path)"
-          >
-            <Icon v-if="item.iconName" :name="item.iconName" size="md" class="flex-shrink-0" />
-            <span v-else-if="item.iconSvg" class="h-5 w-5 flex-shrink-0 sidebar-svg-icon" v-html="sanitizeSvg(item.iconSvg)"></span>
-            <component v-else-if="item.icon" :is="item.icon" class="h-5 w-5 flex-shrink-0" />
-            <Icon v-else name="link" size="md" class="flex-shrink-0" />
-            <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
-          </component>
-        </div>
-      </template>
-
-      <!-- Regular User View -->
-      <template v-else-if="!appStore.backendModeEnabled">
-        <div class="sidebar-section">
-          <component
-            v-for="item in userNavItems"
-            :key="item.path"
-            :is="item.externalUrl ? 'a' : RouterLink"
-            :to="item.externalUrl ? undefined : item.path"
-            :href="item.externalUrl || undefined"
-            :target="item.externalUrl ? '_blank' : undefined"
-            :rel="item.externalUrl ? 'noopener noreferrer' : undefined"
-            class="sidebar-link mb-1"
-            :class="{ 'sidebar-link-active': !item.externalUrl && isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
-            :title="sidebarCollapsed ? item.label : undefined"
-            :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
-            @click="handleMenuItemClick(item.path)"
-          >
-            <Icon v-if="item.iconName" :name="item.iconName" size="md" class="flex-shrink-0" />
-            <span v-else-if="item.iconSvg" class="h-5 w-5 flex-shrink-0 sidebar-svg-icon" v-html="sanitizeSvg(item.iconSvg)"></span>
-            <component v-else-if="item.icon" :is="item.icon" class="h-5 w-5 flex-shrink-0" />
-            <Icon v-else name="link" size="md" class="flex-shrink-0" />
-            <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
-          </component>
-        </div>
-      </template>
+        </template>
+      </div>
     </nav>
 
     <!-- Bottom Section -->
     <div class="mt-auto border-t border-gray-100 p-3 dark:border-dark-800">
+      <RouterLink
+        v-if="isAdmin" to="/admin/sidebar-layout" class="sidebar-link mb-1"
+        :class="{ 'sidebar-link-active': isActive('/admin/sidebar-layout'), 'sidebar-link-collapsed': sidebarCollapsed }"
+        :title="t('sidebarEditor.title')" @click="handleMenuItemClick('/admin/sidebar-layout')"
+      >
+        <Icon name="grid" size="md" class="shrink-0" />
+        <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }">{{ t('sidebarEditor.title') }}</span>
+      </RouterLink>
       <!-- Theme Toggle -->
       <button
         @click="toggleTheme"
@@ -207,6 +135,7 @@
 
 <script setup lang="ts">
 import { useExtensionStore } from '@/extensions/store'
+import { arrangeMenu, useSidebarLayout, type MenuEntry as NavItem } from '@/stores/sidebarLayout'
 import { useInvoiceAccess } from '@/extensions/modules/invoices/useInvoiceAccess'
 import { useIQMonitorAccess } from '@/extensions/modules/iq-monitor/useIQMonitorAccess'
 import { refreshTraceAccess, traceAccess } from '@/extensions/modules/request-trace/access'
@@ -223,31 +152,8 @@ import { sanitizeUrl } from '@/utils/url'
 import { FeatureFlags, makeSidebarFlag } from '@/utils/featureFlags'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 import { useBatchImageAccess } from '@/composables/useBatchImageAccess'
-import { normalizeCustomMenuIconName, type CustomMenuIconName } from '@/components/icons/registry'
+import { normalizeCustomMenuIconName } from '@/components/icons/registry'
 import type { CustomMenuItem } from '@/types'
-
-interface NavItem {
-  path: string
-  label: string
-  icon?: unknown
-  iconName?: CustomMenuIconName
-  iconSvg?: string
-  externalUrl?: string
-  hideInSimpleMode?: boolean
-  children?: NavItem[]
-  /**
-   * When true, the parent item only toggles the expand/collapse state and
-   * does NOT navigate to its `path`. The `path` is purely a stable key.
-   */
-  expandOnly?: boolean
-  /**
-   * 可选的功能开关 getter。返回 false 时菜单项被隐藏；返回 undefined/true 时显示。
-   * 宽容策略（undefined → 显示）避免 public settings 未加载完成时菜单闪烁消失。
-   * Getter 里访问的 reactive 来源（store / composable）会被 computed 自动追踪，
-   * 开关切换时菜单自动更新。
-   */
-  featureFlag?: () => boolean | undefined
-}
 
 // applyFeatureFlags 递归过滤掉 featureFlag() === false 的节点（含子节点）。
 // 使用 `!== false` 宽容语义：undefined（设置未加载）或 true 都视为显示。
@@ -879,7 +785,7 @@ const customMenuItemsForAdmin = computed(() => {
 })
 
 // Admin navigation items
-const adminNavItems = computed((): NavItem[] => {
+function buildAdminNavItems(forEditor = false): NavItem[] {
   const baseItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('nav.dashboard'), icon: DashboardIcon },
     { path: '/admin/operations', label: t('nav.operationsAnalysis'), icon: ChartIcon, hideInSimpleMode: true },
@@ -958,7 +864,7 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
   ]
 
-  const visible = applyFeatureFlags(baseItems)
+  const visible = forEditor ? baseItems : applyFeatureFlags(baseItems)
 
   // 简单模式下，在系统设置前插入 API密钥
   if (authStore.isSimpleMode) {
@@ -981,7 +887,29 @@ const adminNavItems = computed((): NavItem[] => {
     visible.push(customMenuNavItem(cm))
   }
   return visible
+}
+
+const tourIds: Record<string, string> = {
+  '/admin/accounts': 'sidebar-channel-manage',
+  '/admin/groups': 'sidebar-group-manage',
+  '/admin/redeem': 'sidebar-wallet'
+}
+const sidebar = useSidebarLayout()
+const sections = computed(() => {
+  if (!isAdmin.value) {
+    if (appStore.backendModeEnabled) return []
+    return [{ id: 'user', items: arrangeMenu(userNavItems.value, sidebar.layouts.user, FolderIcon) }]
+  }
+  const admin = { id: 'admin', items: arrangeMenu(buildAdminNavItems(), sidebar.layouts.admin, FolderIcon) }
+  if (authStore.isSimpleMode) return [admin]
+  return [admin, { id: 'personal', items: arrangeMenu(personalNavItems.value, sidebar.layouts.user, FolderIcon) }]
 })
+
+watch(isAdmin, admin => { void sidebar.load(admin ? 'admin' : 'user') }, { immediate: true })
+watch(() => {
+  if (!isAdmin.value || route.path !== '/admin/sidebar-layout') return { admin: [], user: [] }
+  return { admin: buildAdminNavItems(true), user: buildSelfNavItems(true) }
+}, catalog => { sidebar.catalog = catalog }, { immediate: true })
 
 function toggleSidebar() {
   appStore.toggleSidebar()
@@ -1036,13 +964,17 @@ function toggleGroup(item: NavItem) {
 
 /**
  * Click handler for collapsible parent items.
- * - When sidebar is collapsed: do nothing (children are not visible).
+ * - When collapsed, expand the sidebar and reveal this group.
  * - When `expandOnly` is true: only toggle expand state.
  * - Otherwise (default, e.g. /admin/orders): navigate to the parent path
  *   (router-link semantics) and ensure the group is expanded.
  */
 function handleGroupClick(item: NavItem) {
-  if (sidebarCollapsed.value) return
+  if (sidebarCollapsed.value) {
+    toggleSidebar()
+    groupExpandOverrides.value.set(item.path, true)
+    return
+  }
   if (item.expandOnly) {
     toggleGroup(item)
     return

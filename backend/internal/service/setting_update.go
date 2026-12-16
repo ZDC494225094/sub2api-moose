@@ -94,6 +94,7 @@ func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx contex
 // it omitted, so in that case the caches are rebuilt from storage rather than
 // from the request struct.
 func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, settings *SystemSettings, omitted OmittedSettingKeys) {
+	s.publicView.invalidate()
 	// An explicit saved gate switch takes effect even if the broader settings
 	// reload fails after a partial write. Omission never clears the stored rule.
 	if _, skipped := omitted[SettingKeyHomepageCaptchaEnabled]; !skipped {

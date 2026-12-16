@@ -1,0 +1,104 @@
+# 放在 Nginx 的 http 块中。按实际入口替换证书、应用地址和限流值，保留原站点的其他规则。
+# 若有前置 CDN，在入口启用客户端 HTTP/2 或 HTTP/3、HTTPS 回源并配置可信代理的真实 IP。
+upstream moosecloud_app {
+    # 各入口连接自己的应用，或填写同一版本应用节点的内网地址。
+    server 127.0.0.1:8080;
+    keepalive 64;
+    keepalive_timeout 60s;
+}
+
+map $http_upgrade $moosecloud_connection {
+    default upgrade;
+    ''      '';
+}
+
+# 仅记录路由类别，避免记录带有用户信息的路径、参数和请求体。
+map $uri $moosecloud_route {
+    default                   other;
+    /                         home;
+    /login                    login;
+    /register                 register;
+    /api/v1/settings/public   public_settings;
+    ~^/api/v1/settings/logo/  logo;
+    ~^/assets/                asset;
+    ~^/api/v1/auth/           auth;
+    ~^/api/                   api;
+    ~^/v1/                    gateway;
+}
+log_format moosecloud_timing '$time_iso8601 $server_protocol $moosecloud_route $status '
+    'bytes=$body_bytes_sent total=$request_time node=$upstream_addr '
+    'connect=$upstream_connect_time header=$upstream_header_time upstream=$upstream_response_time '
+    'id=$upstream_http_x_request_id';
+
+limit_conn_zone $binary_remote_addr zone=moosecloud_conn:20m;
+limit_req_zone $binary_remote_addr zone=moosecloud_auth:20m rate=5r/s;
+limit_req_zone $binary_remote_addr zone=moosecloud_api:40m rate=30r/s;
+
+server {
+    listen 80;
+    server_name moosecloud.cc;
+    access_log /var/log/nginx/moosecloud-timing.log moosecloud_timing;
+    return 308 https://moosecloud.cc$request_uri;
+}
+
+server {
+    # Nginx 1.25.1 及以上可改用 listen 443 ssl; 和 http2 on;
+    listen 443 ssl http2;
+    server_name moosecloud.cc;
+    ssl_certificate /etc/letsencrypt/live/moosecloud.cc/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/moosecloud.cc/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:MooseCloudTLS:10m;
+    ssl_session_timeout 1h;
+    keepalive_timeout 75s;
+    access_log /var/log/nginx/moosecloud-timing.log moosecloud_timing buffer=64k flush=5s;
+
+    client_header_timeout 10s;
+    client_body_timeout 150s;
+    client_max_body_size 256m;
+    large_client_header_buffers 4 16k;
+    limit_conn moosecloud_conn 40;
+    limit_req zone=moosecloud_api burst=60 nodelay;
+
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_comp_level 4;
+    gzip_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $moosecloud_connection;
+    proxy_cache off;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 1800s;
+    proxy_send_timeout 1800s;
+
+    # 继承应用的 Cache-Control，仅内容哈希资源适合 CDN 长期缓存。
+    location ~ ^/(assets/|api/v1/settings/(public$|logo/)) {
+        proxy_buffering on;
+        proxy_pass http://moosecloud_app;
+    }
+
+    location ~ ^/(auth|api/auth|api/v1/auth)/ {
+        limit_req zone=moosecloud_auth burst=10 nodelay;
+        proxy_pass http://moosecloud_app;
+    }
+
+    location ~ ^/(v1/)?(embeddings|alpha/search)$ {
+        client_max_body_size 32m;
+        proxy_pass http://moosecloud_app;
+    }
+
+    # 对话流和 WebSocket 直通。gzip_types 排除 text/event-stream。
+    location / {
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_pass http://moosecloud_app;
+    }
+}

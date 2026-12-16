@@ -367,8 +367,10 @@ export function isAuthenticated(): boolean {
  * Get public settings (no auth required)
  * @returns Public settings including registration and Turnstile config
  */
-export async function getPublicSettings(): Promise<PublicSettings> {
-  const { data } = await apiClient.get<PublicSettings>('/settings/public')
+export async function getPublicSettings(includeDocuments = false): Promise<PublicSettings> {
+  const { data } = await apiClient.get<PublicSettings>('/settings/public', {
+    params: includeDocuments ? {} : { compact: 1 }
+  })
   return data
 }
 

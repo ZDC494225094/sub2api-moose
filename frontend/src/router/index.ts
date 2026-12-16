@@ -23,6 +23,12 @@ import { loadRouteLocale } from '@/i18n'
  */
 const routes: RouteRecordRaw[] = [
   {
+    path: '/admin/sidebar-layout',
+    name: 'SidebarLayout',
+    component: () => import('@/views/admin/SidebarLayoutView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: '菜单整理', titleKey: 'sidebarEditor.title' }
+  },
+  {
     path: '/admin/canvas-runs',
     name: 'AdminCanvasRuns',
     component: () => import('@/views/admin/CanvasRunsView.vue'),

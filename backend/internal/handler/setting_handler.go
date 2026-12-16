@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/hex"
 	"html"
 	"net/http"
 	"strings"
@@ -39,12 +40,17 @@ func (h *SettingHandler) SetNotificationEmailService(notificationEmailService *s
 // GetPublicSettings 获取公开设置
 // GET /api/v1/settings/public
 func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
-	settings, err := h.settingService.GetPublicSettings(c.Request.Context())
+	c.Header("Cache-Control", "private, no-store")
+	settings, err := h.settingService.GetPublicView(c.Request.Context())
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
+	documents := settings.LoginAgreementDocuments
+	if c.Query("compact") == "1" {
+		documents = service.LoginAgreementIndex(documents)
+	}
 	response.Success(c, dto.PublicSettings{
 		RegistrationEnabled:                   settings.RegistrationEnabled,
 		EmailVerifyEnabled:                    settings.EmailVerifyEnabled,
@@ -60,7 +66,7 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 		LoginAgreementMode:                    settings.LoginAgreementMode,
 		LoginAgreementUpdatedAt:               settings.LoginAgreementUpdatedAt,
 		LoginAgreementRevision:                settings.LoginAgreementRevision,
-		LoginAgreementDocuments:               publicLoginAgreementDocumentsToDTO(settings.LoginAgreementDocuments),
+		LoginAgreementDocuments:               publicLoginAgreementDocumentsToDTO(documents),
 		HomepageCaptchaEnabled:                settings.HomepageCaptchaEnabled,
 		TurnstileEnabled:                      settings.TurnstileEnabled,
 		TurnstileSiteKey:                      settings.TurnstileSiteKey,
@@ -141,6 +147,35 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 
 		AllowUserViewErrorRequests: settings.AllowUserViewErrorRequests,
 	})
+}
+
+func (h *SettingHandler) GetSiteLogo(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	version := c.Param("version")
+	if len(version) != 32 {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	if _, err := hex.DecodeString(version); err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	view, err := h.settingService.GetPublicView(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if view.LogoVersion == "" {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	// During a multi-node update, HTML and logo requests can reach different
+	// replicas. Display the available logo but only cache a matching version.
+	if view.LogoVersion == version {
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, view.LogoType, view.LogoBytes)
 }
 
 // UnsubscribeNotificationEmail handles optional notification email opt-outs.

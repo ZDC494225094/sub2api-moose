@@ -77,6 +77,9 @@ importers:
       vue-router:
         specifier: ^4.2.5
         version: 4.6.4(vue@3.5.43(typescript@5.6.3))
+      wimages:
+        specifier: 0.1.1
+        version: 0.1.1
       xlsx:
         specifier: ^0.18.5
         version: 0.18.5
@@ -4519,6 +4522,10 @@ packages:
     resolution: {integrity: sha512-hUrmaWBdVDcxvYqnyh09zunKzROWjbZTiNy8dBEjkS7ehEDQibXJ7XvlmtbwuTclUiIyN+CyXQD4Vmko8fNm8w==}
     engines: {node: '>=8'}
     hasBin: true
+
+  wimages@0.1.1:
+    resolution: {integrity: sha512-qt/uW32EEnnSbdZV5V1rKj73FQVj68u9URTI/oNf5Cp8lQ3ju/6sqBzMbOn1CDF0oDru8fbUEkMsQRXA7BHrhQ==}
+    engines: {node: '>=22'}
 
   wmf@1.0.2:
     resolution: {integrity: sha512-/p9K7bEh0Dj6WbXg4JG0xvLQmIadrner1bi45VMJTfnbVHsc7yIajZyoSoK60/dtVBs12Fm6WkUI5/3WAVsNMw==}
@@ -9760,6 +9767,8 @@ snapshots:
     dependencies:
       siginfo: 2.0.0
       stackback: 0.0.2
+
+  wimages@0.1.1: {}
 
   wmf@1.0.2: {}
 

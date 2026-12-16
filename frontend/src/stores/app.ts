@@ -307,7 +307,7 @@ export const useAppStore = defineStore('app', () => {
    * Fetch public settings (uses cache unless force=true)
    * @param force - Force refresh from API
    */
-  function fetchPublicSettings(force = false): Promise<PublicSettings | null> {
+  function fetchPublicSettings(force = false, includeDocuments = false): Promise<PublicSettings | null> {
     // An active request always wins over cache/force semantics so every caller observes
     // the same refresh result and no older request can overwrite a newer one.
     if (publicSettingsRequest) {
@@ -398,7 +398,7 @@ export const useAppStore = defineStore('app', () => {
     publicSettingsLoading.value = true
     let apiRequest: Promise<PublicSettings>
     try {
-      apiRequest = fetchPublicSettingsAPI()
+      apiRequest = includeDocuments ? fetchPublicSettingsAPI(true) : fetchPublicSettingsAPI()
     } catch (error) {
       console.error('Failed to fetch public settings:', error)
       publicSettingsLoading.value = false

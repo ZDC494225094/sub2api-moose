@@ -173,6 +173,21 @@ server:
 
 ## Nginx baseline
 
+For moosecloud.cc, use the [HTTP/2 edge example](nginx/moosecloud.conf.example)
+in the Nginx `http` context. Deploy the same frontend and backend build on all
+nodes. Merge the site's existing rules, set the certificate paths and upstream
+addresses, then run `nginx -t` before reloading. If a CDN terminates TLS, enable
+HTTP/2 or HTTP/3 there and use HTTPS to the origin. Configure trusted proxy IPs
+before enabling per-client limits. Allow shared caching only for successful
+immutable hashed assets and versioned logos. Bypass HTML, public settings
+(including compact mode), authenticated responses and event streams.
+
+Compare the timing log by route and upstream node. The header time includes
+the connection time and runs until the origin's response headers arrive.
+Compare it with total request time for small GETs. Use browser timings for DNS,
+TLS and the client-to-CDN hop. For slow origin responses, correlate the request
+ID with application logs and database timings.
+
 Define shared zones in the `http` block. Tune rates to measured legitimate
 traffic; the values below are conservative starting points, not universal
 capacity targets.

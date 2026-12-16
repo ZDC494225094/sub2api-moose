@@ -1,6 +1,14 @@
 <template>
   <AuthLayout>
     <div class="space-y-6">
+      <button
+        v-if="settingsFailed"
+        type="button"
+        class="w-full rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+        @click="reloadSettings"
+      >
+        {{ t('auth.publicSettingsRetry') }}
+      </button>
       <!-- Title -->
       <div class="text-center">
         <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
@@ -394,10 +402,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, reactive, onMounted, onUnmounted, watch } from 'vue'
+import { computed, inject, ref, reactive, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { AuthLayout } from '@/components/layout'
+import AuthLayout from '@/components/layout/AuthLayout.vue'
+import { initialViewSettings, initialSettingsKey } from '@/utils/initialSettings'
 import LinuxDoOAuthSection from '@/components/auth/LinuxDoOAuthSection.vue'
 import OidcOAuthSection from '@/components/auth/OidcOAuthSection.vue'
 import WechatOAuthSection from '@/components/auth/WechatOAuthSection.vue'
@@ -442,10 +451,12 @@ const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 const appStore = useAppStore()
+const initialSettings = inject(initialSettingsKey, null)
 
 // ==================== State ====================
 
 const isLoading = ref<boolean>(false)
+const settingsFailed = ref(false)
 const settingsLoaded = ref<boolean>(false)
 const errorMessage = ref<string>('')
 const showPassword = ref<boolean>(false)
@@ -596,13 +607,17 @@ function syncAffiliateReferralCode(): string {
   return code
 }
 
+function reloadSettings() {
+  window.location.reload()
+}
+
 // ==================== Lifecycle ====================
 
 onMounted(async () => {
   syncAffiliateReferralCode()
 
   try {
-    const settings = await getPublicSettings()
+    const settings = await initialViewSettings(initialSettings, '/register', getPublicSettings)
     registrationEnabled.value = settings.registration_enabled
     emailVerifyEnabled.value = settings.email_verify_enabled
     promoCodeEnabled.value = settings.promo_code_enabled
@@ -641,12 +656,10 @@ onMounted(async () => {
       }
     }
     syncAffiliateReferralCode()
+    settingsLoaded.value = true
   } catch (error) {
     console.error('Failed to load public settings:', error)
-    loginAgreementEnabled.value = false
-    agreementAccepted.value = true
-  } finally {
-    settingsLoaded.value = true
+    settingsFailed.value = true
   }
 })
 
@@ -1086,6 +1099,7 @@ function validateForm(): boolean {
 // ==================== Form Handlers ====================
 
 async function handleRegister(): Promise<void> {
+  if (registrationActionDisabled.value) return
   // Clear previous error
   errorMessage.value = ''
 

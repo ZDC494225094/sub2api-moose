@@ -2,7 +2,8 @@
 import { useCustomExtensionRuntime } from '@/extensions/runtime'
 import ExtensionSlot from '@/extensions/components/ExtensionSlot.vue'
 import { RouterView, useRouter, useRoute } from 'vue-router'
-import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { initialSettingsKey } from '@/utils/initialSettings'
 import Toast from '@/components/common/Toast.vue'
 import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import { resolveRouteDocumentTitle } from '@/router/title'
@@ -23,6 +24,7 @@ const router = useRouter()
 useCustomExtensionRuntime(router)
 const route = useRoute()
 const appStore = useAppStore()
+const initialSettings = inject(initialSettingsKey, null)
 const authStore = useAuthStore()
 const subscriptionStore = useSubscriptionStore()
 const announcementStore = useAnnouncementStore()
@@ -190,7 +192,8 @@ onMounted(async () => {
   // Load public settings into appStore (will be cached for other components)
   // Server-injected settings deliberately omit the request-specific IP decision.
   // Refresh once after mounting so this browser receives its own result.
-  const settings = await appStore.fetchPublicSettings(true)
+  const settings = await (initialSettings?.request ?? appStore.fetchPublicSettings(true))
+  if (initialSettings) initialSettings.consumed = true
   mainlandChinaAccessDecisionResolved.value = settings !== null
 
   // Re-resolve document title now that site settings are available

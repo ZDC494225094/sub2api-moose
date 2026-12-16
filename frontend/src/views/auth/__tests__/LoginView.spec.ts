@@ -104,6 +104,21 @@ describe('LoginView registration entry', () => {
     getPublicSettingsMock.mockResolvedValue(publicSettings)
   })
 
+  it('allows typing while loading but requires live settings before submitting', async () => {
+    let resolveSettings!: (settings: typeof publicSettings) => void
+    getPublicSettingsMock.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+    const wrapper = mountLogin()
+    expect(wrapper.get('#email').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('#password').attributes('disabled')).toBeUndefined()
+    await wrapper.get('#email').setValue('user@example.com')
+    await wrapper.get('#password').setValue('secret-123')
+    await wrapper.get('form').trigger('submit')
+    expect(loginMock).not.toHaveBeenCalled()
+    resolveSettings(publicSettings)
+    await flushPromises()
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  })
+
   it('allows editing before consent, blocks submission, and submits the same values after consent', async () => {
     getPublicSettingsMock.mockResolvedValueOnce({
       ...publicSettings,

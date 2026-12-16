@@ -4,6 +4,7 @@ package handler
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -183,4 +184,54 @@ func TestSettingHandler_GetPublicSettings_ReportsMainlandChinaRestrictionWithout
 	require.Equal(t, 0, resp.Code)
 	require.True(t, resp.Data.Enabled)
 	require.True(t, resp.Data.Restricted)
+
+	// A different IP must receive a fresh decision even on the same cached view.
+	recorder = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/settings/public?compact=1", nil)
+	c.Request.Header.Set("X-Forwarded-For", "8.8.8.8")
+	h.GetPublicSettings(c)
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+	require.True(t, resp.Data.Enabled)
+	require.False(t, resp.Data.Restricted)
+}
+
+func TestSettingHandler_GetPublicSettings_CompactAndFullShareView(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO6cAAAAASUVORK5CYII="
+	repo := &settingHandlerPublicRepoStub{values: map[string]string{
+		service.SettingKeySiteLogo:                "data:image/png;base64," + png,
+		service.SettingKeyLoginAgreementDocuments: `[{"id":"terms","title":"Terms","content_md":"Agreement body"}]`,
+	}}
+	h := NewSettingHandler(service.NewSettingService(repo, &config.Config{}), "test-version")
+	router := gin.New()
+	router.GET("/api/v1/settings/public", h.GetPublicSettings)
+	router.GET("/api/v1/settings/logo/:version", h.GetSiteLogo)
+	get := func(path string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		return recorder
+	}
+	compact := get("/api/v1/settings/public?compact=1")
+	require.Equal(t, http.StatusOK, compact.Code)
+	require.Equal(t, "private, no-store", compact.Header().Get("Cache-Control"))
+	require.Contains(t, compact.Body.String(), "Terms")
+	require.NotContains(t, compact.Body.String(), "Agreement body")
+	require.NotContains(t, compact.Body.String(), png)
+	require.Contains(t, get("/api/v1/settings/public").Body.String(), "Agreement body")
+	var resp struct {
+		Data struct {
+			Logo string `json:"site_logo"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(compact.Body.Bytes(), &resp))
+	logo := get(resp.Data.Logo)
+	require.Equal(t, http.StatusOK, logo.Code)
+	require.Contains(t, logo.Header().Get("Cache-Control"), "immutable")
+	require.Equal(t, "image/png", logo.Header().Get("Content-Type"))
+	require.Equal(t, png, base64.StdEncoding.EncodeToString(logo.Body.Bytes()))
+	stale := get("/api/v1/settings/logo/00000000000000000000000000000000")
+	require.Equal(t, http.StatusOK, stale.Code)
+	require.Equal(t, "no-store", stale.Header().Get("Cache-Control"))
+	require.Equal(t, http.StatusNotFound, get(resp.Data.Logo+"-unknown").Code)
 }

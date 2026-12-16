@@ -90,7 +90,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
+import { initialSettingsKey, initialViewSettings } from '@/utils/initialSettings'
+import { getPublicSettings } from '@/api/auth'
+import type { PublicSettings } from '@/types'
 import { useRoute } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -106,10 +109,12 @@ import enAdminCompliance from '../../../../docs/legal/admin-compliance.en.md?raw
 type LegalDocumentIcon = 'document' | 'shield' | 'globe' | 'cog'
 
 const route = useRoute()
+const initialSettings = inject(initialSettingsKey, null)
 const { t } = useI18n()
 const appStore = useAppStore()
-const settings = computed(() => appStore.cachedPublicSettings)
-const loading = ref(!settings.value)
+const fullSettings = ref<PublicSettings | null>(null)
+const settings = computed(() => fullSettings.value ?? appStore.cachedPublicSettings)
+const loading = ref(true)
 const loadError = ref(false)
 
 marked.setOptions({
@@ -172,14 +177,21 @@ const documentIcon = computed<LegalDocumentIcon>(() => {
   return 'document'
 })
 
-onMounted(async () => {
+watch(isAdminComplianceDocument, async (builtIn, _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
   loadError.value = false
-  const loadedSettings = await appStore.fetchPublicSettings()
-  if (!loadedSettings) {
-    loadError.value = true
+  loading.value = !builtIn && !fullSettings.value
+  if (!loading.value) return
+  try {
+    const response = await initialViewSettings(initialSettings, route.path.replace(/\/$/, ''), () => getPublicSettings(true))
+    if (active) fullSettings.value = response
+  } catch {
+    if (active) loadError.value = true
+  } finally {
+    if (active) loading.value = false
   }
-  loading.value = false
-})
+}, { immediate: true })
 </script>
 
 <style scoped>

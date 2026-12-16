@@ -1,4 +1,7 @@
 export default {
+  auth: {
+    publicSettingsRetry: 'Site settings could not be loaded. Click to reload.',
+  },
   nav: {
     playground: 'Playground',
     operationsAnalysis: 'Operations Analysis',

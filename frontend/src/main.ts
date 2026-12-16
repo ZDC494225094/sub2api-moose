@@ -6,6 +6,7 @@ import i18n, { initI18n } from './i18n'
 import { useAppStore } from '@/stores/app'
 import type { PublicSettings } from '@/types'
 import { updateFavicon } from '@/utils/branding'
+import { initialSettingsKey } from '@/utils/initialSettings'
 import { isIOSDevice } from '@/utils/device'
 import './style.css'
 
@@ -79,6 +80,12 @@ async function bootstrap() {
   }
   updateFavicon(appStore.siteLogo)
 
+  const path = window.location.pathname.replace(/\/$/, '')
+  const includeDocuments = path.startsWith('/legal/') && path !== '/legal/admin-compliance'
+  if (path === '/login' || path === '/register' || includeDocuments) {
+    const request = appStore.fetchPublicSettings(true, includeDocuments)
+    app.provide(initialSettingsKey, { path, request, consumed: false })
+  }
   app.use(router)
   app.use(i18n)
 

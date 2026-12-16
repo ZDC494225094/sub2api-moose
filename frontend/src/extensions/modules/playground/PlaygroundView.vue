@@ -1274,7 +1274,7 @@
                   type="button"
                   class="flex h-10 w-10 items-center justify-center rounded-lg bg-sky-50 text-sky-500 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-900/50"
                   :title="t('playground.send')"
-                  :disabled="mode !== 'image' && running"
+                  :disabled="(mode !== 'image' && running) || (mode === 'chat' && preparingAttachments)"
                   @click="submitPrompt"
                 >
                   <Icon name="arrowRight" size="md" />
@@ -1292,6 +1292,11 @@
                 @click="fileInput?.click()"
               >
                 <Icon name="plus" size="md" />
+              </button>
+              <button v-if="mode === 'chat'" type="button" class="composer-toolbar-button" aria-haspopup="dialog"
+                :title="t('chatCompression.title')" @click="showCompression = true">
+                <Icon :name="preparingAttachments ? 'refresh' : 'chart'" size="sm" :class="{ 'animate-spin': preparingAttachments }" />
+                <span aria-live="polite">{{ t(preparingAttachments ? 'chatCompression.busy' : 'chatCompression.title') }}</span>
               </button>
               <span class="composer-toolbar-divider" aria-hidden="true"></span>
               <button
@@ -1950,6 +1955,11 @@
       </section>
     </div>
 
+    <CompressionHistory
+      :show="showCompression" :records="compression.records.value" :mode="compression.mode.value"
+      :persistent="compression.persistent.value" @close="showCompression = false"
+      @mode="compression.setMode" @clear="compression.clear"
+    />
     <DoodleEditorDialog ref="doodleDialog" :commit="commitDoodleAttachment" />
 
     <div
@@ -2044,6 +2054,9 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
+import CompressionHistory from './components/CompressionHistory.vue'
+import { compressFile, useCompressionHistory } from './lib/chatCompression'
+import { PLAYGROUND_CHAT_IMAGE_MAX_BYTES } from './lib/constants'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
@@ -2159,8 +2172,6 @@ import {
   buildVideoReferenceInput,
   calculateImageSize,
   clampImageDimension,
-  createChatImageBlob,
-  createChatImageDataURL,
   createImageThumbnailBlob,
   dataURLToBlob,
   formatImageGenerationDuration,
@@ -2315,6 +2326,11 @@ const historySearch = ref('')
 const mobileHistoryOpen = ref(false)
 const doodleDialog = ref<InstanceType<typeof DoodleEditorDialog> | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
+const compression = useCompressionHistory(computed(() => authStore.user?.id))
+const showCompression = ref(false)
+const preparingAttachments = ref(false)
+const attachmentController = new AbortController()
+
 const videoFrameInput = ref<HTMLInputElement | null>(null)
 const composerTextarea = ref<HTMLTextAreaElement | null>(null)
 const historyImportInput = ref<HTMLInputElement | null>(null)
@@ -4666,9 +4682,6 @@ async function cloneAttachmentForReuse(attachment: PlaygroundAttachment): Promis
     clone.thumbnailUrl = createTrackedObjectURL(thumbnailBlob)
     clone.type = clone.type || blob.type
   }
-  if (clone.kind === 'image' && blob && !clone.chatDataUrl) {
-    clone.chatDataUrl = await createChatImageDataURL(blob, clone.dataUrl || '').catch(() => clone.dataUrl || '')
-  }
   if (!clone.storageId) clone.storageId = uid(`upload-${clone.id}`)
   return clone
 }
@@ -6222,6 +6235,7 @@ function buildChatMessages(
 }
 
 async function submitPrompt() {
+  if (mode.value === 'chat' && preparingAttachments.value) return
   const thread = ensureActiveThread()
   if ((thread.mode !== 'image' && thread.mode !== 'video' && thread.running) || !validateRun()) return
   lastRunError.value = ''
@@ -6735,7 +6749,7 @@ function readVideoFileDuration(file: File): Promise<number> {
 }
 
 function readFile(file: File, durationSeconds?: number): Promise<PlaygroundAttachment> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const id = uid('file')
     const isImage = file.type.startsWith('image/')
     const isVideo = file.type.startsWith('video/')
@@ -6743,20 +6757,14 @@ function readFile(file: File, durationSeconds?: number): Promise<PlaygroundAttac
     const storageId = isImage || isVideo ? uid(`upload-${id}`) : undefined
     const reader = new FileReader()
 
+    reader.onerror = () => reject(reader.error)
     reader.onload = async () => {
       let thumbnailUrl: string | undefined
-      let chatDataUrl: string | undefined
       const dataUrl = normalizeImageDataURLHeader(String(reader.result || ''))
       if (isImage && storageId) {
-        const [thumbnailBlob, chatBlob] = await Promise.all([
-          createImageThumbnailBlob(file).catch(() => file),
-          createChatImageBlob(file).catch(() => file)
-        ])
+        const thumbnailBlob = await createImageThumbnailBlob(file).catch(() => file)
         attachmentThumbnailBlobCache.set(storageId, thumbnailBlob)
         thumbnailUrl = createTrackedObjectURL(thumbnailBlob)
-        chatDataUrl = chatBlob === file
-          ? dataUrl
-          : await blobToDataURL(chatBlob).catch(() => dataUrl)
       }
       resolve({
         id,
@@ -6765,7 +6773,6 @@ function readFile(file: File, durationSeconds?: number): Promise<PlaygroundAttac
         size: file.size,
         kind: isImage ? 'image' : isVideo ? 'video' : isText ? 'text' : 'file',
         dataUrl: isImage || isVideo ? dataUrl : undefined,
-        chatDataUrl,
         storageId,
         thumbnailUrl,
         durationSeconds,
@@ -6786,12 +6793,69 @@ function readFile(file: File, durationSeconds?: number): Promise<PlaygroundAttac
 async function handleFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
-  await addAttachmentFiles(files)
   input.value = ''
+  await addAttachmentFiles(files)
+}
+
+async function addChatFiles(files: File[]) {
+  if (preparingAttachments.value) {
+    appStore.showInfo(t('chatCompression.busy'))
+    return
+  }
+  const account = authStore.user?.id
+  const targetId = ensureActiveThread().id
+  const compressionMode = compression.mode.value
+  const signal = attachmentController.signal
+  const targetThread = () => signal.aborted || authStore.user?.id !== account
+    ? undefined
+    : threads.value.find(item => item.id === targetId)
+  preparingAttachments.value = true
+  try {
+    // One worker and one file read at a time, including multi-image paste/drop.
+    for (const file of files) {
+      if (!targetThread()) break
+      const image = file.type.startsWith('image/')
+      const result = image && compressionMode !== 'off' ? await compressFile(file, signal, compressionMode) : null
+      if (!targetThread()) break
+      let selected = file
+      if (result?.blob) {
+        const type = result.blob.type
+        const name = type === file.type ? file.name : file.name.replace(/\.[^.]+$/, '') + '.' + imageFileExtension(type)
+        selected = new File([result.blob], name, { type })
+      }
+      const attachment = await readFile(selected)
+      const thread = targetThread()
+      if (!thread) {
+        revokeAttachmentObjectURLs([attachment])
+        break
+      }
+      if (result) {
+        compression.add({
+          name: file.name.slice(0, 180),
+          from: file.type.slice(6).toUpperCase(),
+          to: selected.type.slice(6).toUpperCase(),
+          before: file.size,
+          after: selected.size,
+          status: result.status,
+          method: result.method,
+          time: Date.now()
+        })
+      }
+      if (image && selected.size > PLAYGROUND_CHAT_IMAGE_MAX_BYTES) appStore.showInfo(t('chatCompression.large'))
+      thread.pendingAttachments.push(attachment)
+      thread.updatedAt = Date.now()
+    }
+  } catch {
+    if (targetThread()) appStore.showError(t('chatCompression.readFailed'))
+  } finally {
+    preparingAttachments.value = false
+    if (targetThread()) persistPlaygroundState()
+  }
 }
 
 async function addAttachmentFiles(files: File[]) {
   if (files.length === 0) return
+  if (mode.value === 'chat') return addChatFiles(files)
   if (mode.value === 'image') {
     const acceptedFiles = files.filter((file) => file.type.startsWith('image/'))
     if (acceptedFiles.length !== files.length) appStore.showError(t('playground.imageFilesOnly'))
@@ -7090,6 +7154,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  attachmentController.abort()
   playgroundViewMounted = false
   cleanupImageBoardPointerSelection()
   doodleDialog.value?.close(true)

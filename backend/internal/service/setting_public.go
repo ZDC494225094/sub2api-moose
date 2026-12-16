@@ -709,7 +709,7 @@ type PublicSettingsInjectionPayload struct {
 // GetPublicSettingsForInjection returns public settings in a format suitable for HTML injection.
 // This implements the web.PublicSettingsProvider interface.
 func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any, error) {
-	settings, err := s.GetPublicSettings(ctx)
+	settings, err := s.GetPublicView(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -728,7 +728,7 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		LoginAgreementMode:                    settings.LoginAgreementMode,
 		LoginAgreementUpdatedAt:               settings.LoginAgreementUpdatedAt,
 		LoginAgreementRevision:                settings.LoginAgreementRevision,
-		LoginAgreementDocuments:               settings.LoginAgreementDocuments,
+		LoginAgreementDocuments:               LoginAgreementIndex(settings.LoginAgreementDocuments),
 		TurnstileEnabled:                      settings.TurnstileEnabled,
 		TurnstileSiteKey:                      settings.TurnstileSiteKey,
 		TencentCaptchaEnabled:                 settings.TencentCaptchaEnabled,

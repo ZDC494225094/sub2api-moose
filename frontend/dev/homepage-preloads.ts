@@ -26,13 +26,15 @@ export function homepagePreloads(): Plugin {
         return Array.from(files)
       }
       const data = {
-        home: collect('/features/premium-home/runtime/PremiumHomeView.vue'),
+        '/': collect('/features/premium-home/runtime/PremiumHomeView.vue'),
+        '/login': collect('/views/auth/LoginView.vue'),
+        '/register': collect('/views/auth/RegisterView.vue'),
         en: collect('/i18n/locales/en/public.ts'),
         zh: collect('/i18n/locales/zh/public.ts'),
       }
       // Only after the backend gate returns the app document. This script never
       // runs on the independent captcha page or preloads home on console routes.
-      const script = `<script nonce="__CSP_NONCE_VALUE__">(()=>{if(location.pathname!=="/")return;const chunks=${JSON.stringify(data)};let locale;try{locale=localStorage.getItem("sub2api_locale")}catch{}if(locale!=="en"&&locale!=="zh")locale=navigator.language.toLowerCase().startsWith("zh")?"zh":"en";for(const file of new Set([...chunks.home,...chunks[locale]])){const href="/"+file;const link=document.createElement("link");link.href=href;link.crossOrigin="";if(file.endsWith(".css")){link.rel="preload";link.as="style"}else{link.rel="modulepreload"}document.head.appendChild(link)}})();</script>`
+      const script = `<script nonce="__CSP_NONCE_VALUE__">(()=>{const route=location.pathname;if(!["/","/login","/register"].includes(route))return;const chunks=${JSON.stringify(data)};let locale;try{locale=localStorage.getItem("sub2api_locale")}catch{}if(locale!=="en"&&locale!=="zh")locale=navigator.language.toLowerCase().startsWith("zh")?"zh":"en";for(const file of new Set([...chunks[route],...chunks[locale]])){const href="/"+file;const link=document.createElement("link");link.href=href;link.crossOrigin="";if(file.endsWith(".css")){link.rel="preload";link.as="style"}else{link.rel="modulepreload"}document.head.appendChild(link)}})();</script>`
       // Run before the render-blocking CSS, not at the end of <head> where a
       // classic script would first wait for preceding stylesheets to download.
       html.source = html.source.replace('</title>', `</title>${script}`)

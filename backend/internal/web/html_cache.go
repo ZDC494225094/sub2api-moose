@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sync"
+	"time"
 )
 
 // HTMLCache manages the cached index.html with injected settings
 type HTMLCache struct {
 	mu              sync.RWMutex
 	cachedHTML      []byte
+	expires         time.Time
 	etag            string
 	baseHTMLHash    string // Hash of the original index.html (immutable after build)
 	settingsVersion uint64 // Incremented when settings change
@@ -52,7 +54,7 @@ func (c *HTMLCache) Get() *CachedHTML {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	if c.cachedHTML == nil {
+	if c.cachedHTML == nil || time.Now().After(c.expires) {
 		return nil
 	}
 	return &CachedHTML{
@@ -67,6 +69,8 @@ func (c *HTMLCache) Set(html []byte, settingsJSON []byte) {
 	defer c.mu.Unlock()
 
 	c.cachedHTML = html
+	// Other replicas can change branding without invoking this process's callback.
+	c.expires = time.Now().Add(time.Minute)
 	c.etag = c.generateETag(settingsJSON)
 }
 

@@ -2,7 +2,7 @@
 import { type PlaygroundImageInput, type PlaygroundVideoInput } from '@/api/playground'
 import { gptImage2SizeFor, isGptImage2Model } from '@/utils/playgroundImageTools'
 import { playgroundVideoModelKind } from '@/utils/playgroundVideoModelRules'
-import { PLAYGROUND_CHAT_IMAGE_EDGE_STEPS, PLAYGROUND_CHAT_IMAGE_MAX_BYTES, PLAYGROUND_CHAT_IMAGE_QUALITY_STEPS, PLAYGROUND_PENDING_IMAGE_TTL_MS, PLAYGROUND_VIDEO_RESTORE_CONCURRENCY, imageResolutionEdges } from './constants'
+import { PLAYGROUND_PENDING_IMAGE_TTL_MS, PLAYGROUND_VIDEO_RESTORE_CONCURRENCY, imageResolutionEdges } from './constants'
 import { uid } from './helpers'
 import { storedImageIdFromURL } from './storage'
 import type { ImagePromptStyle, ImageResolution, PlaygroundAttachment, PlaygroundMessage } from '../types'
@@ -146,36 +146,6 @@ export function renderImageBlob(
   return new Promise((resolve) => {
     canvas.toBlob((resized) => resolve(resized || fallbackBlob), options.mimeType, options.quality)
   })
-}
-
-export async function createChatImageBlob(blob: Blob): Promise<Blob> {
-  const image = await loadImageElement(blob)
-  let bestBlob: Blob | null = null
-  for (const maxEdge of PLAYGROUND_CHAT_IMAGE_EDGE_STEPS) {
-    for (const quality of PLAYGROUND_CHAT_IMAGE_QUALITY_STEPS) {
-      const candidate = await renderImageBlob(image, blob, {
-        maxEdge,
-        mimeType: 'image/jpeg',
-        quality,
-        fillStyle: '#fff'
-      })
-      if (!bestBlob || candidate.size < bestBlob.size) {
-        bestBlob = candidate
-      }
-      if (candidate.size <= PLAYGROUND_CHAT_IMAGE_MAX_BYTES) {
-        return candidate
-      }
-    }
-  }
-  return bestBlob || blob
-}
-
-export async function createChatImageDataURL(blob: Blob, fallbackDataUrl = ''): Promise<string> {
-  const chatBlob = await createChatImageBlob(blob)
-  if (chatBlob === blob && fallbackDataUrl.startsWith('data:')) {
-    return normalizeImageDataURLHeader(fallbackDataUrl)
-  }
-  return blobToDataURL(chatBlob)
 }
 
 export function clampImageDimension(value: number, maxDimension = 4096): number {
