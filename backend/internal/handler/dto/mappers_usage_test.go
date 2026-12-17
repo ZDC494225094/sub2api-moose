@@ -4,9 +4,23 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
+
+func TestUsageLogFromService_TimingIsAdminOnly(t *testing.T) {
+	log := &service.UsageLog{RequestTiming: &requesttiming.Breakdown{TotalMs: 1200, Attempts: 1}}
+	admin, err := json.Marshal(UsageLogFromServiceAdmin(log))
+	require.NoError(t, err)
+	require.Contains(t, string(admin), `"request_timing":{"total_ms":1200,"attempts":1}`)
+	user, err := json.Marshal(UsageLogFromService(log))
+	require.NoError(t, err)
+	require.NotContains(t, string(user), "request_timing")
+	legacy, err := json.Marshal(UsageLogFromServiceAdmin(&service.UsageLog{}))
+	require.NoError(t, err)
+	require.NotContains(t, string(legacy), "request_timing")
+}
 
 func TestUsageLogFromService_IncludesOpenAIWSMode(t *testing.T) {
 	t.Parallel()

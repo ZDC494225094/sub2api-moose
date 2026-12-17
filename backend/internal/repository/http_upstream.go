@@ -30,6 +30,7 @@ import (
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
@@ -316,7 +317,9 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 		cancel()
 		return nil, err
 	}
+	ctx, attempt := requesttiming.TraceUpstream(ctx)
 	resp, err := servertiming.Do(client, req.WithContext(ctx))
+	attempt.Response(resp, err)
 	if err != nil {
 		cancel()
 		return resp, err

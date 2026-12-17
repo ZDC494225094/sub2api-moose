@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 )
 
 const (
@@ -188,6 +190,7 @@ type UsageLog struct {
 	OpenAIWSMode       bool
 	DurationMs         *int
 	FirstTokenMs       *int
+	RequestTiming      *requesttiming.Breakdown
 	StatusCode         *int
 	ErrorMessage       *string
 	ErrorDiagnostic    *OpsErrorDiagnostic

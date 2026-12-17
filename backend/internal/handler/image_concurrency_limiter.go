@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 )
 
 type imageConcurrencyLimiter struct {
@@ -87,6 +89,7 @@ func (l *imageConcurrencyLimiter) tryAcquireLocked(enabled bool, limit int, wait
 }
 
 func (l *imageConcurrencyLimiter) waitForSlot(ctx context.Context, notify <-chan struct{}) bool {
+	defer requesttiming.TimeQueue(ctx, "image")()
 	select {
 	case <-notify:
 		return true

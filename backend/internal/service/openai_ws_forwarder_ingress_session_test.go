@@ -147,11 +147,12 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_KeepLeaseAcrossT
 	}
 
 	serverErrCh := make(chan error, 1)
-	turnTerminalCh := make(chan string, 2)
+	turnTerminalCh := make(chan *OpenAIForwardResult, 2)
 	hooks := &OpenAIWSIngressHooks{
+		InitialTurnStartedAt: time.Now().Add(-time.Minute),
 		AfterTurn: func(_ int, result *OpenAIForwardResult, turnErr error) {
 			if turnErr == nil && result != nil {
-				turnTerminalCh <- result.UpstreamTerminalEvent
+				turnTerminalCh <- result
 			}
 		},
 	}
@@ -225,8 +226,17 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_KeepLeaseAcrossT
 	secondTurnEvent := readMessage()
 	require.Equal(t, "response.completed", gjson.GetBytes(secondTurnEvent, "type").String())
 	require.Equal(t, "resp_ingress_turn_2", gjson.GetBytes(secondTurnEvent, "response.id").String())
-	require.Equal(t, "response.completed", <-turnTerminalCh, "首轮 turn 应保留成功终态")
-	require.Equal(t, "response.completed", <-turnTerminalCh, "第二轮 turn 应保留成功终态")
+	first, second := <-turnTerminalCh, <-turnTerminalCh
+	require.Equal(t, "response.completed", first.UpstreamTerminalEvent, "首轮 turn 应保留成功终态")
+	require.Equal(t, "response.completed", second.UpstreamTerminalEvent, "第二轮 turn 应保留成功终态")
+	require.NotNil(t, first.requestTiming)
+	require.NotNil(t, second.requestTiming)
+	require.GreaterOrEqual(t, first.requestTiming.TotalMs, int64(60_000))
+	require.Less(t, second.requestTiming.TotalMs, int64(60_000))
+	require.True(t, second.requestTiming.Reused)
+	require.True(t, second.requestTiming.WebSocket)
+	require.NotNil(t, second.requestTiming.FirstWriteMs)
+	require.Equal(t, 1, second.requestTiming.Attempts)
 
 	_ = clientConn.Close(coderws.StatusNormalClosure, "done")
 
@@ -1103,6 +1113,11 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PassthroughModeR
 	select {
 	case result := <-resultCh:
 		require.Equal(t, "resp_passthrough_turn_1", result.RequestID)
+		require.NotNil(t, result.requestTiming)
+		require.True(t, result.requestTiming.WebSocket)
+		require.True(t, result.requestTiming.UntilTerminal)
+		require.NotNil(t, result.requestTiming.BodyWaitMs)
+		require.Nil(t, result.requestTiming.FirstWriteMs, "only the terminal frame was returned")
 		require.True(t, result.OpenAIWSMode)
 		require.Equal(t, 2, result.Usage.InputTokens)
 		require.Equal(t, 3, result.Usage.OutputTokens)
@@ -3667,7 +3682,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 	beforeTurnCalls := make(map[int]int)
 	afterTurnCalls := make(map[int]int)
 	hooks := &OpenAIWSIngressHooks{
-		BeforeTurn: func(turn int) error {
+		BeforeTurn: func(_ context.Context, turn int) error {
 			hooksMu.Lock()
 			beforeTurnCalls[turn]++
 			hooksMu.Unlock()

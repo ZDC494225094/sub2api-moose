@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -733,6 +734,7 @@ type UsageRun struct {
 type AdminUsageLog struct {
 	UsageLog
 
+	RequestTiming   *requesttiming.Breakdown    `json:"request_timing,omitempty"`
 	RequestKind     *string                     `json:"request_kind,omitempty"`
 	StatusCode      *int                        `json:"status_code,omitempty"`
 	ErrorMessage    *string                     `json:"error_message,omitempty"`

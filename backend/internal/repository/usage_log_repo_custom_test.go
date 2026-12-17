@@ -127,7 +127,7 @@ func adminMergedRow(t *testing.T, overrides map[string]driver.Value) []driver.Va
 		"video_count": int64(0), "video_resolution": nil, "video_duration_seconds": nil, "service_tier": nil,
 		"reasoning_effort": nil, "requested_reasoning_effort": nil, "inbound_endpoint": nil, "upstream_endpoint": nil,
 		"cache_ttl_overridden": false, "long_context_billing_applied": false, "channel_id": nil, "model_mapping_chain": nil,
-		"billing_tier": nil, "billing_mode": nil, "account_stats_cost": nil, "upstream_request_id": nil, "session_id": nil,
+		"billing_tier": nil, "billing_mode": nil, "account_stats_cost": nil, "request_timing": nil, "upstream_request_id": nil, "session_id": nil,
 		"native_compaction_v2": false, "cache_creation_30m_tokens": int64(0), "cache_creation_12h_tokens": int64(0),
 		"created_at":   time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC),
 		"request_kind": "success", "status_code": nil, "error_message": nil, "error_phase": nil, "error_severity": nil, "request_source": nil,
@@ -159,6 +159,7 @@ func TestListAdminMergedUsageLogsReadsUpstreamUsageColumns(t *testing.T) {
 		"reasoning_effort": "medium", "requested_reasoning_effort": "high",
 		"native_compaction_v2": true, "long_context_billing_applied": true,
 		"upstream_request_id": "upstream-11", "session_id": "session-11",
+		"request_timing":     `{"total_ms":523,"attempts":2,"previous_ms":300,"write_ms":0}`,
 		"image_input_tokens": int64(256), "image_input_cost": 0.25,
 		"cache_creation_30m_tokens": int64(30), "cache_creation_12h_tokens": int64(12),
 	})
@@ -166,7 +167,8 @@ func TestListAdminMergedUsageLogsReadsUpstreamUsageColumns(t *testing.T) {
 		"id": int64(-21), "user_id": int64(7), "request_id": "client-21", "created_at": at.Add(-time.Minute),
 		"model": "claude-sonnet-5", "requested_model": "claude-sonnet-5",
 		"request_kind": "error", "status_code": int64(502), "error_message": "upstream busy",
-		"error_phase": "upstream", "error_severity": "P1",
+		"request_timing": `{"total_ms":234,"attempts":1,"wait_ms":200}`,
+		"error_phase":    "upstream", "error_severity": "P1",
 	})
 	next := adminMergedRow(t, map[string]driver.Value{"id": int64(10), "request_id": "req-10", "model": "gpt-5.5", "created_at": at.Add(-2 * time.Minute)})
 
@@ -181,6 +183,12 @@ func TestListAdminMergedUsageLogsReadsUpstreamUsageColumns(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 	require.Len(t, logs, 2)
+	require.NotNil(t, logs[0].RequestTiming)
+	require.EqualValues(t, 300, logs[0].RequestTiming.PreviousMs)
+	require.NotNil(t, logs[0].RequestTiming.WriteMs)
+	require.Zero(t, *logs[0].RequestTiming.WriteMs)
+	require.NotNil(t, logs[1].RequestTiming)
+	require.EqualValues(t, 200, *logs[1].RequestTiming.WaitMs)
 	// Without exact_total or a user/key/account filter there is no COUNT(*):
 	// the total only shows that another page exists, as in ListWithFilters.
 	require.Equal(t, int64(3), page.Total)

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -78,7 +79,7 @@ func TestPassthroughIngressFollowUpCallsBeforeTurnAfterBeforeRequest(t *testing.
 			hooksMu.Unlock()
 			return nil
 		},
-		BeforeTurn: func(int) error {
+		BeforeTurn: func(context.Context, int) error {
 			hooksMu.Lock()
 			callbacks = append(callbacks, "before_turn")
 			hooksMu.Unlock()
@@ -139,7 +140,7 @@ func TestPassthroughIngressBeforeTurnRejectionDoesNotForwardFollowUp(t *testing.
 	var finalErr error
 	beforeTurnTurn := 0
 	hooks := &OpenAIWSIngressHooks{
-		BeforeTurn: func(turn int) error {
+		BeforeTurn: func(_ context.Context, turn int) error {
 			hooksMu.Lock()
 			beforeTurnTurn = turn
 			hooksMu.Unlock()
@@ -209,12 +210,22 @@ func testPassthroughIngressFreezesSubsequentTurnBeforeRequestPolicy(t *testing.T
 		startedAt time.Time
 	}
 	turnStarts := make(chan turnStart, 2)
+	turnResults := make(chan *OpenAIForwardResult, 2)
 	beforeRequestEntered := make(chan time.Time, 1)
 	releaseBeforeRequest := make(chan struct{})
 	hooks := &OpenAIWSIngressHooks{
-		InitialTurnStartedAt: time.Now(),
+		InitialTurnStartedAt: time.Now().Add(-time.Minute),
 		TurnStarted: func(turn int, startedAt time.Time) {
 			turnStarts <- turnStart{turn: turn, startedAt: startedAt}
+		},
+		BeforeTurn: func(ctx context.Context, _ int) error {
+			requesttiming.MarkRouting(ctx)
+			return nil
+		},
+		AfterTurn: func(_ int, result *OpenAIForwardResult, _ error) {
+			if result != nil {
+				turnResults <- result
+			}
 		},
 		BeforeRequest: func(turn int, _ []byte, _ string) error {
 			if turn == 2 {
@@ -264,6 +275,16 @@ func testPassthroughIngressFreezesSubsequentTurnBeforeRequestPolicy(t *testing.T
 	secondCompleted, err := readPassthroughLifecycleFrame(t, clientConn, 3*time.Second)
 	require.NoError(t, err)
 	require.Equal(t, "resp_second", gjson.GetBytes(secondCompleted, "response.id").String())
+	require.Len(t, turnResults, 2)
+	firstTiming, secondTiming := (<-turnResults).requestTiming, (<-turnResults).requestTiming
+	require.NotNil(t, firstTiming)
+	require.NotNil(t, secondTiming)
+	require.GreaterOrEqual(t, firstTiming.TotalMs, int64(60_000))
+	require.Less(t, secondTiming.TotalMs, int64(60_000))
+	require.True(t, secondTiming.UntilTerminal)
+	require.True(t, secondTiming.Reused)
+	require.NotNil(t, secondTiming.PrepareMs)
+	require.NotNil(t, secondTiming.BodyWaitMs)
 
 	select {
 	case second := <-turnStarts:

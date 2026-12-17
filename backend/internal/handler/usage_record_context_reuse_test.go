@@ -66,7 +66,7 @@ func TestGatewayUsageKeepsModelAfterGinContextReuse(t *testing.T) {
 			apiKey := &service.APIKey{ID: 9302, UserID: 9303, GroupID: &groupID, Group: group, User: &service.User{ID: 9303, Balance: 100}}
 			var first *gin.Context
 			router := gin.New()
-			router.POST("/v1/"+endpoint, func(c *gin.Context) {
+			router.POST("/v1/"+endpoint, middleware.GatewayRequestTiming, func(c *gin.Context) {
 				first = c
 				c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.RequestedPublicModel, "public-model-A"))
 				c.Set(string(middleware.ContextKeyAPIKey), apiKey)
@@ -97,6 +97,8 @@ func TestGatewayUsageKeepsModelAfterGinContextReuse(t *testing.T) {
 			select {
 			case usage := <-usageRepo.created:
 				require.Equal(t, "public-model-A", usage.RequestedModel)
+				require.NotNil(t, usage.RequestTiming)
+				require.NotNil(t, usage.RequestTiming.ReadMs)
 			case <-time.After(2 * time.Second):
 				t.Fatal("queued request usage was not recorded")
 			}

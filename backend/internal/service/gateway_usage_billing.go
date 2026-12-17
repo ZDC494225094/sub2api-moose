@@ -10,6 +10,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
@@ -632,6 +633,9 @@ func (s *GatewayService) billingDeps() *billingDeps {
 func writeUsageLogBestEffort(ctx context.Context, repo UsageLogRepository, usageLog *UsageLog, logKey string) {
 	if repo == nil || usageLog == nil {
 		return
+	}
+	if usageLog.RequestTiming == nil {
+		usageLog.RequestTiming = requesttiming.Snapshot(ctx)
 	}
 	usageCtx, cancel := detachedBillingContext(ctx)
 	defer cancel()

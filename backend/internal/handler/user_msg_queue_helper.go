@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -50,6 +51,7 @@ func (h *UserMsgQueueHelper) AcquireWithWait(
 ) (releaseFunc func(), err error) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
+	defer requesttiming.TimeQueue(ctx, "message")()
 
 	// 先尝试立即获取
 	result, err := h.queueService.TryAcquire(ctx, accountID)
@@ -189,6 +191,7 @@ func (h *UserMsgQueueHelper) ThrottleWithPing(
 	if delay <= 0 {
 		return nil
 	}
+	defer requesttiming.TimeQueue(ctx, "message")()
 
 	reqLog.Debug("gateway.umq_throttle_delay",
 		zap.Int64("account_id", accountID),

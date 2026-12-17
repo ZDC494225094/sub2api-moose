@@ -2016,7 +2016,35 @@ export interface AdminErrorDiagnostic {
   }
 }
 
+export interface RequestTiming {
+  total_ms: number
+  read_ms?: number
+  prepare_ms?: number
+  user_queue_ms?: number
+  account_queue_ms?: number
+  message_queue_ms?: number
+  image_queue_ms?: number
+  route_ms?: number
+  attempts: number
+  previous_ms?: number
+  connect_ms?: number
+  reused?: boolean
+  send_ms?: number
+  wait_ms?: number
+  body_wait_ms?: number
+  empty_wait_ms?: number
+  stream_read_ms?: number
+  output_ms?: number
+  write_ms?: number
+  first_write_ms?: number
+  max_read_gap_ms?: number
+  disconnected?: boolean
+  websocket?: boolean
+  until_terminal?: boolean
+}
+
 export interface AdminUsageLog extends UsageLog {
+  request_timing?: RequestTiming | null
   request_kind?: 'success' | 'error' | null
   status_code?: number | null
   error_message?: string | null

@@ -154,6 +154,54 @@ const baseImageRow = {
   image_size_breakdown: null,
 }
 
+describe('request timing in the latency cell', () => {
+  it('opens only for the admin view, keeps the original TPS and clears client timing on close', async () => {
+    const row = {
+      ...baseImageRow, image_count: 0, billing_mode: 'token', output_tokens: 1000,
+      duration_ms: 20_000, first_token_ms: 10_000,
+      request_timing: {
+        total_ms: 21_000, attempts: 1, route_ms: 1000, send_ms: 100,
+        wait_ms: 14_000, body_wait_ms: 800, first_write_ms: 16_000, write_ms: 100, stream_read_ms: 5000,
+      },
+    }
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [row, { ...row, request_id: 'legacy', request_timing: null }, { ...baseImageRow, request_id: 'no-time' }],
+        columns: [{ key: 'latency', label: 'Latency' }],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const selector = '[data-testid="request-timing"]'
+      expect(wrapper.find(selector).exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('21.00s')
+      await wrapper.setProps({ showRequestTiming: true })
+      expect(wrapper.findAll(selector)).toHaveLength(2)
+      expect(wrapper.get('[data-testid="output-tps"]').text()).toBe('50.0 tok/s')
+      expect(wrapper.text()).toContain('21.00s')
+      await wrapper.get(selector).trigger('click')
+      const dialog = wrapper.get('[role="dialog"]')
+      expect(dialog.get('strong').text()).toBe('admin.usage.timing.stages.wait')
+      expect(dialog.text()).toContain('66.7%')
+      expect(dialog.text()).toContain('16.00s')
+      await dialog.get('input').setValue(22)
+      expect(dialog.text()).toContain('admin.usage.timing.outside')
+      await dialog.get('input').setValue(12)
+      expect(dialog.text()).toContain('admin.usage.timing.checkTotal')
+      await dialog.get('button[aria-label="Close modal"]').trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      await wrapper.findAll(selector)[1].trigger('click')
+      expect(wrapper.get('[role="dialog"]').text()).toContain('admin.usage.timing.legacy')
+      expect(wrapper.find('details').exists()).toBe(false)
+      await wrapper.get('[role="dialog"] button').trigger('click')
+      await wrapper.get(selector).trigger('click')
+      expect(wrapper.get<HTMLInputElement>('[role="dialog"] input').element.value).toBe('')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})
+
 describe('usage trace links', () => {
   const page = [
     { id: 41, account_id: 8, upstream_request_id: 'unmatched' },
