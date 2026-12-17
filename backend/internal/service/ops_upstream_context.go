@@ -22,6 +22,7 @@ const (
 	OpsUpstreamErrorDetailKey  = "ops_upstream_error_detail"
 	OpsUpstreamErrorsKey       = "ops_upstream_errors"
 	OpsUpstreamModelKey        = "ops_upstream_model"
+	opsUpstreamEffortKey       = "ops_upstream_reasoning_effort"
 
 	// OpsUpstreamEndpointKey 保存最近一次真实出站尝试的端点路径。由各实际
 	// forwarder 在发送前写入；GetUpstreamEndpoint（handler）优先消费它，
@@ -113,6 +114,7 @@ func ClearOpsUpstreamModel(c *gin.Context) {
 		return
 	}
 	c.Set(OpsUpstreamModelKey, "")
+	c.Set(opsUpstreamEffortKey, nil)
 }
 
 // SetOpsUpstreamEndpoint records the endpoint path of the current outbound
@@ -284,6 +286,7 @@ func BeginOpsStreamTurn(c *gin.Context, turn int) {
 	c.Set(OpsUpstreamStatusCodeKey, 0)
 	c.Set(OpsUpstreamErrorMessageKey, "")
 	c.Set(OpsUpstreamErrorDetailKey, "")
+	c.Set(opsUpstreamEffortKey, nil)
 }
 
 // MarkOpsStreamError 记录一次就地 SSE 错误，供 ops 日志采集。
@@ -504,6 +507,10 @@ type OpsUpstreamErrorEvent struct {
 	UpstreamRequestID  string `json:"upstream_request_id,omitempty"`
 	UpstreamModel      string `json:"upstream_model,omitempty"`
 	CFRay              string `json:"cf_ray,omitempty"`
+	// A present but empty upstream value means we inspected the outbound
+	// payload and found no recognized effort. Older events have no field.
+	RequestedReasoningEffort string  `json:"requested_reasoning_effort,omitempty"`
+	UpstreamReasoningEffort  *string `json:"upstream_reasoning_effort,omitempty"`
 
 	// UpstreamURL is the actual upstream URL that was called (host + path, query/fragment stripped).
 	// Helps debug 404/routing errors by showing which endpoint was targeted.
@@ -545,6 +552,15 @@ const (
 	opsProxyNameUnnamed = "proxy"
 )
 
+func opsUpstreamErrorEvents(c *gin.Context) []*OpsUpstreamErrorEvent {
+	if c == nil {
+		return nil
+	}
+	value, _ := c.Get(OpsUpstreamErrorsKey)
+	events, _ := value.([]*OpsUpstreamErrorEvent)
+	return events
+}
+
 func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 	if c == nil {
 		return
@@ -560,6 +576,14 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 	ev.Stage = strings.TrimSpace(ev.Stage)
 	ev.Scope = strings.TrimSpace(ev.Scope)
 	ev.Reason = strings.TrimSpace(ev.Reason)
+	if c.Request != nil {
+		ev.RequestedReasoningEffort = optionalStringValue(RequestedReasoningEffortFromContext(c.Request.Context()))
+	}
+	if ev.Platform == PlatformOpenAI && ev.Stage != string(GatewayFailureStageAccountAuth) {
+		if value, ok := c.Get(opsUpstreamEffortKey); ok {
+			ev.UpstreamReasoningEffort, _ = value.(*string)
+		}
+	}
 	ev.UpstreamURL = strings.TrimSpace(ev.UpstreamURL)
 	ev.Message = strings.TrimSpace(ev.Message)
 	ev.Detail = strings.TrimSpace(ev.Detail)
@@ -570,15 +594,8 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 		ev.ReportedHeaders = headerOverrideReportedHeaders(c.Request.Context(), ev.AccountID)
 	}
 
-	var existing []*OpsUpstreamErrorEvent
-	if v, ok := c.Get(OpsUpstreamErrorsKey); ok {
-		if arr, ok := v.([]*OpsUpstreamErrorEvent); ok {
-			existing = arr
-		}
-	}
-
 	evCopy := ev
-	existing = append(existing, &evCopy)
+	existing := append(opsUpstreamErrorEvents(c), &evCopy)
 	c.Set(OpsUpstreamErrorsKey, existing)
 
 	checkSkipMonitoringForUpstreamEvent(c, &evCopy)

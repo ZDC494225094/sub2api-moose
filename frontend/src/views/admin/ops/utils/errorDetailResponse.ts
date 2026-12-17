@@ -117,7 +117,9 @@ export function parseUpstreamEvents(raw: string | null | undefined): OpsUpstream
   try {
     const parsed: unknown = JSON.parse(raw, (key, value) => {
       if (key === 'upstream_url') return safeUpstreamUrl(value)
-      if (key === 'upstream_model' || key === 'cf_ray') return typeof value === 'string' ? value.trim() : undefined
+      if (key === 'upstream_model' || key === 'cf_ray' || key === 'requested_reasoning_effort' || key === 'upstream_reasoning_effort') {
+        return typeof value === 'string' ? value.trim() : undefined
+      }
       return value
     })
     if (Array.isArray(parsed)) return parsed.filter(event => event && typeof event === 'object' && !Array.isArray(event))

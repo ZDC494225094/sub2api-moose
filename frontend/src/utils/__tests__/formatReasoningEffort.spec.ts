@@ -8,6 +8,8 @@ import {
 describe('formatReasoningEffort', () => {
   it('title-cases known effort values', () => {
     expect(formatReasoningEffort('max')).toBe('Max')
+    expect(formatReasoningEffort('none')).toBe('None')
+    expect(formatReasoningEffort('minimal')).toBe('Minimal')
     expect(formatReasoningEffort('x-high')).toBe('XHigh')
     expect(formatReasoningEffort(null)).toBe('-')
   })

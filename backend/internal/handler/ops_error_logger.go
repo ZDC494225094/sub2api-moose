@@ -414,6 +414,12 @@ func estimateOpsErrorLogJobBytes(entry *service.OpsInsertErrorLogInput) int64 {
 	if entry.UpstreamErrorDetail != nil {
 		size += len(*entry.UpstreamErrorDetail)
 	}
+	if entry.RequestedReasoningEffort != nil {
+		size += len(*entry.RequestedReasoningEffort)
+	}
+	if entry.ReasoningEffort != nil {
+		size += len(*entry.ReasoningEffort)
+	}
 	if entry.UpstreamErrorsJSON != nil {
 		size += len(*entry.UpstreamErrorsJSON)
 	}
@@ -1694,6 +1700,9 @@ func applyOpsUpstreamFieldsFromContext(c *gin.Context, entry *service.OpsInsertE
 	if c == nil || entry == nil {
 		return
 	}
+	if c.Request != nil {
+		entry.RequestedReasoningEffort = service.RequestedReasoningEffortFromContext(c.Request.Context())
+	}
 	if v, ok := c.Get(service.OpsUpstreamStatusCodeKey); ok {
 		switch t := v.(type) {
 		case int:
@@ -1745,7 +1754,9 @@ func applyOpsUpstreamErrorEvents(entry *service.OpsInsertErrorLogInput, events [
 	entry.UpstreamStatusCode = nil
 	entry.UpstreamErrorMessage = nil
 	entry.UpstreamErrorDetail = nil
+	entry.ReasoningEffort = last.UpstreamReasoningEffort
 	if last.Stage == string(service.GatewayFailureStageAccountAuth) {
+		entry.ReasoningEffort = nil
 		code := 0
 		entry.UpstreamStatusCode = &code
 	} else if last.UpstreamStatusCode > 0 {
@@ -1767,6 +1778,7 @@ func suppressOpsUpstreamAttributionForLocalModelConfiguration(c *gin.Context, en
 	entry.AccountID = nil
 	entry.UpstreamEndpoint = ""
 	entry.UpstreamModel = ""
+	entry.ReasoningEffort = nil
 	entry.UpstreamStatusCode = nil
 	entry.UpstreamErrorMessage = nil
 	entry.UpstreamErrorDetail = nil

@@ -43,17 +43,19 @@ type openAIProxyStreamCircuitEntry struct {
 	lastTouched   time.Time
 }
 
-// openAIProxyStreamCircuitKey scopes a circuit entry to one account on one
-// proxy. The fault domain must stay per account: a single account whose
-// streams disconnect repeatedly cannot be trusted, but other accounts sharing
-// the same egress proxy are still healthy and must remain schedulable (#5010).
+// Each proxy route is scoped to its owning account (#5010). Direct API-key
+// relays have no proxy ID, so isolate failures by account and upstream model.
 type openAIProxyStreamCircuitKey struct {
-	accountID int64
-	proxyID   int64
+	accountID   int64
+	proxyID     int64
+	directModel string
 }
 
-// openAIProxyStreamCircuit is an in-process, account+proxy keyed circuit. It
-// is intentionally bounded and ephemeral: a restart clears observations,
+func (k openAIProxyStreamCircuitKey) valid() bool {
+	return k.accountID > 0 && (k.proxyID > 0 || (k.proxyID == 0 && k.directModel != ""))
+}
+
+// openAIProxyStreamCircuit is bounded and ephemeral. A restart clears observations,
 // while a tripped entry expires automatically after its TTL.
 type openAIProxyStreamCircuit struct {
 	mu       sync.Mutex
@@ -121,7 +123,7 @@ func (s *OpenAIGatewayService) getOpenAIProxyStreamCircuit() *openAIProxyStreamC
 }
 
 func (c *openAIProxyStreamCircuit) recordFailure(key openAIProxyStreamCircuitKey, now time.Time) (bool, time.Time) {
-	if c == nil || c.settings.disabled || key.accountID <= 0 || key.proxyID <= 0 {
+	if c == nil || c.settings.disabled || !key.valid() {
 		return false, time.Time{}
 	}
 	c.mu.Lock()
@@ -162,7 +164,7 @@ func (c *openAIProxyStreamCircuit) recordFailure(key openAIProxyStreamCircuitKey
 }
 
 func (c *openAIProxyStreamCircuit) recordSuccess(key openAIProxyStreamCircuitKey) bool {
-	if c == nil || key.accountID <= 0 || key.proxyID <= 0 {
+	if c == nil || !key.valid() {
 		return false
 	}
 	c.mu.Lock()
@@ -175,7 +177,7 @@ func (c *openAIProxyStreamCircuit) recordSuccess(key openAIProxyStreamCircuitKey
 }
 
 func (c *openAIProxyStreamCircuit) isBlocked(key openAIProxyStreamCircuitKey, now time.Time) bool {
-	if c == nil || c.settings.disabled || key.accountID <= 0 || key.proxyID <= 0 {
+	if c == nil || c.settings.disabled || !key.valid() {
 		return false
 	}
 	c.mu.Lock()
@@ -239,19 +241,21 @@ func (c *openAIProxyStreamCircuit) ensureCapacityLocked(now time.Time) {
 	}
 }
 
-// openAIProxyStreamCircuitKeyForAccount derives the circuit key from the
-// account that owned the failed stream. Accounts without a static proxy keep
-// bypassing the circuit, matching the previous proxy-only behaviour.
-func openAIProxyStreamCircuitKeyForAccount(account *Account) (openAIProxyStreamCircuitKey, bool) {
-	if account == nil || account.Platform != PlatformOpenAI || account.ID <= 0 ||
-		account.ProxyID == nil || *account.ProxyID <= 0 {
+func openAIProxyStreamCircuitKeyForAccount(account *Account, upstreamModel string) (openAIProxyStreamCircuitKey, bool) {
+	if account == nil || account.Platform != PlatformOpenAI || account.ID <= 0 {
 		return openAIProxyStreamCircuitKey{}, false
 	}
-	return openAIProxyStreamCircuitKey{accountID: account.ID, proxyID: *account.ProxyID}, true
+	key := openAIProxyStreamCircuitKey{accountID: account.ID}
+	if account.ProxyID != nil {
+		key.proxyID = *account.ProxyID
+	} else if account.IsOpenAIApiKey() {
+		key.directModel = normalizeOpenAIAccountModelTransientModel(upstreamModel)
+	}
+	return key, key.valid()
 }
 
-func (s *OpenAIGatewayService) recordOpenAIProxyStreamDisconnect(account *Account, streamErr error, upstreamRequestID string) {
-	key, ok := openAIProxyStreamCircuitKeyForAccount(account)
+func (s *OpenAIGatewayService) recordOpenAIProxyStreamDisconnect(account *Account, upstreamModel string, streamErr error, upstreamRequestID string) {
+	key, ok := openAIProxyStreamCircuitKeyForAccount(account, upstreamModel)
 	if !ok || streamErr == nil || errors.Is(streamErr, context.Canceled) || errors.Is(streamErr, context.DeadlineExceeded) {
 		return
 	}
@@ -264,19 +268,31 @@ func (s *OpenAIGatewayService) recordOpenAIProxyStreamDisconnect(account *Accoun
 		"openai.proxy_quarantined_stream_disconnect",
 		zap.Int64("proxy_id", key.proxyID),
 		zap.Int64("account_id", key.accountID),
+		zap.String("direct_model", key.directModel),
 		zap.Time("until", until),
 		zap.String("upstream_request_id", upstreamRequestID),
 		zap.String("error", sanitizeUpstreamErrorMessage(streamErr.Error())),
 	)
 }
 
-func (s *OpenAIGatewayService) clearOpenAIProxyStreamDisconnect(account *Account) {
-	key, ok := openAIProxyStreamCircuitKeyForAccount(account)
+func (s *OpenAIGatewayService) clearOpenAIProxyStreamDisconnect(account *Account, upstreamModel string) {
+	key, ok := openAIProxyStreamCircuitKeyForAccount(account, upstreamModel)
 	if !ok {
 		return
 	}
 	if circuit := s.getOpenAIProxyStreamCircuit(); circuit != nil {
 		circuit.recordSuccess(key)
+	}
+}
+
+// A buffered or translated response can still be a complete upstream SSE
+// stream. Only a successful terminal event proves recovery of a direct relay.
+func (s *OpenAIGatewayService) observeOpenAIDirectStreamCompletion(account *Account, upstreamModel, terminal string) {
+	if account == nil || account.ProxyID != nil || !account.IsOpenAIApiKey() {
+		return
+	}
+	if terminal == "response.completed" || terminal == "response.done" {
+		s.clearOpenAIProxyStreamDisconnect(account, upstreamModel)
 	}
 }
 
@@ -298,12 +314,16 @@ func openAIProxyStreamQuarantineBypassed(ctx context.Context) bool {
 	return bypassed
 }
 
-func (s *OpenAIGatewayService) isOpenAIProxyStreamQuarantined(ctx context.Context, account *Account) bool {
-	key, ok := openAIProxyStreamCircuitKeyForAccount(account)
-	if !ok {
+func (s *OpenAIGatewayService) isOpenAIProxyStreamQuarantined(ctx context.Context, account *Account, requestedModel string) bool {
+	if openAIProxyStreamQuarantineBypassed(ctx) {
 		return false
 	}
-	if openAIProxyStreamQuarantineBypassed(ctx) {
+	var upstreamModel string
+	if account != nil && account.ProxyID == nil && account.IsOpenAIApiKey() {
+		upstreamModel = canonicalOpenAIAccountSchedulingModel(account, requestedModel)
+	}
+	key, ok := openAIProxyStreamCircuitKeyForAccount(account, upstreamModel)
+	if !ok {
 		return false
 	}
 	circuit := s.getOpenAIProxyStreamCircuit()

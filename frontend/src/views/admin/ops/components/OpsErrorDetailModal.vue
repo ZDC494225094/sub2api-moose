@@ -47,6 +47,14 @@
               <span v-if="attempt.event.upstream_model">{{ t('admin.ops.errorDetail.upstreamModel') }}: <code>{{ attempt.event.upstream_model }}</code></span>
               <span v-if="attempt.event.cf_ray">CF-Ray: <code class="select-all">{{ attempt.event.cf_ray }}</code></span>
             </div>
+            <div
+              v-if="attempt.event.requested_reasoning_effort || attempt.event.upstream_reasoning_effort != null"
+              class="flex flex-wrap gap-x-4 gap-y-1 text-gray-500 dark:text-gray-400"
+              data-testid="upstream-attempt-effort"
+            >
+              <span>{{ t('usage.requestedReasoningEffort') }} <code>{{ attempt.event.requested_reasoning_effort || t('usage.effortNotDetected') }}</code></span>
+              <span v-if="attempt.event.upstream_reasoning_effort != null">{{ t('usage.upstreamReasoningEffort') }} <code>{{ attempt.event.upstream_reasoning_effort || t('usage.effortNotDetected') }}</code></span>
+            </div>
             <button
               v-if="attempt.event.upstream_request_id"
               type="button"

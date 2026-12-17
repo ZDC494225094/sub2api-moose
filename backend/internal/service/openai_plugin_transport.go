@@ -1,9 +1,46 @@
 package service
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
 
 func (s *OpenAIGatewayService) SetPluginManager(manager *PluginManager) {
 	s.pluginManager = manager
+}
+
+func openAIOutboundEffort(body []byte) *string {
+	value := normalizeReasoningEffortMappingSource(explicitRequestedReasoningEffortFromBody(body))
+	return &value
+}
+
+// An HTTP 200 can fail later in the Responses decoder. Only inspect the
+// corresponding attempt's body on failure, before a retry can rewrite it.
+func recordOpenAIResponseFailureEffort(c *gin.Context, account *Account, previousEvents int, body []byte) {
+	events := opsUpstreamErrorEvents(c)
+	if account == nil || account.Platform != PlatformOpenAI || len(events) <= previousEvents {
+		return
+	}
+	for _, event := range events[previousEvents:] {
+		if event != nil && event.AccountID == account.ID && event.UpstreamStatusCode >= http.StatusBadRequest && event.Stage != string(GatewayFailureStageAccountAuth) {
+			event.UpstreamReasoningEffort = openAIOutboundEffort(body)
+		}
+	}
+}
+
+// Observe only the final outbound fields on HTTP errors. Do not retain the
+// payload in Gin or scan large successful requests again for diagnostics.
+func (s *OpenAIGatewayService) doOpenAIInference(c *gin.Context, request *http.Request, body []byte, proxyURL string, account *Account) (*http.Response, error) {
+	resp, err := s.doOpenAIUpstream(request, proxyURL, account)
+	if c != nil && account.Platform == PlatformOpenAI {
+		var effort *string
+		if err == nil && resp != nil && resp.StatusCode >= http.StatusBadRequest {
+			effort = openAIOutboundEffort(body)
+		}
+		c.Set(opsUpstreamEffortKey, effort)
+	}
+	return resp, err
 }
 
 // doOpenAIUpstream 只在 OpenAI OAuth 能力绑定已启用时把真实请求交给插件。

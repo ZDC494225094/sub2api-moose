@@ -14,11 +14,25 @@ func TestOpsInsertErrorLogArgsPreservesExplicitZeroUpstreamStatus(t *testing.T) 
 	zero := 0
 	args := opsInsertErrorLogArgs(&service.OpsInsertErrorLogInput{UpstreamStatusCode: &zero})
 
-	require.Len(t, args, 39)
+	require.Len(t, args, 41)
 	encoded, ok := args[27].(sql.NullInt64)
 	require.True(t, ok)
 	require.True(t, encoded.Valid)
 	require.Zero(t, encoded.Int64)
+}
+
+func TestOpsInsertErrorLogReasoningEfforts(t *testing.T) {
+	requested, forwarded := "max", "medium"
+	args := opsInsertErrorLogArgs(&service.OpsInsertErrorLogInput{
+		RequestedReasoningEffort: &requested, ReasoningEffort: &forwarded,
+	})
+	require.Equal(t, sql.NullString{String: requested, Valid: true}, args[38])
+	require.Equal(t, &forwarded, args[39])
+	empty := ""
+	require.Equal(t, &empty, opsInsertErrorLogArgs(&service.OpsInsertErrorLogInput{ReasoningEffort: &empty})[39])
+	args = opsInsertErrorLogArgs(&service.OpsInsertErrorLogInput{})
+	require.Equal(t, sql.NullString{}, args[38])
+	require.Nil(t, args[39])
 }
 
 func TestOpsNullableIntPointerDistinguishesNilZeroAndStatus(t *testing.T) {

@@ -2,14 +2,90 @@ package service
 
 import (
 	"context"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
 func circuitTestKey(accountID, proxyID int64) openAIProxyStreamCircuitKey {
 	return openAIProxyStreamCircuitKey{accountID: accountID, proxyID: proxyID}
+}
+
+func TestOpenAIStreamInterruptionBufferedRecovery(t *testing.T) {
+	for _, passthrough := range []bool{false, true} {
+		svc := newNonStreamingFailoverService()
+		svc.cfg.Gateway.OpenAIProxyStreamCircuit.FailureThreshold = 1
+		account := newNonStreamingFailoverAccount()
+		forward := func(event string) error {
+			c, _ := newNonStreamingFailoverContext(t)
+			resp := newNonStreamingSSEResponse()
+			body := []byte("data: " + event + "\n\n")
+			if passthrough {
+				_, err := svc.handlePassthroughSSEToJSON(resp, c, account, body, "model", "model")
+				return err
+			}
+			_, err := svc.handleSSEToJSON(resp, c, account, body, "model", "model")
+			return err
+		}
+		var failover *UpstreamFailoverError
+		require.ErrorAs(t, forward(`{"type":"error","code":"upstream_stream_read_error","message":"Upstream response stream was interrupted"}`), &failover)
+		require.True(t, svc.isOpenAIProxyStreamQuarantined(t.Context(), account, "model"))
+		require.NoError(t, forward(`{"type":"response.created","response":{"id":"prelude"}}`+"\n\ndata: [DONE]"))
+		require.True(t, svc.isOpenAIProxyStreamQuarantined(t.Context(), account, "model"))
+		require.NoError(t, forward(`{"type":"response.completed","response":{"id":"ok","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`))
+		require.False(t, svc.isOpenAIProxyStreamQuarantined(t.Context(), account, "model"))
+	}
+}
+
+func TestOpenAIStreamInterruptionDirectRelayScheduling(t *testing.T) {
+	resetOpenAIAdvancedSchedulerSettingCacheForTest()
+	t.Cleanup(resetOpenAIAdvancedSchedulerSettingCacheForTest)
+	accounts := []Account{
+		{ID: 164, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 1,
+			Credentials: map[string]any{"model_mapping": map[string]any{"alias": "gpt-6.1-sol", "other": "other"}}},
+		{ID: 252, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 1, Priority: 5},
+	}
+	svc := &OpenAIGatewayService{
+		cfg: &config.Config{}, accountRepo: schedulerTestOpenAIAccountRepo{accounts: accounts},
+		concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+		// Count both test streams separately, without the production burst merge.
+		openaiProxyStreamCircuit: newOpenAIProxyStreamCircuit(openAIProxyStreamCircuitSettings{failureThreshold: 2}),
+	}
+	pick := func(model string, exclude map[int64]struct{}) int64 {
+		selection, _, err := svc.SelectAccountWithScheduler(t.Context(), nil, "", "", model, exclude, OpenAIUpstreamTransportAny, false)
+		require.NoError(t, err)
+		if selection.ReleaseFunc != nil {
+			selection.ReleaseFunc()
+		}
+		return selection.Account.ID
+	}
+	forward := func(body io.Reader) error {
+		c, _ := newNonStreamingFailoverContext(t)
+		resp := newNonStreamingSSEResponse()
+		resp.Body = io.NopCloser(body)
+		_, err := svc.handleStreamingResponse(c.Request.Context(), resp, c, &accounts[0], time.Now(), "alias", "gpt-6.1-sol")
+		return err
+	}
+	const partial = `data: {"type":"response.output_text.delta","delta":"partial"}` + "\n\n"
+	const failure = `data: {"type":"error","code":"upstream_stream_read_error","message":"Upstream response stream was interrupted"}` + "\n\n"
+	require.Equal(t, int64(164), pick("alias", nil))
+	var failover *UpstreamFailoverError
+	err := forward(strings.NewReader(partial + failure))
+	require.Error(t, err)
+	require.NotErrorAs(t, err, &failover)
+	require.Equal(t, int64(164), pick("alias", nil))
+	err = forward(&openAIStreamReadThenErrorCloser{reader: strings.NewReader(partial), err: io.ErrUnexpectedEOF})
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.NotErrorAs(t, err, &failover)
+	require.Equal(t, int64(252), pick("alias", nil))
+	require.Equal(t, int64(164), pick("other", nil), "a different model is still healthy")
+	require.Equal(t, int64(164), pick("alias", map[int64]struct{}{252: {}}), "last candidate must remain available")
+	require.NoError(t, forward(strings.NewReader(partial+`data: {"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}`+"\n\n")))
+	require.Equal(t, int64(164), pick("alias", nil), "a completed stream clears the incident")
 }
 
 func TestOpenAIProxyStreamCircuitThresholdTTLAndSuccessReset(t *testing.T) {
@@ -145,8 +221,8 @@ func TestOpenAIProxyStreamQuarantineBypassContext(t *testing.T) {
 	svc.openaiProxyStreamCircuit.recordFailure(circuitTestKey(account.ID, proxyID), time.Now())
 
 	ctx := context.Background()
-	require.True(t, svc.isOpenAIProxyStreamQuarantined(ctx, account))
-	require.False(t, svc.isOpenAIProxyStreamQuarantined(withOpenAIProxyStreamQuarantineBypass(ctx), account))
+	require.True(t, svc.isOpenAIProxyStreamQuarantined(ctx, account, ""))
+	require.False(t, svc.isOpenAIProxyStreamQuarantined(withOpenAIProxyStreamQuarantineBypass(ctx), account, ""))
 }
 
 func TestOpenAIProxyStreamCircuitBoundsEntries(t *testing.T) {

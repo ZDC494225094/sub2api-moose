@@ -76,9 +76,10 @@ describe('OpsErrorDetailModal', () => {
         {
           account_id: 253, upstream_status_code: 502, detail: 'error code: 502',
           upstream_url: 'https://private-user:private-password@relay.test:8443/private-path/v1/responses?private-query#private-fragment',
-          upstream_model: 'first-model', cf_ray: '1234567890abcdef-HKG'
+          upstream_model: 'first-model', cf_ray: '1234567890abcdef-HKG',
+          requested_reasoning_effort: 'max', upstream_reasoning_effort: 'medium'
         },
-        { account_id: 164, upstream_status_code: 502, upstream_model: 'last-model' },
+        { account_id: 164, upstream_status_code: 502, upstream_model: 'last-model', requested_reasoning_effort: 'max', upstream_reasoning_effort: '' },
         { account_id: 42, upstream_status_code: 502, detail: 'error code: 502' },
         { account_id: 43, upstream_status_code: 429, upstream_url: 'https://other.test/v1/responses' }
       ])
@@ -97,6 +98,11 @@ describe('OpsErrorDetailModal', () => {
     expect(rows[1].get(route).text()).toBe('admin.ops.errorDetail.upstreamModel: last-model')
     expect(rows[2].find(route).exists()).toBe(false)
     expect(rows[3].find(route).exists()).toBe(false)
+    const effort = '[data-testid="upstream-attempt-effort"]'
+    expect(rows[0].get(effort).text()).toContain('usage.requestedReasoningEffort max')
+    expect(rows[0].get(effort).text()).toContain('usage.upstreamReasoningEffort medium')
+    expect(rows[1].get(effort).text()).toContain('usage.upstreamReasoningEffort usage.effortNotDetected')
+    expect(rows[2].find(effort).exists()).toBe(false)
     expect(wrapper.get('pre').text()).toContain('https://relay.test:8443/v1/responses')
     expect(wrapper.html()).not.toContain('private-')
   })

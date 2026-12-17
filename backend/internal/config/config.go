@@ -1138,7 +1138,7 @@ type GatewayConfig struct {
 	OpenAIScheduler GatewayOpenAISchedulerConfig `mapstructure:"openai_scheduler"`
 	// OpenAIHTTP2: OpenAI HTTP 上游协议策略（默认启用 HTTP/2，可按代理能力回退 HTTP/1.1）
 	OpenAIHTTP2 GatewayOpenAIHTTP2Config `mapstructure:"openai_http2"`
-	// OpenAIProxyStreamCircuit: Responses SSE 代理断流熔断策略。
+	// OpenAIProxyStreamCircuit: Responses SSE 断流熔断策略。
 	OpenAIProxyStreamCircuit GatewayOpenAIProxyStreamCircuitConfig `mapstructure:"openai_proxy_stream_circuit"`
 	// ImageConcurrency: 图片生成独立并发限制配置（默认关闭）
 	ImageConcurrency ImageConcurrencyConfig `mapstructure:"image_concurrency"`
@@ -1303,14 +1303,13 @@ type GatewayOpenAIHTTP2Config struct {
 	FallbackTTLSeconds int `mapstructure:"fallback_ttl_seconds"`
 }
 
-// GatewayOpenAIProxyStreamCircuitConfig controls the bounded, in-process
-// account+proxy circuit used for incomplete OpenAI Responses SSE streams.
-// Entries are scoped to the account that owned the stream, so one account
-// cannot quarantine other accounts that share the same egress proxy.
+// GatewayOpenAIProxyStreamCircuitConfig controls the process-local circuit for
+// incomplete Responses SSE streams. Scope is account + proxy for proxied routes
+// and account + upstream model for direct API keys.
 type GatewayOpenAIProxyStreamCircuitConfig struct {
-	// Disabled: 完全关闭账号+代理断流熔断（默认开启）。
+	// Disabled: 完全关闭断流熔断（默认开启）。
 	Disabled bool `mapstructure:"disabled"`
-	// FailureThreshold: 统计窗口内多少次断流后隔离该账号在该代理上的熔断项。
+	// FailureThreshold: 统计窗口内触发隔离的断流次数。
 	FailureThreshold int `mapstructure:"failure_threshold"`
 	// WindowSeconds: 断流统计窗口（秒）。
 	WindowSeconds int `mapstructure:"window_seconds"`

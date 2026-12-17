@@ -106,14 +106,14 @@
         <template #cell-reasoning_effort="{ row }">
           <div v-if="hasReasoningEffortMapping(row)" data-testid="reasoning-effort-cell" class="space-y-0.5 text-xs">
             <div class="font-medium text-gray-900 dark:text-white">
-              {{ formatReasoningEffort(row.reasoning_effort) }}
+              {{ requestedEffortLabel(row) }}
             </div>
             <div class="text-gray-500 dark:text-gray-400">
-              <span class="mr-0.5">↳</span>{{ formatReasoningEffort(row.upstream_reasoning_effort) }}
+              <span class="mr-0.5">↳</span>{{ row.upstream_reasoning_effort === '' ? t('usage.effortNotDetected') : formatReasoningEffort(row.upstream_reasoning_effort) }}
             </div>
           </div>
           <span v-else data-testid="reasoning-effort-cell" class="text-sm text-gray-900 dark:text-white">
-            {{ formatReasoningEffort(row.reasoning_effort) }}
+            {{ requestedEffortLabel(row) }}
           </span>
         </template>
 
@@ -614,9 +614,19 @@ const ipGeoBatchLoading = ref(false)
 
 const showIpGeoToolbar = computed(() => props.columns.some((col) => col.key === 'ip_address'))
 
+const requestedEffortLabel = (row: AdminUsageLog) => {
+  if (row.request_kind === 'error' && !row.reasoning_effort && row.upstream_reasoning_effort != null) {
+    return t('usage.effortNotDetected')
+  }
+  return formatReasoningEffort(row.reasoning_effort)
+}
+
 const hasReasoningEffortMapping = (row: AdminUsageLog): boolean => {
   const requested = row.reasoning_effort?.trim() || ''
   const forwarded = row.upstream_reasoning_effort?.trim() || ''
+  if (row.request_kind === 'error') {
+    return row.upstream_reasoning_effort != null && !reasoningEffortValuesEqual(requested, forwarded)
+  }
   return requested !== '' && forwarded !== '' && !reasoningEffortValuesEqual(requested, forwarded)
 }
 

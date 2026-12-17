@@ -850,6 +850,11 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 	}
 	usageLog := usageLogFromServiceUser(l)
 	usageLog.UpstreamEndpoint = l.UpstreamEndpoint
+	// Error rows can have just one observation (local rejection or an effort
+	// added by a protocol adapter). Never infer the other side in that case.
+	if l.RequestKind == "error" {
+		usageLog.ReasoningEffort = l.RequestedReasoningEffort
+	}
 	return &AdminUsageLog{
 		RequestTiming:           l.RequestTiming,
 		RequestKind:             requestKind,
@@ -887,6 +892,9 @@ func userFacingReasoningEffort(l *service.UsageLog) *string {
 func adminUpstreamReasoningEffort(l *service.UsageLog) *string {
 	if l == nil {
 		return nil
+	}
+	if l.RequestKind == "error" {
+		return l.ReasoningEffort
 	}
 	forwarded := strings.TrimSpace(derefString(l.ReasoningEffort))
 	if forwarded == "" {

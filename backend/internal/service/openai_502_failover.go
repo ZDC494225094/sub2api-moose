@@ -7,18 +7,41 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 type openAIFailedOriginsKey struct{}
 
 type openAIFailedOrigins map[string]struct{}
 
+// Only use explicit relay failures as routing hints. In particular a generic
+// response.failed frame may describe a request-specific rejection.
+func isOpenAIRelay502(failure *UpstreamFailoverError) bool {
+	if failure.StreamFailedFrame != nil {
+		return isOpenAIStreamInterruption(failure.StreamFailedFrame.Payload)
+	}
+	body := failure.ResponseBody
+	if bytes.EqualFold(bytes.TrimSpace(body), []byte("error code: 502")) {
+		return true
+	}
+	if isOpenAIStreamInterruption(body) {
+		return true
+	}
+	if !gjson.ValidBytes(body) {
+		return false
+	}
+	relayError := gjson.GetBytes(body, "error")
+	return relayError.Get("type").Str == "upstream_error" &&
+		relayError.Get("message").Str == "Upstream access forbidden, please contact administrator" &&
+		!relayError.Get("code").Exists() && !relayError.Get("param").Exists()
+}
+
 // WithOpenAI502Failover remembers a relay only after the handler has decided
-// to switch accounts. A bare gateway error can affect several keys on one
-// origin. Structured provider errors retain normal account selection.
+// to switch accounts. Other keys on the relay remain eligible as fallbacks.
 func WithOpenAI502Failover(ctx context.Context, account *Account, failure *UpstreamFailoverError) context.Context {
 	if ctx == nil || failure == nil || failure.StatusCode != http.StatusBadGateway ||
-		!bytes.EqualFold(bytes.TrimSpace(failure.ResponseBody), []byte("error code: 502")) {
+		failure.IsCredentialFailure() || !isOpenAIRelay502(failure) {
 		return ctx
 	}
 	origin := openAIAccountOrigin(account)

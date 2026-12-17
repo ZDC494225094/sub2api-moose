@@ -745,8 +745,8 @@ type AdminUsageLog struct {
 	// UpstreamModel is the actual model sent to the upstream provider after mapping.
 	// Omitted when no mapping was applied (requested model was used as-is).
 	UpstreamModel *string `json:"upstream_model,omitempty"`
-	// UpstreamReasoningEffort is the effort actually forwarded after group policy /
-	// model-family remapping. Omitted when it matches the client-requested value.
+	// Success rows omit an unchanged effort. Error rows distinguish an unobserved
+	// attempt (nil) from a payload with no recognized effort (empty string).
 	UpstreamReasoningEffort *string `json:"upstream_reasoning_effort,omitempty"`
 	// UpstreamResponseModel is the raw model declared by the upstream response.
 	UpstreamResponseModel *string `json:"upstream_response_model,omitempty"`

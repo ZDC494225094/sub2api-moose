@@ -82,12 +82,45 @@ func TestOpenAI502FailoverScheduling(t *testing.T) {
 	}
 }
 
+func TestOpenAIStreamInterruptionClassification(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		retry bool
+	}{
+		{`{"type":"error","code":"upstream_stream_read_error","param":null}`, true},
+		{`{"type":"error","error":{"type":"server_error","code":"upstream_http2_stream_error"}}`, true},
+		{`{"type":"error","response":{"error":{"code":"upstream_stream_truncated"}}}`, true},
+		{`{"type":"error","error":{"type":"upstream_error","message":"Upstream response stream was interrupted"}}`, true},
+		{`{"type":"error","message":"echo: Upstream response stream was interrupted"}`, false},
+		{`{"type":"error","code":"invalid_request_error","message":"Upstream response stream was interrupted"}`, false},
+		{`{"type":"error","code":"upstream_stream_read_error","param":"reasoning.effort"}`, false},
+		{`{"type":"error","error":{"type":"invalid_request_error","code":"upstream_stream_read_error"}}`, false},
+		{`{"type":"error","code":"invalid_request_error","error":{"code":"upstream_stream_read_error"}}`, false},
+		{`{"type":"error","param":"reasoning.effort","error":{"message":"Upstream response stream was interrupted"}}`, false},
+		{`{"type":"error","status_code":403,"message":"Upstream response stream was interrupted"}`, false},
+		{`{"type":"error","error":{"status":400,"code":"upstream_stream_read_error"}}`, false},
+		{`{"type":"error","error":{"code":"content_policy_violation","message":"Upstream response stream was interrupted"}}`, false},
+	} {
+		payload := []byte(tc.body)
+		require.Equal(t, tc.retry, openAIStreamErrorEventShouldFailover(payload, extractOpenAISSEErrorMessage(payload)), tc.body)
+		require.Equal(t, tc.retry, isOpenAIRelay502(&UpstreamFailoverError{StreamFailedFrame: &OpenAIStreamFailedFrame{Payload: payload}}), tc.body)
+	}
+}
+
 func TestOpenAI502FailoverScope(t *testing.T) {
 	ctx := t.Context()
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://relay.test"}}
 	bare := &UpstreamFailoverError{StatusCode: 502, ResponseBody: []byte("error code: 502")}
+	forbidden := []byte(`{"error":{"type":"upstream_error","message":"Upstream access forbidden, please contact administrator"}}`)
+	require.Len(t, openAIFailedOriginsFromContext(WithOpenAI502Failover(ctx, account, &UpstreamFailoverError{StatusCode: 502, ResponseBody: forbidden})), 1)
 	for _, failure := range []*UpstreamFailoverError{
 		{StatusCode: 503, ResponseBody: bare.ResponseBody},
+		{StatusCode: 403, ResponseBody: forbidden},
+		{StatusCode: 502, ResponseBody: forbidden, StreamFailedFrame: &OpenAIStreamFailedFrame{}},
+		{StatusCode: 502, ResponseBody: forbidden, Stage: GatewayFailureStageAccountAuth},
+		{StatusCode: 502, ResponseBody: []byte(`{"error":{"type":"invalid_request_error","message":"Upstream access forbidden, please contact administrator"}}`)},
+		{StatusCode: 502, ResponseBody: []byte(`{"error":{"type":"upstream_error","code":"account_disabled","message":"Upstream access forbidden, please contact administrator"}}`)},
+		{StatusCode: 502, ResponseBody: []byte(`{"error":{"type":"upstream_error","message":"echo: Upstream access forbidden, please contact administrator"}}`)},
 		{StatusCode: 502, ResponseBody: []byte(`{"error":{"message":"error code: 502"}}`)},
 		{StatusCode: 502, ResponseBody: openAITransportFailoverBody},
 	} {

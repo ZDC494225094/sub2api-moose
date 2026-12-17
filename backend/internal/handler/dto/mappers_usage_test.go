@@ -248,6 +248,19 @@ func TestUsageLogFromService_UsersSeeRequestedReasoningEffortOnly(t *testing.T) 
 	require.Contains(t, string(adminJSON), `"upstream_reasoning_effort":"xhigh"`)
 }
 
+func TestUsageLogFromService_ErrorReasoningObservationsAreIndependent(t *testing.T) {
+	high, empty := "high", ""
+	for _, tc := range []struct{ requested, sent *string }{
+		{nil, nil}, {&high, nil}, {nil, &high}, {&high, &empty}, {&high, &high},
+	} {
+		row := UsageLogFromServiceAdmin(&service.UsageLog{
+			RequestKind: "error", RequestedReasoningEffort: tc.requested, ReasoningEffort: tc.sent,
+		})
+		require.Equal(t, tc.requested, row.ReasoningEffort)
+		require.Equal(t, tc.sent, row.UpstreamReasoningEffort)
+	}
+}
+
 func TestUsageLogFromService_OmitsUpstreamReasoningEffortWhenUnmapped(t *testing.T) {
 	t.Parallel()
 

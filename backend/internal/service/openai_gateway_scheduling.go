@@ -1728,7 +1728,7 @@ func (s *OpenAIGatewayService) resolveFreshSchedulableOpenAIAccountBeforeProfit(
 	if s.isOpenAIAccountBlockedBySchedulingThreshold(ctx, fresh) {
 		return nil
 	}
-	if s.isOpenAIProxyStreamQuarantined(ctx, fresh) {
+	if s.isOpenAIProxyStreamQuarantined(ctx, fresh, requestedModel) {
 		return nil
 	}
 	return fresh
@@ -1777,7 +1777,7 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDBBeforeProfit(ct
 		if !parentHealthyForShadow(account, s.parentAccountLookup(ctx)) {
 			return nil
 		}
-		if s.isOpenAIProxyStreamQuarantined(ctx, account) {
+		if s.isOpenAIProxyStreamQuarantined(ctx, account, requestedModel) {
 			return nil
 		}
 		return account
@@ -1805,7 +1805,7 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDBBeforeProfit(ct
 	if s.isOpenAIAccountBlockedBySchedulingThreshold(ctx, latest) {
 		return nil
 	}
-	if s.isOpenAIProxyStreamQuarantined(ctx, latest) {
+	if s.isOpenAIProxyStreamQuarantined(ctx, latest, requestedModel) {
 		return nil
 	}
 	return latest

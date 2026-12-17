@@ -391,6 +391,8 @@ export default {
 	  modelMismatch: 'Different model',
     reasoningEffort: 'Reasoning Effort',
     requestedReasoningEffort: 'Requested reasoning effort',
+    upstreamReasoningEffort: 'Upstream reasoning effort',
+    effortNotDetected: 'Not detected',
     endpoint: 'Endpoint',
     endpointDistribution: 'Endpoint Distribution',
     inbound: 'Inbound',

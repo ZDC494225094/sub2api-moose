@@ -671,6 +671,28 @@ describe('admin UsageTable tooltip', () => {
     expect(text).toContain('↳')
   })
 
+  it('distinguishes a missing observation, a filtered level and an omitted effort on errors', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          { request_id: 'legacy', request_kind: 'error' },
+          { request_id: 'filtered', request_kind: 'error', reasoning_effort: 'none', upstream_reasoning_effort: '' },
+          { request_id: 'omitted', request_kind: 'error', upstream_reasoning_effort: '' },
+        ],
+        loading: false,
+        columns: [],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+
+    const cells = wrapper.findAll('[data-testid="reasoning-effort-cell"]')
+    expect(cells[0].text()).toBe('-')
+    expect(cells[1].text()).toContain('None')
+    expect(cells[1].text()).toContain('↳')
+    expect(cells[1].text()).toContain('usage.effortNotDetected')
+    expect(cells[2].text()).toBe('usage.effortNotDetected')
+  })
+
   it('shows a single reasoning effort when requested matches forwarded', () => {
     const wrapper = mount(UsageTable, {
       props: {

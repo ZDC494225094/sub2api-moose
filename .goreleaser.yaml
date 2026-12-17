@@ -12,7 +12,8 @@ builds:
     main: ./cmd/server
     binary: sub2api
     flags:
-      - -tags=embed
+      # WebP's dynamic loader can link glibc even with CGO_ENABLED=0.
+      - -tags=embed,nodynamic
     env:
       - CGO_ENABLED=0
     goos:

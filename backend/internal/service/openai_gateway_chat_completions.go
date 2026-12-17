@@ -408,7 +408,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
-	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+	resp, err := s.doOpenAIInference(c, upstreamReq, responsesBody, proxyURL, account)
 	if err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
@@ -726,7 +726,16 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 
 	finalResponse, usage, acc, priorModels, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai chat_completions buffered", requestID)
 	if err != nil {
-		return nil, s.newOpenAICompatBufferedReadFailoverError(c, account, resp, requestID, err)
+		var readErr *openAICompatBufferedReadError
+		var requestContext context.Context
+		if c != nil && c.Request != nil {
+			requestContext = c.Request.Context()
+		}
+		if errors.As(err, &readErr) && readErr != nil && !errors.Is(readErr.cause, bufio.ErrTooLong) &&
+			shouldClassifyOpenAIUpstreamStreamReadError(readErr.cause, requestContext) {
+			return nil, s.newOpenAIBufferedReadFailoverError(c, account, false, resp.Header, readErr.cause)
+		}
+		return nil, err
 	}
 
 	if finalResponse == nil {
@@ -781,6 +790,7 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 		return nil, fmt.Errorf("upstream response failed: %s", message)
 	}
 	if strings.TrimSpace(finalResponse.Status) == "completed" {
+		s.observeOpenAIDirectStreamCompletion(account, upstreamModel, "response.completed")
 		logOpenAISuccessMissingUsage(c.Request.Context(), c, account, resp, &usage, "response.completed", false)
 	}
 
@@ -827,47 +837,6 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 		}
 	}
 	return result, nil
-}
-
-func (s *OpenAIGatewayService) newOpenAICompatBufferedReadFailoverError(
-	c *gin.Context,
-	account *Account,
-	resp *http.Response,
-	requestID string,
-	err error,
-) error {
-	var readErr *openAICompatBufferedReadError
-	if !errors.As(err, &readErr) || readErr == nil || errors.Is(readErr.cause, bufio.ErrTooLong) {
-		return err
-	}
-	var requestContext context.Context
-	if c != nil && c.Request != nil {
-		requestContext = c.Request.Context()
-	}
-	if !shouldClassifyOpenAIUpstreamStreamReadError(readErr.cause, requestContext) {
-		return err
-	}
-
-	classifiedErr := newOpenAIUpstreamStreamReadError(readErr.cause)
-	code, message, ok := OpenAIUpstreamStreamReadErrorDetails(classifiedErr)
-	if !ok {
-		return err
-	}
-	payload, _ := json.Marshal(gin.H{
-		"error": gin.H{
-			"type":    "upstream_error",
-			"code":    code,
-			"message": message,
-		},
-	})
-	var responseHeaders http.Header
-	if resp != nil {
-		responseHeaders = resp.Header
-	}
-	failoverErr := s.newOpenAIStreamFailoverError(c, account, false, requestID, payload, message, responseHeaders)
-	// 保留稳定错误码，确保重试耗尽后客户端和错误透传规则仍能识别传输故障。
-	failoverErr.ResponseBody = payload
-	return failoverErr
 }
 
 // handleChatStreamingResponse reads Responses SSE events from upstream,
@@ -1190,6 +1159,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 		if !clientDisconnected {
 			c.Writer.Flush()
 		}
+		s.observeOpenAIDirectStreamCompletion(account, upstreamModel, terminalEventType)
 		logOpenAISuccessMissingUsage(c.Request.Context(), c, account, resp, &usage, terminalEventType, clientDisconnected)
 		return resultWithUsage(), nil
 	}

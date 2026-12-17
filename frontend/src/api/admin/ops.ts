@@ -33,6 +33,8 @@ export type OpsUpstreamErrorEvent = {
   upstream_request_id?: string
   upstream_url?: string
   upstream_model?: string
+  requested_reasoning_effort?: string
+  upstream_reasoning_effort?: string
   cf_ray?: string
   proxy_name?: string
   dropped_earlier_attempts?: number

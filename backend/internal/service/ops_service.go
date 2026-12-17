@@ -607,6 +607,11 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 		out.ProxyName = truncateString(strings.TrimSpace(out.ProxyName), 128)
 		out.UpstreamRequestID = truncateString(strings.TrimSpace(out.UpstreamRequestID), 128)
 		out.UpstreamModel = opsAttemptModel(out.UpstreamModel)
+		out.RequestedReasoningEffort = normalizeReasoningEffortMappingSource(out.RequestedReasoningEffort)
+		if out.UpstreamReasoningEffort != nil {
+			effort := normalizeReasoningEffortMappingSource(*out.UpstreamReasoningEffort)
+			out.UpstreamReasoningEffort = &effort
+		}
 		out.CFRay = validOpsCFRay(out.CFRay)
 		out.UpstreamURL = truncateString(strings.TrimSpace(out.UpstreamURL), urlMaxLen)
 		if body := strings.TrimSpace(out.UpstreamResponseBody); keepBody && body != "" {

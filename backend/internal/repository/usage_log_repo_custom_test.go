@@ -72,6 +72,8 @@ func adminMergedBranchColumns(t *testing.T, branch string) []string {
 func TestAdminUsageMergedCTEBranchesMatchUsageColumns(t *testing.T) {
 	branches := strings.Split((&usageLogRepository{}).adminUsageMergedCTE(), "UNION ALL")
 	require.Len(t, branches, 3)
+	require.Contains(t, branches[1], "o.reasoning_effort,")
+	require.Contains(t, branches[1], "o.requested_reasoning_effort,")
 
 	want := append(splitSQLColumns(usageLogSelectColumns), splitSQLColumns(adminMergedExtraColumns)...)
 	want = append(want, "sort_model", "link_key")
@@ -166,6 +168,7 @@ func TestListAdminMergedUsageLogsReadsUpstreamUsageColumns(t *testing.T) {
 	failure := adminMergedRow(t, map[string]driver.Value{
 		"id": int64(-21), "user_id": int64(7), "request_id": "client-21", "created_at": at.Add(-time.Minute),
 		"model": "claude-sonnet-5", "requested_model": "claude-sonnet-5",
+		"reasoning_effort": "high", "requested_reasoning_effort": "max",
 		"request_kind": "error", "status_code": int64(502), "error_message": "upstream busy",
 		"request_timing": `{"total_ms":234,"attempts":1,"wait_ms":200}`,
 		"error_phase":    "upstream", "error_severity": "P1",
@@ -216,6 +219,8 @@ func TestListAdminMergedUsageLogsReadsUpstreamUsageColumns(t *testing.T) {
 	require.Equal(t, int64(-21), failed.ID)
 	require.Equal(t, "error", failed.RequestKind)
 	require.Equal(t, "claude-sonnet-5", failed.RequestedModel)
+	require.Equal(t, "high", *failed.ReasoningEffort)
+	require.Equal(t, "max", *failed.RequestedReasoningEffort)
 	require.Equal(t, 502, *failed.StatusCode)
 	require.Equal(t, "upstream busy", *failed.ErrorMessage)
 	require.Equal(t, "upstream", *failed.ErrorPhase)

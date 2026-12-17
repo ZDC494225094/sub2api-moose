@@ -15,6 +15,7 @@ import (
 func TestOpenAIHTTP502DiagnosticPerAttempt(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Request = c.Request.WithContext(WithRequestedReasoningEffort(c.Request.Context(), "max"))
 	const body = "error code: 502"
 	response := func(target, ray string) *http.Response {
 		req, err := http.NewRequest(http.MethodPost, target, nil)
@@ -30,18 +31,23 @@ func TestOpenAIHTTP502DiagnosticPerAttempt(t *testing.T) {
 		response("https://other.test/secret/responses", "invalid-secret"),
 	}}
 	svc := &OpenAIGatewayService{httpUpstream: upstream, cfg: &config.Config{Gateway: config.GatewayConfig{LogUpstreamErrorBody: true}}}
+	requests := []string{
+		`{"model":"alias","input":"hi","reasoning":{"effort":"medium"}}`,
+		`{"model":"alias","input":[{"type":"configuration_update","reasoning":{"effort":"high"}}],"reasoning":{"effort":"low"}}`,
+	}
 	for i, passthrough := range []bool{false, true} {
 		account := &Account{
 			ID: int64(i + 1), Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 			Credentials: map[string]any{"api_key": "test", "model_mapping": map[string]any{"alias": "mapped"}},
 			Extra:       map[string]any{"openai_passthrough": passthrough},
 		}
-		_, err := svc.Forward(t.Context(), c, account, []byte(`{"model":"alias","input":"hi"}`))
+		_, err := svc.Forward(t.Context(), c, account, []byte(requests[i]))
 		var failover *UpstreamFailoverError
 		require.ErrorAs(t, err, &failover)
 		require.Equal(t, body, string(failover.ResponseBody))
 		require.False(t, c.Writer.Written())
 	}
+	ClearOpsUpstreamModel(c)
 	compat := &Account{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 	resp := response("https://third.test/secret/v1/chat/completions", "fedcba9876543210")
 	require.NotNil(t, svc.failoverOpenAIUpstreamHTTPError(t.Context(), c, compat, resp, []byte(body), "", "chat-model"))
@@ -58,7 +64,11 @@ func TestOpenAIHTTP502DiagnosticPerAttempt(t *testing.T) {
 		require.Equal(t, body, event.Detail)
 		require.Empty(t, event.Message)
 		require.Equal(t, "rid", event.UpstreamRequestID)
+		require.Equal(t, "max", event.RequestedReasoningEffort)
 	}
+	require.Equal(t, "medium", *events[0].UpstreamReasoningEffort)
+	require.Equal(t, "high", *events[1].UpstreamReasoningEffort)
+	require.Nil(t, events[2].UpstreamReasoningEffort)
 	require.Equal(t, "https://relay.test:8443/v1/responses", events[0].UpstreamURL)
 	require.Equal(t, "mapped", events[0].UpstreamModel)
 	require.Equal(t, "0123456789abcdef-HKG", events[0].CFRay)
@@ -97,13 +107,15 @@ func TestOpenAIHTTP502DiagnosticBoundaries(t *testing.T) {
 }
 
 func TestOpenAIHTTP502DiagnosticQueueLimits(t *testing.T) {
+	unknown := "unknown-private-effort"
 	entry := &OpsInsertErrorLogInput{UpstreamErrors: []*OpsUpstreamErrorEvent{
-		{UpstreamStatusCode: 502, UpstreamModel: strings.Repeat("m", 500), CFRay: "0123456789abcdef-HKG\n"},
+		{UpstreamStatusCode: 502, UpstreamModel: strings.Repeat("m", 500), CFRay: "0123456789abcdef-HKG\n", RequestedReasoningEffort: unknown, UpstreamReasoningEffort: &unknown},
 		{UpstreamStatusCode: 502, UpstreamModel: "bad\x00value", CFRay: "0123456789abcdef-HKG-extra"},
 	}}
 	require.NoError(t, SanitizeOpsUpstreamErrorsForQueue(entry))
 	require.NotNil(t, entry.UpstreamErrorsJSON)
 	require.NotContains(t, *entry.UpstreamErrorsJSON, "cf_ray")
+	require.NotContains(t, *entry.UpstreamErrorsJSON, unknown)
 	events, err := ParseOpsUpstreamErrors(*entry.UpstreamErrorsJSON)
 	require.NoError(t, err)
 	require.Len(t, events, 2)
