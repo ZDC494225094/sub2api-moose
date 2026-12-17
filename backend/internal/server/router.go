@@ -128,6 +128,7 @@ func registerRoutes(
 
 	// 面板 API 限流器：认证接口按用户 ID、公开接口按安全客户端 IP，
 	// 防止高频刷管理面接口打爆数据库（阈值可在系统设置中调整）。
+	settingService.SetImageCompressionHistory(redisClient)
 	panelRateLimiter := middleware2.NewPanelRateLimiter(redisClient, settingService)
 
 	v1.GET("/custom-extensions", panelRateLimiter.PublicIP(), settingService.CustomExtensions().PublicState)

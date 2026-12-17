@@ -1,6 +1,41 @@
 import customPublic from './customPublic'
 // Local customizations preserved across the upstream locale module split.
 export default {
+  "imageGateway": {
+    "title": "全局图片压缩",
+    "userTitle": "API 图片压缩",
+    "records": "查看压缩记录",
+    "close": "收起记录",
+    "enable": "开启视觉近无损压缩",
+    "threshold": "最小图片大小",
+    "note": "适用于 API 请求和体验中心。达到阈值的内嵌图片及上传文件会尝试转为高清 WebP，保留尺寸和透明度。外链图片、动图和压缩收益不足的图片使用原图。",
+    "save": "保存压缩设置",
+    "saved": "图片压缩设置已保存，其他节点将在 10 秒内更新",
+    "saveFailed": "保存失败，请重试",
+    "retry": "重新加载压缩设置",
+    "invalid": "请填写 0 到 16384 之间的整数，0 表示所有大小",
+    "retention": "最近 100 条记录，仅保存处理信息。",
+    "empty": "暂无图片压缩记录",
+    "refresh": "刷新",
+    "unavailable": "暂时无法获取压缩记录",
+    "time": "时间",
+    "user": "用户 ID",
+    "key": "密钥 ID",
+    "endpoint": "接口",
+    "size": "图片大小",
+    "duration": "压缩耗时",
+    "outcome": "处理结果",
+    "status": {
+      "compressed": "节省",
+      "original": "保留原图",
+      "quality": "画质保护，使用原图",
+      "skipped": "已跳过",
+      "busy": "繁忙，使用原图",
+      "failed": "处理失败，使用原图",
+      "small": "低于阈值",
+      "client": "客户端已处理"
+    }
+  },
   "chatCompression": {
     "title": "压缩记录",
     "mode": "新添加的对话图片",

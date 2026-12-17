@@ -595,6 +595,9 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 	{
 		adminSettings.GET("", h.Admin.Setting.GetSettings)
 		adminSettings.GET("/sidebar-layout", h.Setting.GetSidebarLayouts)
+		adminSettings.GET("/image-compression", h.Setting.GetImageCompression)
+		adminSettings.PUT("/image-compression", h.Setting.SaveImageCompression)
+		adminSettings.GET("/image-compression/records", h.Setting.AdminImageCompressionRecords)
 		adminSettings.PUT("/sidebar-layout", h.Setting.SaveSidebarLayouts)
 		adminSettings.PUT("", h.Admin.Setting.UpdateSettings)
 		adminSettings.POST("/test-smtp", h.Admin.Setting.TestSMTPConnection)

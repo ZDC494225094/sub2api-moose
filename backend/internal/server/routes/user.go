@@ -34,6 +34,8 @@ func RegisterUserRoutes(
 		{
 			user.GET("/profile", h.User.GetProfile)
 			user.GET("/sidebar-layout", h.Setting.GetUserSidebarLayout)
+			user.GET("/image-compression", h.Setting.GetImageCompression)
+			user.GET("/image-compression/records", h.Setting.UserImageCompressionRecords)
 			if h.MCPOAuth != nil {
 				user.GET("/mcp/config", h.MCPOAuth.ConnectionConfig)
 				user.GET("/mcp/grants", h.MCPOAuth.ListGrants)

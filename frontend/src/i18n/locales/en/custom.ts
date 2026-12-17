@@ -1,6 +1,41 @@
 import customPublic from './customPublic'
 // Local customizations preserved across the upstream locale module split.
 export default {
+  "imageGateway": {
+    "title": "Global image compression",
+    "userTitle": "API image compression",
+    "records": "View compression history",
+    "close": "Hide history",
+    "enable": "Enable near-lossless compression",
+    "threshold": "Minimum image size",
+    "note": "Applies to API requests and the Playground. Eligible inline images and uploads are converted to high-quality WebP with the same dimensions and transparency. Remote URLs, animations and images with little size reduction pass through unchanged.",
+    "save": "Save compression settings",
+    "saved": "Saved. Other nodes will update within 10 seconds.",
+    "saveFailed": "Save failed. Please try again.",
+    "retry": "Retry loading compression settings",
+    "invalid": "Enter a whole number between 0 and 16384. Use 0 for all sizes.",
+    "retention": "Last 100 results. Only processing metadata is stored.",
+    "empty": "No image processing history yet.",
+    "refresh": "Refresh",
+    "unavailable": "Compression history is temporarily unavailable.",
+    "time": "Time",
+    "user": "User ID",
+    "key": "Key ID",
+    "endpoint": "Endpoint",
+    "size": "Image size",
+    "duration": "Duration",
+    "outcome": "Result",
+    "status": {
+      "compressed": "Saved",
+      "original": "Original retained",
+      "quality": "Original retained for quality",
+      "skipped": "Skipped",
+      "busy": "Busy · original retained",
+      "failed": "Failed · original retained",
+      "small": "Below threshold",
+      "client": "Handled by client"
+    }
+  },
   "chatCompression": {
     "title": "Compression history",
     "mode": "New chat images",

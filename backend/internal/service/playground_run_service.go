@@ -46,7 +46,8 @@ const (
 )
 
 type PlaygroundRunRequest struct {
-	CanvasKey *APIKey `json:"-"`
+	ImagesPrepared bool    `json:"imagesPrepared,omitempty"`
+	CanvasKey      *APIKey `json:"-"`
 	// Trace carries ledger metadata resolved by the handler (never from JSON).
 	Trace            PlaygroundTraceMeta `json:"-"`
 	canvasCharge     *CanvasCharge
@@ -925,6 +926,9 @@ func (s *PlaygroundRunService) executeChat(ctx context.Context, key string, requ
 	req.Header.Set("Authorization", "Bearer "+request.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 
+	if request.ImagesPrepared {
+		req.Header.Set("X-Image-Compression", "client")
+	}
 	resp, err := s.tracedDo(req, PlaygroundAttemptChat)
 	if err != nil {
 		return nil, err

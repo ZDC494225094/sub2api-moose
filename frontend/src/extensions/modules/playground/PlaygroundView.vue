@@ -2055,6 +2055,7 @@ import DOMPurify from 'dompurify'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import CompressionHistory from './components/CompressionHistory.vue'
+import { imagePolicy } from '@/api/imageCompression'
 import { compressFile, useCompressionHistory } from './lib/chatCompression'
 import { PLAYGROUND_CHAT_IMAGE_MAX_BYTES } from './lib/constants'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -5668,6 +5669,7 @@ function buildChatRunRequest(
     mode: 'chat',
     apiKey: context.apiKey,
     model: context.model,
+    imagesPrepared: attachments.some(item => item.kind === 'image'),
     messages: buildChatMessages(prompt, attachments, history, context.mode),
     temperature: context.temperature,
     topP: context.topP,
@@ -6811,11 +6813,16 @@ async function addChatFiles(files: File[]) {
     : threads.value.find(item => item.id === targetId)
   preparingAttachments.value = true
   try {
+    const policy = compressionMode !== 'off' && files.some(file => file.type.startsWith('image/'))
+      ? await imagePolicy(false, signal).catch(() => null)
+      : null
     // One worker and one file read at a time, including multi-image paste/drop.
     for (const file of files) {
       if (!targetThread()) break
       const image = file.type.startsWith('image/')
-      const result = image && compressionMode !== 'off' ? await compressFile(file, signal, compressionMode) : null
+      const result = image && policy?.enabled && file.size >= policy.min_kb * 1024
+        ? await compressFile(file, signal, compressionMode)
+        : null
       if (!targetThread()) break
       let selected = file
       if (result?.blob) {

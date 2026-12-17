@@ -82,6 +82,7 @@ export interface PlaygroundImageResponse {
 export type PlaygroundRunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled'
 
 export interface PlaygroundRunRequest {
+  imagesPrepared?: boolean
   id?: string
   mode: 'chat' | 'image' | 'video' | 'audio'
   apiKey: string
