@@ -4,6 +4,54 @@ import "strings"
 
 const featureKeyCodexImageGenerationBridge = "codex_image_generation_bridge"
 
+// Track only changes made by this attempt. A text retry must keep client tools,
+// instructions and any compatibility fixes already applied to the outbound body.
+type codexImageBridgeFallback struct {
+	injected          bool
+	eligible          bool
+	addedChoice       bool
+	addedInstructions bool
+}
+
+func (b codexImageBridgeFallback) textRetryBody(body []byte, check *OpsImageCheck) []byte {
+	if !b.eligible || check == nil || !check.BridgeInjected || check.Outbound == nil || !check.Outbound.Hosted {
+		return nil
+	}
+	before := check.Before
+	if before == nil || before.ImageModel || before.Hosted || before.Namespace ||
+		before.ImageFunction || before.AdditionalTools || before.ToolChoice {
+		return nil
+	}
+	payload, err := getOpenAIRequestBodyMap(nil, body)
+	if err != nil || !stripOpenAIImageGenerationToolList(payload, "tools") {
+		return nil
+	}
+	if b.addedChoice {
+		delete(payload, "tool_choice")
+	} else if choice, ok := payload["tool_choice"]; ok && choice != "auto" && choice != "none" {
+		// The caller may require or restrict tools. Do not weaken that policy.
+		return nil
+	}
+	if b.addedInstructions {
+		// OAuth may have prepended a promoted system message after injection.
+		instructions, _ := payload["instructions"].(string)
+		prefix, found := strings.CutSuffix(instructions, codexImageGenerationBridgeText)
+		if !found {
+			return nil
+		}
+		if prefix == "" {
+			delete(payload, "instructions")
+		} else {
+			payload["instructions"] = strings.TrimSuffix(prefix, "\n\n")
+		}
+	}
+	retryBody, err := marshalOpenAIUpstreamJSON(payload)
+	if err != nil {
+		return nil
+	}
+	return retryBody
+}
+
 const (
 	featureKeyCodexImageGenerationExplicitToolPolicy = "codex_image_generation_explicit_tool_policy"
 

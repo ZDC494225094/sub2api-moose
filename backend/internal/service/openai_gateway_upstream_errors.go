@@ -382,6 +382,9 @@ func newOpenAIUpstreamFailoverError(
 		failoverErr.NextAccountAction = NextAccountRetry
 		failoverErr.ClientStatusCode = http.StatusBadGateway
 		failoverErr.ClientMessage = openAIUpstreamAccessUnavailableClientMessage
+	} else if isOpenAIImagePermissionDenied(statusCode, upstreamMsg) {
+		// Replaying the same tool declaration against this group cannot grant permission.
+		failoverErr.RetryableOnSameAccount = false
 	} else if requestScopedCapacity {
 		// Preserve the provider's actionable overload message after gateway
 		// retries are exhausted, but expose it as a retryable server_error.

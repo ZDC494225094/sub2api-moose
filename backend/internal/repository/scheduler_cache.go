@@ -507,6 +507,8 @@ func (c *schedulerCache) loadSnapshotEntry(ctx context.Context, bucket service.S
 		if err != nil {
 			return nil, err
 		}
+		// Redis 元数据按账号共享，顶层优先级可能来自最近写入的其他分组。
+		account.Priority = account.SchedulingPriorityForGroup(bucket.GroupID)
 		// 母本发布进缓存前由本 goroutine 完成预处理，发布后只读。
 		account.PrepareSharedSnapshot()
 		masters[i] = account

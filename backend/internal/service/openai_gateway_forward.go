@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
 )
 
 // Forward forwards request to OpenAI API
@@ -403,7 +404,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		codexImageGenerationExplicitToolPolicy != codexImageGenerationExplicitToolPolicyStrip &&
 		s.isCodexImageGenerationBridgeEnabled(ctx, account, apiKey)
 	var imageIntent bool
-	var imageBridgeInjected bool
+	var imageBridge codexImageBridgeFallback
 	canonicalImageIntent := resolveOpenAIImageIntentHint(c, reqModel, canonicalImageIntentBody, IsImageGenerationIntent)
 	if isCodexCLI && codexImageGenerationExplicitToolPolicy == codexImageGenerationExplicitToolPolicyStrip {
 		decoded, decodeErr := ensureReqBody()
@@ -480,11 +481,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			return nil, decodeErr
 		}
 		if codexImageGenerationBridgeEnabled && ensureOpenAIResponsesImageGenerationTool(decoded) {
-			imageBridgeInjected = true
+			imageBridge.injected = true
+			imageBridge.eligible = !imageIntent && !OpenAIImageGenerationIntentFromContext(ctx) && !isOpenAIImageGenerationModel(billingModel)
 			markDecodedModified()
-			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Injected /responses image_generation tool for Codex client")
+			logger.FromContext(ctx).Info("openai.codex_image_bridge_injected",
+				zap.Int64("account_id", account.ID), zap.Int64("group_id", getOpenAIGroupIDFromContext(c)), zap.String("model", upstreamModel))
 		}
 		if codexImageGenerationBridgeEnabled && ensureOpenAIResponsesImageGenerationToolChoiceAuto(decoded) {
+			imageBridge.addedChoice = true
 			markDecodedModified()
 			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Set /responses image_generation tool_choice=auto for Codex client")
 		}
@@ -509,6 +513,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] /responses image_generation request inbound_model=%s mapped_model=%s account_type=%s", requestView.Model, upstreamModel, account.Type)
 		}
 		if codexImageGenerationBridgeEnabled && applyCodexImageGenerationBridgeInstructions(decoded) {
+			imageBridge.addedInstructions = true
 			markDecodedModified()
 			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Added Codex image_generation bridge instructions")
 		}
@@ -1250,7 +1255,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					}
 					upstreamDetail = truncateString(string(respBody), maxBytes)
 				}
-				appendOpenAIHTTPUpstreamError(c, resp, upstreamModel, OpsUpstreamErrorEvent{
+				event := OpsUpstreamErrorEvent{
 					ProxyID:            opsUpstreamProxyID(account),
 					ProxyName:          opsUpstreamProxyName(account),
 					Platform:           account.Platform,
@@ -1261,8 +1266,24 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					Kind:               "failover",
 					Message:            upstreamMsg,
 					Detail:             upstreamDetail,
-					ImageCheck:         openAIImagePermissionCheck(upstreamMsg, canonicalImageIntentBody, body, imageBridgeInjected),
-				})
+					ImageCheck:         openAIImagePermissionCheck(upstreamMsg, canonicalImageIntentBody, body, imageBridge.injected),
+				}
+				if resp.StatusCode == http.StatusForbidden && imageBridge.eligible && event.ImageCheck != nil &&
+					!isOpenAIUpstreamAccessStateError(upstreamMsg, respBody) && ctx.Err() == nil && !IsResponseCommitted(c) &&
+					OpenAICompactKeepaliveAdjustedWrittenSize(c) == attemptOutputSizeBefore {
+					if retryBody := imageBridge.textRetryBody(body, event.ImageCheck); retryBody != nil && rejectedFieldRetryState.Allow(retryBody) {
+						event.Kind = "retry"
+						appendOpenAIHTTPUpstreamError(c, resp, upstreamModel, event)
+						logger.FromContext(ctx).Info("openai.codex_image_bridge_permission_retry",
+							zap.Int64("account_id", account.ID), zap.Int64("group_id", lineageGroupID), zap.String("model", upstreamModel))
+						body = retryBody
+						requestView = newOpenAIRequestView(body)
+						reqBody = nil
+						imageBridge = codexImageBridgeFallback{}
+						continue
+					}
+				}
+				appendOpenAIHTTPUpstreamError(c, resp, upstreamModel, event)
 
 				shouldDisable := s.handleFailoverSideEffects(ctx, resp, account, respBody, upstreamModel)
 				return nil, s.newOpenAIAccountFailoverError(

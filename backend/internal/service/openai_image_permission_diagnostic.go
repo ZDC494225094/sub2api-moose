@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -23,8 +24,16 @@ type OpsImageSignals struct {
 	ToolChoice      bool `json:"tool_choice,omitempty"`
 }
 
+func isOpenAIImagePermissionMessage(message string) bool {
+	return strings.EqualFold(strings.TrimSpace(message), imageGenerationPermissionMessage)
+}
+
+func isOpenAIImagePermissionDenied(status int, message string) bool {
+	return status == http.StatusForbidden && isOpenAIImagePermissionMessage(message)
+}
+
 func openAIImagePermissionCheck(message string, before, outbound []byte, bridgeInjected bool) *OpsImageCheck {
-	if !strings.EqualFold(strings.TrimSpace(message), imageGenerationPermissionMessage) {
+	if !isOpenAIImagePermissionMessage(message) {
 		return nil
 	}
 	return &OpsImageCheck{Before: opsImageSignals(before), Outbound: opsImageSignals(outbound), BridgeInjected: bridgeInjected}

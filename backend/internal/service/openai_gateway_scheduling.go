@@ -1163,6 +1163,14 @@ func (s *OpenAIGatewayService) selectBestAccount(ctx context.Context, groupID *i
 			}
 		}
 
+		// 按 ID 复查会取回账号全局优先级。仅在本次选号的副本上恢复分组优先级。
+		if groupID != nil && !s.cfg.UsesSharedSimpleModePool() {
+			if priority := fresh.SchedulingPriorityForGroup(*groupID); priority != fresh.Priority {
+				candidate := *fresh
+				candidate.Priority = priority
+				fresh = &candidate
+			}
+		}
 		eligible = append(eligible, fresh)
 		compactTiers[fresh.ID] = compactTier
 	}

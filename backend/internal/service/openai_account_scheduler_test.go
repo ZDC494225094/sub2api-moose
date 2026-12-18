@@ -2970,6 +2970,44 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_UsesAccountPriorityWith
 	}
 }
 
+func TestOpenAISelectAccountForModel_GroupPrioritySurvivesAccountRecheck(t *testing.T) {
+	groupID := int64(11)
+	account := func(id int64, globalPriority, groupPriority int) Account {
+		return Account{
+			ID: id, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Concurrency: 1, Priority: globalPriority,
+			AccountGroups: []AccountGroup{{AccountID: id, GroupID: groupID, Priority: groupPriority}},
+		}
+	}
+	accounts := []Account{account(101, 2, 1), account(102, 1, 2)}
+	repo := schedulerTestOpenAIAccountRepo{accounts: accounts}
+	cache := &openAISnapshotCacheStub{
+		snapshotAccounts: []*Account{&accounts[0], &accounts[1]},
+		accountsByID:     map[int64]*Account{101: &accounts[0], 102: &accounts[1]},
+	}
+	for _, tc := range []struct {
+		mode string
+		want int64
+	}{
+		{config.RunModeStandard, 101},
+		{config.RunModeSimple, 102},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			cfg := &config.Config{RunMode: tc.mode}
+			svc := &OpenAIGatewayService{
+				cfg: cfg, accountRepo: repo, cache: &schedulerTestGatewayCache{},
+				schedulerSnapshot: NewSchedulerSnapshotService(cache, nil, repo, nil, cfg),
+			}
+			selected, err := svc.SelectAccountForModel(t.Context(), &groupID, "", "gpt-5.1")
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			require.Equal(t, tc.want, selected.ID)
+			require.Equal(t, 2, accounts[0].Priority)
+			require.Equal(t, 1, accounts[1].Priority)
+		})
+	}
+}
+
 func TestOpenAIAccountScheduler_SkipsAccountBlockedForRequestedModel(t *testing.T) {
 	now := time.Now()
 	account := &Account{ID: 21633, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}

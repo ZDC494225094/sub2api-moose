@@ -171,6 +171,19 @@ func (a *Account) matchesSchedulingGroup(groupID *int64) bool {
 	return false
 }
 
+// SchedulingPriorityForGroup 优先使用当前分组的绑定优先级（含 0）。
+// 共享池和缺少绑定信息的旧快照沿用账号上的优先级。
+func (a *Account) SchedulingPriorityForGroup(groupID int64) int {
+	if groupID > 0 {
+		for _, binding := range a.AccountGroups {
+			if binding.GroupID == groupID {
+				return binding.Priority
+			}
+		}
+	}
+	return a.Priority
+}
+
 func (a *Account) IsActive() bool {
 	return a.Status == StatusActive
 }
