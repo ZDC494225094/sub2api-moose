@@ -183,13 +183,6 @@ func (s *SchedulerSnapshotService) Start() {
 	if s == nil || s.cache == nil {
 		return
 	}
-	healthCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	cacheErr := s.cache.Ping(healthCtx)
-	cancel()
-	if cacheErr != nil {
-		logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] cache unavailable at startup, snapshot workers disabled: %v", cacheErr)
-		return
-	}
 
 	s.wg.Add(1)
 	go func() {
@@ -574,6 +567,13 @@ func (s *SchedulerSnapshotService) handleOutboxEvent(ctx context.Context, event 
 	case SchedulerOutboxEventAccountBulkChanged:
 		return s.handleBulkAccountEvent(ctx, event.Payload, seen)
 	case SchedulerOutboxEventAccountGroupsChanged:
+		// Older group replacements only recorded group_ids. Rebuild those
+		// buckets even when the event has no individual account ID.
+		if event.AccountID == nil {
+			if ids := parseInt64Slice(event.Payload["group_ids"]); len(ids) > 0 {
+				return s.rebuildByGroupIDs(ctx, ids, "group_membership_change", seen)
+			}
+		}
 		return s.handleAccountEvent(ctx, event.AccountID, event.Payload, seen)
 	case SchedulerOutboxEventAccountChanged:
 		return s.handleAccountEvent(ctx, event.AccountID, event.Payload, seen)

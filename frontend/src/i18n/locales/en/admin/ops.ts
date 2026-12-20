@@ -322,6 +322,7 @@ export default {
         upstreamStatus: 'Upstream {status}',
         gatewayStatus: 'Gateway status',
         timeline: 'Upstream attempts',
+        selectionLog: 'Scheduler log',
         evidence: 'Summary source',
         dropped: '{count} earlier attempts were not retained.',
         delta: 'Gap: {ms} ms',
@@ -354,6 +355,12 @@ export default {
           unknown: 'Service unavailable without a specific reason'
         },
         hint: {
+          selectionExhausted: 'No candidate passed the final checks for immediate use or queuing. Check group membership changes, scheduler snapshots and model cooldowns.',
+          profitThreshold: 'The profit threshold excluded accounts. Check the user’s group rate override, group default rate and account costs.',
+          capabilityMismatch: 'Some accounts lack a required endpoint capability. Check Responses support and the native compaction or image generation parameters.',
+          modelCooldown: 'Some accounts are rate-limited for this model. Check the model cooldown reason and reset time.',
+          runtimeBlocked: 'The gateway instance temporarily skipped accounts. Check its system logs for model cooldowns.',
+          emptyPool: 'The scheduler returned an empty account pool. Check the selected group, account memberships and scheduler snapshot updates.',
           imageUpstream: 'A text model can declare an image tool without generating an image. Check tools, tool_choice, model mapping and the provider group permissions.',
           imageLocal: 'Check local group permissions, the endpoint and tool declarations. Text models can request image tools too.',
           accountAuth: 'Check account authorization and refresh records. The model request may not have been sent yet.',

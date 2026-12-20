@@ -2335,6 +2335,10 @@ func TestOpenAIGatewayService_SelectAccountWithLoadAwareness_DBFreshGroupRecheck
 	require.NotNil(t, selection.WaitPlan)
 	require.Equal(t, staleBackup.ID, selection.Account.ID)
 	require.Equal(t, staleBackup.ID, selection.WaitPlan.AccountID)
+
+	_, err = svc.SelectAccountWithLoadAwareness(ctx, &groupID, "", "gpt-5.1", map[int64]struct{}{staleBackup.ID: {}})
+	require.ErrorIs(t, err, ErrNoAvailableAccounts)
+	require.ErrorContains(t, err, "pool=2, filtered: excluded=1, selection_order_exhausted")
 }
 
 func TestOpenAIGatewayService_RecheckSelectedOpenAIAccountFromDB_SimpleModeUsesFullPool(t *testing.T) {
@@ -3294,6 +3298,117 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_RequiredWSV2_NoAvailabl
 	require.Nil(t, selection)
 	require.Equal(t, openAIAccountScheduleLayerLoadBalance, decision.Layer)
 	require.Equal(t, 0, decision.CandidateCount)
+}
+
+func TestOpenAIAdvancedSchedulerNewSessionCanReachHealthyAccountOutsideTopK(t *testing.T) {
+	defer resetOpenAIAdvancedSchedulerSettingCacheForTest()
+	const model = "gpt-6.3-astra"
+	ctx := context.Background()
+	groupID := int64(81)
+	for _, state := range []string{"model_cooldown", "stale_group_membership"} {
+		t.Run(state, func(t *testing.T) {
+			cfg := &config.Config{RunMode: config.RunModeStandard}
+			cfg.Gateway.OpenAIWS.SchedulerScoreWeights.Priority = 1
+			backup := Account{ID: 108, Priority: 10, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1, GroupIDs: []int64{groupID}}
+			snapshot := &openAISnapshotCacheStub{
+				snapshotAccounts: []*Account{&backup},
+				accountsByID:     map[int64]*Account{backup.ID: &backup},
+			}
+			accounts := []Account{backup}
+			// Fill the default Top-K with accounts that still look active in the UI.
+			for id := int64(101); id < backup.ID; id++ {
+				candidate := backup
+				candidate.ID, candidate.Priority = id, 1
+				if state == "model_cooldown" {
+					candidate.Extra = modelRateLimitExtra(model, time.Now().Add(time.Hour).Format(time.RFC3339), upstreamModelNotFoundReason)
+				}
+				require.True(t, candidate.IsSchedulable())
+				snapshot.snapshotAccounts = append(snapshot.snapshotAccounts, &candidate)
+				snapshot.accountsByID[id] = &candidate
+				latest := candidate
+				if state == "stale_group_membership" {
+					latest.GroupIDs = []int64{groupID + 1}
+				}
+				accounts = append(accounts, latest)
+			}
+			var acquired, released []int64
+			acquireResults := make(map[int64]bool)
+			svc := &OpenAIGatewayService{
+				cfg:               cfg,
+				accountRepo:       schedulerTestOpenAIAccountRepo{accounts: accounts},
+				cache:             &schedulerTestGatewayCache{},
+				schedulerSnapshot: &SchedulerSnapshotService{cache: snapshot, cfg: cfg},
+				rateLimitService:  newOpenAIAdvancedSchedulerRateLimitService("true"),
+				concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{
+					acquiredIDs: &acquired, releasedIDs: &released, acquireResults: acquireResults,
+				}),
+			}
+			require.NoError(t, svc.BindStickySession(ctx, &groupID, "existing", backup.ID))
+			for _, session := range []string{"existing", "new"} {
+				selection, decision, err := svc.SelectAccountWithSchedulerForCapability(
+					ctx, &groupID, "", session, model, nil, OpenAIUpstreamTransportAny,
+					OpenAIEndpointCapabilityChatCompletions, false, false, true,
+				)
+				require.NoError(t, err, "session=%s, candidates=%d, topK=%d", session, decision.CandidateCount, decision.TopK)
+				require.Equal(t, session == "existing", decision.StickySessionHit)
+				if session == "new" && state == "stale_group_membership" {
+					require.Equal(t, 7, decision.TopK)
+					require.Equal(t, 8, decision.CandidateCount)
+				}
+				require.True(t, selection.Acquired)
+				require.Equal(t, backup.ID, selection.Account.ID)
+				selection.ReleaseFunc()
+			}
+			require.ElementsMatch(t, acquired, released)
+			// An explicitly excluded account must stay excluded during overflow.
+			selection, decision, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "failover", model,
+				map[int64]struct{}{backup.ID: {}}, OpenAIUpstreamTransportAny, false)
+			require.ErrorIs(t, err, ErrNoAvailableAccounts)
+			require.True(t, decision.Advanced)
+			require.Nil(t, selection)
+			if state == "model_cooldown" {
+				require.ErrorContains(t, err, "model_rate_limited=7")
+				require.ErrorContains(t, err, "excluded=1")
+				require.Equal(t, []int64{backup.ID, backup.ID}, acquired)
+				selection, _, err = svc.SelectAccountWithScheduler(ctx, &groupID, "", "other", "gpt-6.2-astra", nil, OpenAIUpstreamTransportAny, false)
+				require.NoError(t, err)
+				require.NotEqual(t, backup.ID, selection.Account.ID)
+				selection.ReleaseFunc()
+			} else {
+				acquireResults[backup.ID] = false
+				selection, _, err = svc.SelectAccountWithScheduler(ctx, &groupID, "", "busy", model, nil, OpenAIUpstreamTransportAny, false)
+				require.NoError(t, err)
+				require.NotNil(t, selection.WaitPlan)
+				require.Equal(t, backup.ID, selection.WaitPlan.AccountID)
+			}
+		})
+	}
+}
+
+func TestOpenAIAdvancedSchedulerStaleTopKSharesProbeBudget(t *testing.T) {
+	cache := &openAISnapshotCacheStub{accountsByID: make(map[int64]*Account)}
+	repo := &upstreamCostCountingAccountRepo{accounts: make(map[int64]*Account)}
+	for id := int64(1); id <= 2*openAIAccountSelectionProbeLimit; id++ {
+		stale := &Account{ID: id, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1}
+		cache.snapshotAccounts = append(cache.snapshotAccounts, stale)
+		cache.accountsByID[id] = stale
+		latest := *stale
+		latest.Status = StatusDisabled
+		repo.accounts[id] = &latest
+	}
+	cfg := newSchedulerTestSubscriptionPriorityConfig()
+	concurrency := &upstreamCostTrackingConcurrencyCache{}
+	scheduler := &defaultOpenAIAccountScheduler{service: &OpenAIGatewayService{
+		cfg:                cfg,
+		accountRepo:        repo,
+		schedulerSnapshot:  &SchedulerSnapshotService{cache: cache, cfg: cfg},
+		concurrencyService: NewConcurrencyService(concurrency),
+	}}
+	selection, _, _, _, err := scheduler.selectByLoadBalance(context.Background(), OpenAIAccountScheduleRequest{Platform: PlatformOpenAI, RequestedModel: "gpt-6.3-astra"})
+	require.ErrorContains(t, err, "selection_order_exhausted")
+	require.Nil(t, selection)
+	require.Equal(t, openAIAccountSelectionProbeLimit, repo.calls())
+	require.LessOrEqual(t, concurrency.totalAcquires(), openAIAccountSelectionProbeLimit)
 }
 
 func TestOpenAIGatewayService_SelectAccountWithScheduler_LoadBalanceTopKFallback(t *testing.T) {

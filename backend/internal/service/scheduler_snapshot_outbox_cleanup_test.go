@@ -24,6 +24,25 @@ func (c *outboxCleanupCache) Ping(ctx context.Context) error {
 	return nil
 }
 
+type schedulerStartupCache struct{ *outboxCleanupCache }
+
+func (c *schedulerStartupCache) Ping(context.Context) error {
+	return errors.New("redis starting")
+}
+
+func TestSchedulerStartupPingFailureDoesNotDisableOutbox(t *testing.T) {
+	cache := &schedulerStartupCache{&outboxCleanupCache{}}
+	outbox := &outboxCleanupRepo{events: []SchedulerOutboxEvent{{
+		ID: 1, EventType: SchedulerOutboxEventAccountLastUsed, CreatedAt: time.Now(),
+	}}}
+	svc := NewSchedulerSnapshotService(cache, outbox, nil, nil, &config.Config{RunMode: config.RunModeStandard})
+	svc.Start()
+	svc.Stop() // Wait for the worker's initial poll.
+	if cache.watermark != 1 {
+		t.Fatalf("expected the outbox to advance after startup, got %d", cache.watermark)
+	}
+}
+
 func (c *outboxCleanupCache) GetSnapshot(ctx context.Context, bucket SchedulerBucket) ([]*Account, bool, error) {
 	return nil, false, nil
 }

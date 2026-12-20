@@ -116,15 +116,20 @@ const matchLabels: Record<Rule['match_type'], string> = {
   command: '命令',
 }
 
-const runningBots = computed(
-  () =>
-    bots.value.filter(
-      (bot) =>
-        statuses.value[bot.id]?.polling ||
-        statuses.value[bot.id]?.pushing ||
-        statuses.value[bot.id]?.announcing,
-    ).length,
-)
+function isRunning(bot: BotEntry) {
+  const status = statuses.value[bot.id]
+  return status?.polling || status?.pushing || status?.announcing
+}
+
+function statusLabel(bot: BotEntry) {
+  if (!bot.bot_token) return '未配置'
+  const status = statuses.value[bot.id]
+  if (!status) return '状态未知'
+  if (status.waiting_for_lease) return '等待任务锁'
+  return isRunning(bot) ? '运行中' : '已停止'
+}
+
+const runningBots = computed(() => bots.value.filter(isRunning).length)
 const pushModes = [
   ['daily', '每天固定时间'],
   ['interval', '按间隔'],
@@ -197,7 +202,7 @@ async function refreshStatuses() {
       }
     }),
   )
-  const next: Record<number, Status> = { ...statuses.value }
+  const next: Record<number, Status> = {}
   for (const entry of entries) if (entry) next[entry[0]] = entry[1]
   statuses.value = next
 }
@@ -456,7 +461,7 @@ onUnmounted(() => {
             我的机器人 <span class="ml-1 font-normal text-gray-400">{{ bots.length }}</span>
           </h2>
           <span v-if="loaded" class="inline-flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
-            ><span class="status-dot" :class="runningBots ? 'bg-emerald-500' : 'bg-gray-400'" />{{
+            ><span class="status-dot" :class="runningBots ? 'bg-emerald-500' : 'bg-gray-400'" />当前实例 {{
               runningBots
             }}
             个运行中<span class="hidden sm:inline"> · 配置与规则相互独立</span></span
@@ -538,19 +543,13 @@ onUnmounted(() => {
                 ><span
                   class="status-dot"
                   :class="
-                    !bot.bot_token
+                    !bot.bot_token || statuses[bot.id]?.waiting_for_lease
                       ? 'bg-amber-500'
-                      : statuses[bot.id]?.polling || statuses[bot.id]?.pushing || statuses[bot.id]?.announcing
+                      : isRunning(bot)
                         ? 'bg-emerald-500'
                         : 'bg-gray-400'
                   "
-                />{{
-                  !bot.bot_token
-                    ? '未配置'
-                    : statuses[bot.id]?.polling || statuses[bot.id]?.pushing || statuses[bot.id]?.announcing
-                      ? '运行中'
-                      : '已停止'
-                }}</span
+                />{{ statusLabel(bot) }}</span
               >
               <div class="flex items-center gap-2">
                 <button
@@ -632,21 +631,32 @@ onUnmounted(() => {
             <div class="config-status">
               <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
                 <span class="text-xs font-medium text-gray-500 dark:text-gray-400">运行状态</span>
-                <span
-                  v-for="[label, active] in [
-                    ['收消息', statuses[selected.id]?.polling],
-                    ['定时推送', statuses[selected.id]?.pushing],
-                    ['公告同步', statuses[selected.id]?.announcing],
-                  ]"
-                  :key="String(label)"
-                  class="inline-flex items-center gap-2 text-xs"
-                  :class="active ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400'"
-                >
-                  <span
-                    class="status-dot"
-                    :class="active ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-dark-500'"
-                  />{{ label }} · {{ active ? '运行中' : '已停止' }}
+                <span v-if="!statuses[selected.id]" class="text-xs text-gray-500 dark:text-gray-400">
+                  暂时无法读取状态，5 秒后重试
                 </span>
+                <span
+                  v-else-if="statuses[selected.id]?.waiting_for_lease"
+                  class="text-xs text-amber-700 dark:text-amber-400"
+                >
+                  等待任务锁 · 其他数据库连接持有该机器人的锁，当前实例每 5 秒重试
+                </span>
+                <template v-else>
+                  <span
+                    v-for="[label, active] in [
+                      ['收消息', statuses[selected.id]?.polling],
+                      ['定时推送', statuses[selected.id]?.pushing],
+                      ['公告同步', statuses[selected.id]?.announcing],
+                    ]"
+                    :key="String(label)"
+                    class="inline-flex items-center gap-2 text-xs"
+                    :class="active ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-400'"
+                  >
+                    <span
+                      class="status-dot"
+                      :class="active ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-dark-500'"
+                    />{{ label }} · {{ active ? '运行中' : '已停止' }}
+                  </span>
+                </template>
               </div>
               <p
                 v-if="statuses[selected.id]?.last_error"

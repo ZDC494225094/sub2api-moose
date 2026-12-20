@@ -36,6 +36,7 @@ export interface BotMessage {
 export interface Status {
   bot: { id: number; username: string }
   polling: boolean; pushing: boolean; announcing: boolean; last_error: string; last_error_at: string | null
+  waiting_for_lease?: boolean
   /** 仅运行该机器人推送任务的节点会返回下次推送时间。 */
   next_push_at?: string | null
   /** 定时推送使用的服务器时区，例如 Asia/Shanghai。 */

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,12 +24,13 @@ type StateReader interface {
 }
 
 type Status struct {
-	Bot         Bot        `json:"bot"`
-	Polling     bool       `json:"polling"`
-	Pushing     bool       `json:"pushing"`
-	Announcing  bool       `json:"announcing"`
-	LastError   string     `json:"last_error"`
-	LastErrorAt *time.Time `json:"last_error_at"`
+	Bot             Bot        `json:"bot"`
+	Polling         bool       `json:"polling"`
+	Pushing         bool       `json:"pushing"`
+	Announcing      bool       `json:"announcing"`
+	WaitingForLease bool       `json:"waiting_for_lease,omitempty"`
+	LastError       string     `json:"last_error"`
+	LastErrorAt     *time.Time `json:"last_error_at"`
 	// NextPushAt is the next scheduled broadcast while this instance runs it.
 	NextPushAt *time.Time `json:"next_push_at"`
 	// Timezone names the server timezone daily push times are evaluated in.
@@ -306,6 +308,7 @@ func (r *Runtime) runBot(ctx context.Context, e BotEntry, platform Platform) {
 			}
 			continue
 		}
+		defer releaseBotLease(lease, e.ID)
 		announcing := e.AnnounceSync && len(e.ChatIDs) > 0
 		r.setRunning(e.ID, e.ReceiveEnabled, e.PushEnabled, announcing)
 		// AI answers run beside the poll loop; they are canceled and joined
@@ -334,32 +337,66 @@ func (r *Runtime) runBot(ctx context.Context, e BotEntry, platform Platform) {
 			dispatcher.wait()
 		}
 		r.setRunning(e.ID, false, false, false)
-		lease.Close()
 		return
 	}
 }
 
+const (
+	botLockNamespace = 20261017
+	botLockBase      = 770000
+)
+
 func (r *Runtime) acquireLease(ctx context.Context, botRowID int64) (*sql.Conn, error) {
+	defer r.setWaitingForLease(botRowID, false)
 	for ctx.Err() == nil {
 		conn, err := r.Store.DB.Conn(ctx)
 		if err != nil {
 			return nil, err
 		}
 		var locked bool
-		err = conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(20261017,"+strconv.FormatInt(770000+botRowID, 10)+")").Scan(&locked)
-		if err == nil && locked {
-			return conn, nil
-		}
+		err = conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1, $2)", botLockNamespace, botLockBase+botRowID).Scan(&locked)
 		if err != nil {
-			conn.Close()
+			// PostgreSQL may have granted the lock before we lost the reply.
+			discardBotLeaseConn(conn)
 			return nil, err
 		}
-		conn.Close()
+		if locked {
+			return conn, nil
+		}
+		_ = conn.Close()
+		r.setWaitingForLease(botRowID, true)
 		if !wait(ctx, 5*time.Second) {
 			return nil, ctx.Err()
 		}
 	}
 	return nil, ctx.Err()
+}
+
+// sql.Conn.Close returns the session to the pool with its advisory locks intact.
+// The worker context is normally cancelled by the time its tasks have stopped.
+func releaseBotLease(conn *sql.Conn, botRowID int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var unlocked bool
+	err := conn.QueryRowContext(ctx, "SELECT pg_advisory_unlock($1, $2)", botLockNamespace, botLockBase+botRowID).Scan(&unlocked)
+	if err != nil || !unlocked {
+		discardBotLeaseConn(conn)
+		return
+	}
+	_ = conn.Close()
+}
+
+func discardBotLeaseConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	_ = conn.Close()
+}
+
+func (r *Runtime) setWaitingForLease(botID int64, waiting bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s := r.statuses[botID]; s != nil {
+		s.WaitingForLease = waiting
+	}
 }
 
 func (r *Runtime) setRunning(botID int64, polling, pushing, announcing bool) {

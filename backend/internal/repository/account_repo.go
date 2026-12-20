@@ -2384,34 +2384,26 @@ func (r *accountRepository) BindGroups(ctx context.Context, accountID int64, gro
 		return err
 	}
 
-	if len(groupIDs) == 0 {
-		if tx != nil {
-			return tx.Commit()
+	if len(groupIDs) > 0 {
+		builders := make([]*dbent.AccountGroupCreate, 0, len(groupIDs))
+		for i, groupID := range groupIDs {
+			builders = append(builders, txClient.AccountGroup.Create().
+				SetAccountID(accountID).
+				SetGroupID(groupID).
+				SetPriority(i+1),
+			)
 		}
-		return nil
-	}
-
-	builders := make([]*dbent.AccountGroupCreate, 0, len(groupIDs))
-	for i, groupID := range groupIDs {
-		builders = append(builders, txClient.AccountGroup.Create().
-			SetAccountID(accountID).
-			SetGroupID(groupID).
-			SetPriority(i+1),
-		)
-	}
-
-	if _, err := txClient.AccountGroup.CreateBulk(builders...).Save(ctx); err != nil {
-		return err
-	}
-
-	if tx != nil {
-		if err := tx.Commit(); err != nil {
+		if _, err := txClient.AccountGroup.CreateBulk(builders...).Save(ctx); err != nil {
 			return err
 		}
 	}
+
 	payload := buildSchedulerGroupPayload(mergeGroupIDs(existingGroupIDs, groupIDs))
-	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountGroupsChanged, &accountID, nil, payload); err != nil {
-		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue bind groups failed: account=%d err=%v", accountID, err)
+	if err := enqueueSchedulerOutbox(ctx, txClient, service.SchedulerOutboxEventAccountGroupsChanged, &accountID, nil, payload); err != nil {
+		return err
+	}
+	if tx != nil {
+		return tx.Commit()
 	}
 	return nil
 }
@@ -2421,32 +2413,31 @@ func (r *accountRepository) ReplaceGroupAccounts(ctx context.Context, groupID in
 		return nil
 	}
 
-	uniqueIDs := make([]int64, 0, len(accountIDs))
-	seen := make(map[int64]struct{}, len(accountIDs))
-	for _, accountID := range accountIDs {
-		if accountID <= 0 {
-			continue
-		}
-		if _, ok := seen[accountID]; ok {
-			continue
-		}
-		seen[accountID] = struct{}{}
-		uniqueIDs = append(uniqueIDs, accountID)
-	}
-
-	tx, err := r.client.Tx(ctx)
+	uniqueIDs := uniquePositiveInt64s(accountIDs)
+	txClient := clientFromContext(ctx, r.client)
+	tx, err := txClient.Tx(ctx)
 	if err != nil && !errors.Is(err, dbent.ErrTxStarted) {
 		return err
 	}
-
-	var txClient *dbent.Client
-	if err == nil {
+	if tx != nil {
 		defer func() { _ = tx.Rollback() }()
 		txClient = tx.Client()
-	} else {
-		txClient = r.client
 	}
 
+	// Serialize replacements and capture the removed accounts before deleting
+	// the links. Their individual snapshots must lose this group as well.
+	_, err = txClient.Group.Query().Where(dbgroup.IDEQ(groupID), dbgroup.DeletedAtIsNil()).ForUpdate().OnlyID(ctx)
+	if dbent.IsNotFound(err) {
+		return service.ErrGroupNotFound
+	}
+	if err != nil {
+		return err
+	}
+	var previousIDs []int64
+	if err := txClient.AccountGroup.Query().Where(dbaccountgroup.GroupIDEQ(groupID)).
+		Select(dbaccountgroup.FieldAccountID).Scan(ctx, &previousIDs); err != nil {
+		return err
+	}
 	if _, err := txClient.AccountGroup.Delete().Where(dbaccountgroup.GroupIDEQ(groupID)).Exec(ctx); err != nil {
 		return err
 	}
@@ -2465,15 +2456,14 @@ func (r *accountRepository) ReplaceGroupAccounts(ctx context.Context, groupID in
 		}
 	}
 
-	if tx != nil {
-		if err := tx.Commit(); err != nil {
+	if affected := uniquePositiveInt64s(append(previousIDs, uniqueIDs...)); len(affected) > 0 {
+		payload := map[string]any{"account_ids": affected, "group_ids": []int64{groupID}}
+		if err := enqueueSchedulerOutbox(ctx, txClient, service.SchedulerOutboxEventAccountBulkChanged, nil, nil, payload); err != nil {
 			return err
 		}
 	}
-
-	payload := buildSchedulerGroupPayload([]int64{groupID})
-	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountGroupsChanged, nil, nil, payload); err != nil {
-		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue replace group accounts failed: group=%d err=%v", groupID, err)
+	if tx != nil {
+		return tx.Commit()
 	}
 	return nil
 }

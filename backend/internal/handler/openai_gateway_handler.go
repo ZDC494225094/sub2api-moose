@@ -785,6 +785,14 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			reqLog.Warn("openai.account_select_failed",
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
+				zap.String("forward_model", forwardModel),
+				zap.String("required_capability", string(requiredCapability)),
+				zap.Bool("native_compaction_v2", nativeV2),
+				zap.Bool("image_intent", imageIntent),
+				zap.Bool("advanced_scheduler", scheduleDecision.Advanced),
+				zap.String("layer", scheduleDecision.Layer),
+				zap.Int("candidate_count", scheduleDecision.CandidateCount),
+				zap.Int("top_k", scheduleDecision.TopK),
 			)
 			if len(failedAccountIDs) == 0 {
 				if legacyCompact && errors.Is(err, service.ErrNoAvailableCompactAccounts) {

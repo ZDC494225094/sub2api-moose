@@ -322,6 +322,7 @@ export default {
         upstreamStatus: '上游 {status}',
         gatewayStatus: '网关状态码',
         timeline: '上游尝试记录',
+        selectionLog: '调度日志',
         evidence: '摘要来源',
         dropped: '更早的 {count} 次记录未保留。',
         delta: '间隔 {ms} ms',
@@ -366,6 +367,12 @@ export default {
           rateLimit: '检查账号和模型的请求配额、并发限制及恢复时间。',
           upstreamUnknown: '按请求 ID 对照上游日志，并比较同模型、同线路的成功请求。仅凭状态码无法确定是否与请求体有关。',
           routing: '检查分组是否有支持该模型和端点的可调度账号，以及账号并发、限流和暂停状态。',
+          selectionExhausted: '候选账号复核后均无法使用或排队。请核对分组成员变更、调度快照和模型冷却。',
+          profitThreshold: '有账号因利润门槛被过滤。请核对该用户的分组专属倍率、分组默认倍率和账号成本。',
+          capabilityMismatch: '有账号缺少本次请求所需的端点能力。请核对 Responses 支持情况及请求中的原生压缩或生图参数。',
+          modelCooldown: '有账号正在对本次请求的模型限流。请核对模型冷却原因和恢复时间。',
+          runtimeBlocked: '网关实例暂时跳过了部分账号。请在该实例的系统日志中核对模型冷却记录。',
+          emptyPool: '调度器返回的账号池为空。请核对实际分组、账号绑定和调度快照刷新情况。',
           unknown: '用请求 ID 和时间查询网关日志。未记录上游响应不能证明服务商故障。'
         }
       },

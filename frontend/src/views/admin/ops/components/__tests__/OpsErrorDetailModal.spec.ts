@@ -5,12 +5,14 @@ import OpsErrorDetailModal from '../OpsErrorDetailModal.vue'
 const mocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn(),
   getRequestErrorDetail: vi.fn(),
+  listSystemLogs: vi.fn(),
   listRequestErrorUpstreamErrors: vi.fn()
 }))
 
 vi.mock('@/api/admin/ops', () => ({
   opsAPI: {
     getRequestErrorDetail: mocks.getRequestErrorDetail,
+    listSystemLogs: mocks.listSystemLogs,
     getUpstreamErrorDetail: vi.fn(),
     listRequestErrorUpstreamErrors: mocks.listRequestErrorUpstreamErrors
   }
@@ -35,8 +37,54 @@ vi.mock('vue-i18n', async (importOriginal) => {
 describe('OpsErrorDetailModal', () => {
   beforeEach(() => {
     mocks.getRequestErrorDetail.mockReset()
+    mocks.listSystemLogs.mockReset()
     mocks.listRequestErrorUpstreamErrors.mockReset()
     mocks.listRequestErrorUpstreamErrors.mockResolvedValue({ items: [] })
+  })
+
+  it('links a historical routing failure to the selector log for the same gateway request', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 81, request_id: 'gateway-81', client_request_id: 'client-81', created_at: '2026-12-20T13:36:53+08:00',
+      status_code: 503, platform: 'openai', phase: 'routing', message: 'Service temporarily unavailable'
+    })
+    mocks.listSystemLogs.mockResolvedValue({ items: [
+      { request_id: 'other', message: 'openai.account_select_failed', extra: { error: 'pool=0' } },
+      { request_id: 'gateway-81', message: 'other', extra: { error: 'unrelated' } },
+      { request_id: 'gateway-81', message: 'openai.account_select_failed', extra: { error: 'pool=2, filtered: profit_threshold=2' } }
+    ] })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 81, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    expect(mocks.listSystemLogs).toHaveBeenCalledWith(expect.objectContaining({
+      request_id: 'gateway-81', start_time: '2026-12-20T05:34:53.000Z', end_time: '2026-12-20T05:38:53.000Z'
+    }))
+    expect(wrapper.get('[data-testid="selection-failure"]').text()).toContain('profit_threshold=2')
+    expect(wrapper.get('[data-testid="error-diagnostic"]').text()).toContain('admin.ops.errorDiagnostic.hint.profitThreshold')
+    expect(wrapper.find('[data-testid="error-attempts"]').exists()).toBe(false)
+  })
+
+  it('ignores a late scheduler log after switching to a request without system logs', async () => {
+    mocks.getRequestErrorDetail.mockImplementation(async (id: number) => ({
+      id, request_id: String(id), created_at: '2026-12-20T05:36:53Z', status_code: 503,
+      platform: 'openai', phase: 'routing', message: 'Service temporarily unavailable'
+    }))
+    let finish!: (response: unknown) => void
+    mocks.listSystemLogs.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('unavailable'))
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 81, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    await wrapper.setProps({ errorId: 82 })
+    await flushPromises()
+    finish({ items: [{ request_id: '81', message: 'openai.account_select_failed', extra: { error: 'selection_order_exhausted' } }] })
+    await flushPromises()
+    expect(mocks.listSystemLogs).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="selection-failure"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="error-diagnostic"]').text()).toContain('admin.ops.errorDiagnostic.hint.routing')
   })
 
   it('shows the earlier specific failure with its own account and upstream request ID', async () => {

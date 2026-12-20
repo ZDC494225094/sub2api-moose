@@ -18,7 +18,11 @@
           <span v-if="summary.meta" class="text-xs font-medium">{{ summary.meta }}</span>
         </div>
         <p v-if="summary.message && summary.message !== summary.title" class="mt-1 break-words font-mono text-xs">{{ summary.message }}</p>
-        <p v-if="summary.hint" class="mt-2">{{ summary.hint }}</p>
+        <p v-if="selectionHint || summary.hint" class="mt-2">{{ selectionHint || summary.hint }}</p>
+        <p v-if="selectionFailure" class="mt-2 break-words" data-testid="selection-failure">
+          {{ t('admin.ops.errorDiagnostic.selectionLog') }}
+          <span class="font-mono text-xs">{{ selectionFailure }}</span>
+        </p>
         <p v-if="summary.imageUpstream && !evidenceEvent?.image_check" class="mt-1">{{ t('admin.ops.errorDiagnostic.noImageCheck') }}</p>
         <p v-if="diagnostic?.account_count === 1 && events.filter(event => event.upstream_status_code === 403).length > 1" class="mt-1">{{ t('admin.ops.errorDiagnostic.retry403') }}</p>
       </section>
@@ -382,6 +386,17 @@ type DiagnosticPayloadKey = 'client' | 'upstream_message' | 'upstream_detail' | 
 const events = computed(() => parseUpstreamEvents(detail.value?.upstream_errors))
 const diagnostic = computed(() => detail.value ? detailDiagnostic(detail.value, events.value) : undefined)
 const summary = computed(() => detail.value ? describeError({ ...detail.value, error_diagnostic: diagnostic.value }, t) : undefined)
+const selectionFailure = ref('')
+const selectionHint = computed(() => {
+  const reason = selectionFailure.value
+  if (reason.includes('selection_order_exhausted')) return t('admin.ops.errorDiagnostic.hint.selectionExhausted')
+  if (reason.includes('profit_threshold=')) return t('admin.ops.errorDiagnostic.hint.profitThreshold')
+  if (reason.includes('capability_mismatch=')) return t('admin.ops.errorDiagnostic.hint.capabilityMismatch')
+  if (reason.includes('model_rate_limited=')) return t('admin.ops.errorDiagnostic.hint.modelCooldown')
+  if (reason.includes('runtime_blocked=')) return t('admin.ops.errorDiagnostic.hint.runtimeBlocked')
+  if (reason.includes('pool=0')) return t('admin.ops.errorDiagnostic.hint.emptyPool')
+  return ''
+})
 const dropped = computed(() => events.value[0]?.dropped_earlier_attempts || 0)
 const evidenceEvent = computed(() => events.value[(diagnostic.value?.evidence?.attempt || 0) - dropped.value - 1])
 const attempts = computed(() => events.value.map((event, index) => {
@@ -537,6 +552,26 @@ function prettyJSON(raw?: string): string {
   }
 }
 
+// Routing failures have no upstream event. The gateway records its filter
+// counts in the system log, which can also be available for older requests.
+async function fetchSelectionFailure(current: OpsErrorDetail) {
+  const time = Date.parse(current.created_at)
+  if (!current.request_id || !Number.isFinite(time)) return
+  try {
+    const { items } = await opsAPI.listSystemLogs({
+      request_id: current.request_id,
+      start_time: new Date(time - 120_000).toISOString(),
+      end_time: new Date(time + 120_000).toISOString(),
+      q: 'openai.account_select_failed'
+    })
+    if (!props.show || props.errorId !== current.id || detail.value?.request_id !== current.request_id) return
+    const log = items.find(item => item.request_id === current.request_id && item.message === 'openai.account_select_failed')
+    if (typeof log?.extra?.error === 'string') selectionFailure.value = log.extra.error.trim()
+  } catch {
+    // The separate system log may have expired or be unavailable to this admin.
+  }
+}
+
 async function fetchDetail(id: number) {
   loading.value = true
   try {
@@ -544,6 +579,10 @@ async function fetchDetail(id: number) {
     const response = kind === 'upstream' ? await opsAPI.getUpstreamErrorDetail(id) : await opsAPI.getRequestErrorDetail(id)
     if (!props.show || props.errorId !== id) return
     detail.value = response
+    if (kind === 'request' && response.phase === 'routing' && response.platform === 'openai' &&
+      [429, 503].includes(response.status_code) && !events.value.length && !diagnostic.value?.upstream_status && !diagnostic.value?.evidence) {
+      void fetchSelectionFailure(response)
+    }
     if (props.errorType === 'request' && !events.value.length) void fetchCorrelatedUpstreamErrors(id)
   } catch (err: any) {
     if (!props.show || props.errorId !== id) return
@@ -558,6 +597,7 @@ watch(
   () => [props.show, props.errorId] as const,
   ([show, id]) => {
     correlatedUpstream.value = []
+    selectionFailure.value = ''
     correlatedUpstreamLoading.value = false
     if (!show) {
       detail.value = null
