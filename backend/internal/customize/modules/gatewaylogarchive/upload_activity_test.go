@@ -160,7 +160,7 @@ func TestArchiveUploadSilentStorageReleasesQueue(t *testing.T) {
 					require.Zero(t, aborts)
 					require.Zero(t, sent)
 				case "UploadPart":
-					require.Equal(t, 3, attempts)
+					require.Equal(t, partAttempts, attempts)
 					require.Equal(t, 1, aborts)
 					require.Zero(t, sent)
 				default:

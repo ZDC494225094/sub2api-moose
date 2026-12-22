@@ -120,6 +120,7 @@ type uploadProgress struct {
 	startedAt time.Time
 	attempt   int
 	bucket    string
+	delivery  bool
 	cancel    context.CancelCauseFunc
 	// Statistics of this attempt: redaction work, time with a storage request
 	// in flight, and whether the upload was recorded as complete.

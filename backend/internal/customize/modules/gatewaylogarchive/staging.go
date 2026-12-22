@@ -276,7 +276,7 @@ func (p *pipeline) sealStaged(row *Bundle) error {
 	layout := &uploadLayout{FileName: row.FileName, Entries: make([]zipEntry, 0, len(entries))}
 	progress := &uploadProgress{FileName: row.FileName, Total: row.SizeBytes, redacted: redact}
 	progress.setPhase("读取暂存片段")
-	uploadCtx, finish := p.beginUpload(row, progress, primary.Label())
+	uploadCtx, finish := p.beginUpload(p.ctx, row, progress, primary.Label())
 	defer finish()
 	uploadCtx = p.withBucketProtocol(uploadCtx, primary.ID, row.LastError)
 	defer p.rememberProtocol(uploadCtx, primary.ID)
@@ -317,7 +317,7 @@ func (p *pipeline) sealStaged(row *Bundle) error {
 		return err
 	}
 	progress.setPhase("记录上传结果")
-	if err := store.commitUploaded(p.ctx, row.ID, primary.ID, primary.Bucket, key, layout, p.deliveryTargets(row, primary), redact); err != nil {
+	if err := store.commitUploaded(p.ctx, row.ID, primary.ID, primary.Bucket, key, layout, deliveryTargets(p.enabledBuckets(), row, primary, nil), redact); err != nil {
 		if errors.Is(err, errBundleDeleted) {
 			p.discardUploaded(objects, key)
 		}
@@ -338,18 +338,6 @@ func (p *pipeline) primaryKey(row *Bundle, bucket BucketConfig, objects objectSt
 	}
 	err = p.store.(*Store).DB.QueryRowContext(p.ctx, `UPDATE gateway_log_archive_bundles SET object_key=CASE WHEN object_key='' THEN $1 ELSE object_key END WHERE id=$2 AND status='uploading' RETURNING object_key`, key, row.ID).Scan(&key)
 	return key, err
-}
-
-func (p *pipeline) uploadLocalToPrimary(row *Bundle, bucket BucketConfig) error {
-	prepared, err := p.prepareUpload(row, bucket.redact(p.defaultPrivacy()))
-	if err != nil {
-		return err
-	}
-	objects, err := p.bucketClient(bucket)
-	if err != nil {
-		return err
-	}
-	return p.uploadOne(bucket, objects, row, prepared)
 }
 
 func (p *pipeline) cleanupStaged(ctx context.Context, row Bundle) error {

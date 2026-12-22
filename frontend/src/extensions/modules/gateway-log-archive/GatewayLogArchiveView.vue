@@ -4,7 +4,7 @@
       <header class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div class="min-w-0">
           <h1 class="text-2xl font-bold tracking-tight text-gray-900 dark:text-white sm:text-[28px]">网关日志存储</h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">按模型聚合会话 JSONL，按优先级上传至存储桶。</p>
+          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">按模型聚合会话 JSONL，上传到所有启用的目标桶。</p>
         </div>
         <div class="flex shrink-0 gap-2">
           <button type="button" class="btn btn-secondary" :disabled="busy" @click="refreshAll">
@@ -69,7 +69,7 @@
           <span class="min-w-0">
             <span class="gla-stat-label">可用存储桶</span>
             <span class="gla-stat-value" :class="{ '!text-amber-600 dark:!text-amber-400': !status.storage_buckets }">{{ status.storage_buckets }}</span>
-            <span class="gla-stat-sub">共 {{ buckets.length }} 个 · 失败自动切换 ›</span>
+            <span class="gla-stat-sub">共 {{ buckets.length }} 个 · 各桶独立重试 ›</span>
           </span>
         </button>
         <div class="card gla-stat">
@@ -132,7 +132,7 @@
             <template v-if="status"> · 字节进度来自当前节点 {{ status.node_id }}</template>
           </p>
         </div>
-        <button v-if="upload" type="button" class="btn btn-ghost btn-sm shrink-0 self-start text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30 lg:self-center" :disabled="busy" @click="askDelete(uploadingBundle)">
+        <button v-if="upload && !upload.delivery" type="button" class="btn btn-ghost btn-sm shrink-0 self-start text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30 lg:self-center" :disabled="busy" @click="askDelete(uploadingBundle)">
           删除此文件
         </button>
       </div>
@@ -266,7 +266,7 @@
               <label class="retention-row">
                 <span class="min-w-0">
                   <span class="setting-title block">上传后本地保留</span>
-                  <span class="setting-desc block">0 为上传后立即删除</span>
+                  <span class="setting-desc block">0 为上传后立即清理。本地直传会等所有目标桶上传完成。</span>
                 </span>
                 <span class="unit-input"><input v-model.number="form.keep_local_hours" type="number" min="0" class="input" aria-label="上传后本地保留（小时）" /><span>小时</span></span>
               </label>
@@ -367,7 +367,8 @@
                   <td class="min-w-[11rem]">
                     <span v-if="b.delete_requested_at" class="badge badge-gray"><Icon name="trash" size="xs" />删除中</span>
                     <span v-else class="badge" :class="statusBadge(b.status)"><Icon :name="statusIcon(b.status)" size="xs" />{{ statusLabels[b.status] || b.status }}</span>
-                    <div v-if="!b.delete_requested_at && b.status === 'uploading' && status?.uploading?.bundle_id === b.id" class="mt-1.5 w-44" data-testid="row-progress">
+                    <div v-if="!b.delete_requested_at && status?.uploading?.bundle_id === b.id" class="mt-1.5 w-44" data-testid="row-progress">
+                      <p v-if="upload?.delivery" class="text-xs text-gray-500 dark:text-dark-400">正在上传至 {{ upload.bucket }}</p>
                       <div class="progress !h-1.5"><div class="progress-bar" :class="{ 'progress-indeterminate': progressIndeterminate }" :style="progressIndeterminate ? undefined : { width: uploadPercent + '%' }" /></div>
                       <p class="mt-0.5 font-mono text-xs text-gray-500 dark:text-dark-400">
                         {{ progressLabel }}<template v-if="uploadRate !== null"> · {{ formatBytes(uploadRate) }}/s</template>
@@ -399,7 +400,7 @@
                     <div class="gla-links !justify-start">
                       <button type="button" class="gla-link" @click="openBundle(b)">查看数据</button>
                       <button v-if="b.status === 'uploaded'" type="button" class="gla-link" @click="download(b)">下载</button>
-                      <button v-if="b.status === 'uploaded'" type="button" class="gla-link" :aria-expanded="!!deliveries[b.id]" @click="toggleDeliveries(b.id)">转存状态</button>
+                      <button v-if="b.status === 'uploaded'" type="button" class="gla-link" :aria-expanded="!!deliveries[b.id]" @click="toggleDeliveries(b)">转存状态</button>
                       <button v-if="b.status === 'failed' && !b.local_deleted && b.sealed_at && !b.delete_requested_at" type="button" class="gla-link" @click="retry(b)">重试上传</button>
                       <button v-if="canDelete(b)" type="button" class="gla-link gla-link-danger" @click="askDelete(b)">删除</button>
                       <button v-if="b.delete_requested_at && staleDelete(b)" type="button" class="gla-link gla-link-danger" @click="forgetting = b">移除索引</button>
@@ -413,8 +414,8 @@
                       <p v-if="!deliveries[b.id].length" class="text-sm text-gray-500 dark:text-dark-400">无转存任务</p>
                       <ul v-else class="grid min-w-0 flex-1 gap-1.5">
                         <li v-for="copy in deliveries[b.id]" :key="copy.bucket_id" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                          <span class="inline-flex min-w-[8rem] items-center gap-1.5 text-gray-700 dark:text-gray-200"><Icon name="database" size="sm" class="text-gray-400" />{{ buckets.find(item => item.id === copy.bucket_id)?.name || `桶 #${copy.bucket_id}` }}</span>
-                          <span class="badge" :class="deliveryBadge(copy.status)"><Icon :name="copy.status === 'uploaded' ? 'checkCircle' : 'clock'" size="xs" />{{ copy.status === 'uploaded' ? '转存完成' : copy.status === 'failed' ? '重试中' : '待转存' }}</span>
+                          <span class="inline-flex min-w-[8rem] items-center gap-1.5 text-gray-700 dark:text-gray-200" :title="copy.object_key"><Icon name="database" size="sm" class="text-gray-400" />{{ deliveryLabel(copy.bucket_id) }}</span>
+                          <span class="badge" :class="deliveryBadge(copy.status)"><Icon :name="copy.status === 'uploaded' ? 'checkCircle' : 'clock'" size="xs" />{{ copy.status === 'uploaded' ? '上传完成' : copy.status === 'failed' ? '重试中' : '待上传' }}</span>
                           <span v-if="copy.last_error" class="min-w-0 break-words text-xs text-red-600 dark:text-red-400">{{ shortError(copy.last_error) }}</span>
                         </li>
                       </ul>
@@ -599,12 +600,30 @@ const notice = ref('')
 const emptyPage = <T,>(): Page<T> => ({ items: [], total: 0, page: 1, page_size: 20 })
 const bundles = ref<Page<Bundle>>(emptyPage<Bundle>())
 const deliveries = ref<Record<number, Delivery[]>>({})
-async function toggleDeliveries(id: number) {
+function deliveryLabel(id: number) {
+  const target = buckets.value.find(item => item.id === id)
+  return target?.name || target?.bucket || `桶 #${id}`
+}
+async function loadDeliveries(bundle: Bundle): Promise<Delivery[]> {
+  const copies = await archiveAPI.deliveries(bundle.id)
+  if (!bundle.bucket_id) return copies
+  return [{ bucket_id: bundle.bucket_id, object_key: bundle.object_key, status: 'uploaded', last_error: '' }, ...copies]
+}
+async function toggleDeliveries(bundle: Bundle) {
+  const id = bundle.id
   if (deliveries.value[id]) {
     delete deliveries.value[id]
     return
   }
-  await run(async () => { deliveries.value[id] = await archiveAPI.deliveries(id) }, '读取转存状态失败')
+  await run(async () => { deliveries.value[id] = await loadDeliveries(bundle) }, '读取转存状态失败')
+}
+async function refreshPendingDeliveries() {
+  await Promise.allSettled(bundles.value.items.map(async bundle => {
+    const current = deliveries.value[bundle.id]
+    if (!current?.some(copy => copy.status !== 'uploaded')) return
+    const next = await loadDeliveries(bundle)
+    if (deliveries.value[bundle.id] === current) deliveries.value[bundle.id] = next
+  }))
 }
 const entries = ref<Page<Entry>>(emptyPage<Entry>())
 const bundleFilter = reactive({ day: '', model: '', status: '' })
@@ -673,7 +692,7 @@ const progressLabel = computed(() => {
 
 // Network rate from two consecutive polls of the same upload; the first poll
 // falls back to the average since the attempt started.
-let rateSample: { id: number; bytes: number; at: number } | null = null
+let rateSample: { id: number; started?: string; bytes: number; at: number } | null = null
 const uploadRate = ref<number | null>(null)
 function trackRate(next: ArchiveStatus) {
   const up = next.uploading
@@ -684,13 +703,13 @@ function trackRate(next: ArchiveStatus) {
   }
   const bytes = up.body_bytes ?? up.sent
   const now = Date.now()
-  if (rateSample && rateSample.id === up.bundle_id && now > rateSample.at && bytes >= rateSample.bytes) {
+  if (rateSample && rateSample.id === up.bundle_id && rateSample.started === up.started_at && now > rateSample.at && bytes >= rateSample.bytes) {
     uploadRate.value = ((bytes - rateSample.bytes) * 1000) / (now - rateSample.at)
   } else {
     const elapsed = up.started_at ? now - Date.parse(up.started_at) : NaN
     uploadRate.value = elapsed > 1000 ? (bytes * 1000) / elapsed : null
   }
-  rateSample = { id: up.bundle_id, bytes, at: now }
+  rateSample = { id: up.bundle_id, started: up.started_at, bytes, at: now }
 }
 
 function formatDuration(ms: number): string {
@@ -980,7 +999,10 @@ function schedulePoll() {
     const wasUploading = status.value?.uploading?.bundle_id
     await loadStatus()
     // Refresh the list when an upload finishes or moves to the next file.
-    if (tab.value === 'bundles' && wasUploading !== status.value?.uploading?.bundle_id) void loadBundles()
+    if (tab.value === 'bundles') {
+      if (wasUploading !== status.value?.uploading?.bundle_id) void loadBundles()
+      await refreshPendingDeliveries()
+    }
     schedulePoll()
   }, upload.value || uploadingCount.value ? 3000 : 10000)
 }

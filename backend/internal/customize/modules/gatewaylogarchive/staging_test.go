@@ -152,7 +152,7 @@ func TestRustFSStagingFallbackRestartAndIndependentDeliveries(t *testing.T) {
 	var workers sync.WaitGroup
 	for _, worker := range []*pipeline{other, peer} {
 		workers.Add(1)
-		go func() { defer workers.Done(); worker.relayPending() }()
+		go func() { defer workers.Done(); worker.processDeliveries(false) }()
 	}
 	workers.Wait()
 	require.Equal(t, previousAttempts+1, clients[masked.ID].uploads, "only one node may perform this retry")

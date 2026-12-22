@@ -33,7 +33,7 @@ type preparedUpload struct {
 
 var errUploadSource = errors.New("读取或转换本地归档失败")
 
-func (p *pipeline) prepareUpload(row *Bundle, redact bool) (*preparedUpload, error) {
+func (p *pipeline) prepareUpload(ctx context.Context, row *Bundle, redact bool, loadEntries func(context.Context, int64) ([]zipEntry, error)) (*preparedUpload, error) {
 	info, err := os.Stat(row.LocalPath)
 	if err != nil {
 		return nil, fmt.Errorf("%w：%v", errLocalBundleMissing, err)
@@ -50,7 +50,7 @@ func (p *pipeline) prepareUpload(row *Bundle, redact bool) (*preparedUpload, err
 	if prepared.jsonl && !prepared.redact {
 		return prepared, nil
 	}
-	entries, err := p.store.BundleEntries(p.ctx, row.ID)
+	entries, err := loadEntries(ctx, row.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +65,13 @@ func (p *pipeline) prepareUpload(row *Bundle, redact bool) (*preparedUpload, err
 	}
 	prepared.entries = entries
 	return prepared, nil
+}
+
+func (u *preparedUpload) progress(size int64) *uploadProgress {
+	if u.entries != nil {
+		size = u.sizeHint
+	}
+	return &uploadProgress{FileName: u.fileName, Total: size, redacted: u.redact}
 }
 
 func removeLegacyUploadTemp(source string) {

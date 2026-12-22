@@ -212,7 +212,7 @@ async function save() {
         <label>
           <span class="input-label">优先级</span>
           <input v-model.number="form.priority" type="number" min="0" max="10000" class="input" />
-          <span class="input-hint">数值越小越先使用</span>
+          <span class="input-hint">数值越小越先上传，所有启用的目标桶都会接收</span>
         </label>
         <div class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 dark:border-dark-700 sm:col-span-2">
           <div class="min-w-0">

@@ -33,6 +33,7 @@ vi.mock('../api', () => ({
     entries: vi.fn(),
     exportSession: vi.fn(),
     bundles: vi.fn(),
+    deliveries: vi.fn(),
     deleteBundle: vi.fn(),
     forgetBundle: vi.fn(),
   },
@@ -303,6 +304,36 @@ describe('gateway log archive upload progress and stuck bundles', () => {
     }
   })
 
+  it('shows the preview bucket and refreshes the other destination after a retry', async () => {
+    vi.resetAllMocks()
+    vi.useFakeTimers()
+    vi.mocked(archiveAPI.getConfig).mockResolvedValue({ capture_enabled: true, mode: 'all', rules: [], success_only: true, redact_pii: true,
+      max_file_size_mb: 10240, session_idle_seconds: 1800, max_body_mb: 64, keep_local_hours: 0, entry_retention_days: 90, min_free_disk_gb: 5 })
+    vi.mocked(archiveAPI.buckets).mockResolvedValue({ items: [bucket(), bucket({ id: 2, name: '第二个目标' })], unattributed: { bundle_count: 0, size_bytes: 0 } })
+    vi.mocked(archiveAPI.status).mockResolvedValue(baseStatus({ bundle_id: 1, file_name: 'm.jsonl', sent: 1, total: 2, bucket: '第二个目标', delivery: true }))
+    vi.mocked(archiveAPI.bundles).mockResolvedValue({ items: [row({ status: 'uploaded', bucket_id: 1, bucket: 'incoming-04', object_key: 'm.jsonl' })], total: 1, page: 1, page_size: 20 })
+    vi.mocked(archiveAPI.deliveries)
+      .mockResolvedValueOnce([{ bucket_id: 2, object_key: 'm.jsonl', status: 'failed', last_error: 'timeout' }])
+      .mockResolvedValue([{ bucket_id: 2, object_key: 'm.jsonl', status: 'uploaded', last_error: '' }])
+    const wrapper = mount(GatewayLogArchiveView, { global: { stubs } })
+    try {
+      await flushPromises()
+      expect(wrapper.get('[data-testid="upload-progress"]').text()).not.toContain('删除此文件')
+      await wrapper.findAll('[role="tab"]').find(tab => tab.text() === '归档文件')!.trigger('click')
+      await flushPromises()
+      await wrapper.findAll('button').find(b => b.text() === '转存状态')!.trigger('click')
+      await flushPromises()
+      const states = () => wrapper.findAll('tbody li').map(item => item.text())
+      expect(states()).toEqual(['主存储上传完成', '第二个目标重试中timeout'])
+      await vi.advanceTimersByTimeAsync(3000)
+      await flushPromises()
+      expect(states()).toEqual(['主存储上传完成', '第二个目标上传完成'])
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('shows the running upload with rate and deletes a stuck bundle after confirmation', async () => {
     vi.resetAllMocks()
     vi.useFakeTimers()
@@ -413,13 +444,14 @@ describe('gateway log archive buckets', () => {
     })
   })
 
-  it('lists buckets as a table with masked keys, usage and the active upload target', async () => {
+  it('lists buckets with masked keys, usage and every enabled upload target', async () => {
     const wrapper = mount(BucketsPanel, { props: { today: '2026-11-05' }, global: { stubs } })
     await flushPromises()
     const rows = wrapper.findAll('tbody tr')
     expect(rows).toHaveLength(3)
-    expect(rows[1].text()).toContain('当前')
-    expect(rows[0].text()).not.toContain('当前')
+    expect(rows[0].text()).not.toContain('接收中')
+    expect(rows[1].text()).toContain('接收中')
+    expect(rows[2].text()).toContain('接收中')
     expect(rows[1].text()).toContain('AKIA****1234')
     expect(rows[1].text()).toContain('3.00 GB')
     expect(wrapper.text()).toContain('上传到已删除的存储桶')

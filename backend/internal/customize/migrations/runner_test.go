@@ -65,7 +65,7 @@ func recorded(t *testing.T, conn *sql.Conn) int {
 	return count
 }
 
-const completeMigrationCount = 26
+const completeMigrationCount = 27
 
 func TestInstallationProvenanceAndDefaultFlags(t *testing.T) {
 	for _, tc := range []struct{ name, previous, kind, enabled string }{

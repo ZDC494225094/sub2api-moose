@@ -13,10 +13,11 @@ import (
 
 // memStore is an in-memory archiveStore with the SQL store's semantics.
 type memStore struct {
-	mu      sync.Mutex
-	nextID  int64
-	bundles map[int64]*Bundle
-	entries map[int64][]Entry
+	mu         sync.Mutex
+	nextID     int64
+	bundles    map[int64]*Bundle
+	entries    map[int64][]Entry
+	deliveries []delivery
 }
 
 func newMemStore() *memStore {
@@ -124,8 +125,10 @@ func (m *memStore) ClaimUpload(_ context.Context, node string, _ time.Time) (*Bu
 func (m *memStore) ObjectKeyTaken(_ context.Context, bucket, key string, except int64) (bool, error) {
 	return len(m.list(func(b *Bundle) bool { return b.Bucket == bucket && b.ObjectKey == key && b.ID != except })) > 0, nil
 }
-func (m *memStore) MarkUploaded(_ context.Context, id, bucketID int64, bucket, key string, layout *uploadLayout) error {
+func (m *memStore) commitUploaded(_ context.Context, id, bucketID int64, bucket, key string, layout *uploadLayout, copies []delivery, redacted bool) error {
 	return m.update(id, func(b *Bundle) {
+		m.deliveries = append(m.deliveries, copies...)
+		b.StageRedacted = redacted
 		if layout != nil {
 			b.FileName, b.SizeBytes = layout.FileName, layout.Size
 			for i, e := range layout.Entries {

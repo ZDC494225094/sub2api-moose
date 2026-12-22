@@ -102,8 +102,8 @@ func (s *Store) purgeRequested(ctx context.Context, id int64, statusCond string)
 
 // beginUpload publishes progress and returns the context of one upload. The
 // context is cancelled when an admin deletes the bundle, on any node.
-func (p *pipeline) beginUpload(row *Bundle, progress *uploadProgress, bucket string) (context.Context, func()) {
-	ctx, cancel := context.WithCancelCause(p.ctx)
+func (p *pipeline) beginUpload(parent context.Context, row *Bundle, progress *uploadProgress, bucket string) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(parent)
 	progress.BundleID = row.ID
 	progress.startedAt = time.Now()
 	progress.attempt = row.Attempts
@@ -111,7 +111,7 @@ func (p *pipeline) beginUpload(row *Bundle, progress *uploadProgress, bucket str
 	progress.cancel = cancel
 	p.uploading.Store(progress)
 	done := make(chan struct{})
-	if store, ok := p.store.(*Store); ok {
+	if store, ok := p.store.(*Store); ok && !progress.delivery {
 		go func() {
 			ticker := time.NewTicker(deleteWatchInterval)
 			defer ticker.Stop()

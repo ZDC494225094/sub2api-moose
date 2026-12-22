@@ -72,6 +72,139 @@ func TestUploadFallsOverToNextBucket(t *testing.T) {
 	require.Len(t, secondary.objects, 2)
 	require.Empty(t, primary.objects)
 	require.GreaterOrEqual(t, primary.uploads, 1)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	require.Len(t, store.deliveries, 2)
+	for _, job := range store.deliveries {
+		require.Equal(t, int64(1), job.BucketID)
+		require.Contains(t, job.LastError, "503 SlowDown")
+	}
+}
+
+func TestLocalUploadBothHealthyDestinations(t *testing.T) {
+	ctx := t.Context()
+	store := sqliteStore(t)
+	first, err := store.CreateBucket(ctx, BucketConfig{Bucket: "first-raw", Enabled: true, PrivacyMode: "original", Priority: 1})
+	require.NoError(t, err)
+	second, err := store.CreateBucket(ctx, BucketConfig{Bucket: "second-masked", Enabled: true, PrivacyMode: "redact", Priority: 100})
+	require.NoError(t, err)
+	clients := map[int64]*memObjects{first.ID: newMemObjects(), second.ID: newMemObjects()}
+	for _, b := range []BucketConfig{first, second} {
+		clients[b.ID].name = b.Bucket
+	}
+	p, err := startPipeline(store, func(b BucketConfig) (objectStore, error) { return clients[b.ID], nil }, "node-a", t.TempDir(),
+		func(time.Time) string { return "2026-12-22" }, DefaultConfig(), func(err error) { t.Error(err) }, &stats{}, first, second)
+	require.NoError(t, err)
+	defer p.stop(false)
+	x := exchange("one", "m", "m", "req")
+	x.Request = []byte(`{"email":"alice@example.com"}`)
+	flushAll(t, p, x)
+	row := onlyBundle(t, store)
+	require.Eventually(t, func() bool {
+		b, err := store.Bundle(ctx, row.ID)
+		return err == nil && b.LocalDeleted
+	}, 5*time.Second, 10*time.Millisecond)
+	row = onlyBundle(t, store)
+	jobs, err := store.deliveries(ctx, row.ID)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	require.Equal(t, second.ID, jobs[0].BucketID)
+	require.Equal(t, "uploaded", jobs[0].Status)
+	require.Contains(t, string(clients[first.ID].objects[row.ObjectKey]), "alice@example.com")
+	require.Contains(t, string(clients[second.ID].objects[jobs[0].Key]), piiMask)
+	require.NoFileExists(t, row.LocalPath)
+}
+
+func TestLocalUploadAllDestinationsAndResumeOnlyFailedCopy(t *testing.T) {
+	ctx := t.Context()
+	store := sqliteStore(t)
+	require.NoError(t, store.exec(ctx, `PRAGMA foreign_keys=ON`))
+	dir := t.TempDir()
+	clients := map[int64]*memObjects{}
+	add := func(name, policy string, enabled bool) BucketConfig {
+		b, err := store.CreateBucket(ctx, BucketConfig{Bucket: name, PrivacyMode: policy, Enabled: enabled})
+		require.NoError(t, err)
+		clients[b.ID] = newMemObjects()
+		clients[b.ID].name = b.Bucket
+		return b
+	}
+	preview := add("masked-preview", "redact", true)
+	other := add("other-masked", "redact", true)
+	raw := add("raw-copy", "original", true)
+	off := add("disabled-copy", "original", false)
+	clients[other.ID].fail = errors.New("temporarily unavailable")
+	factory := func(b BucketConfig) (objectStore, error) { return clients[b.ID], nil }
+	start := func(node string) *pipeline {
+		all, err := store.Buckets(ctx)
+		require.NoError(t, err)
+		p, err := startPipeline(store, factory, node, dir, func(time.Time) string { return "2026-12-22" }, DefaultConfig(), func(err error) { t.Log(err) }, &stats{}, all...)
+		require.NoError(t, err)
+		return p
+	}
+	p := start("node-a")
+	defer func() {
+		if p != nil {
+			p.stop(false)
+		}
+	}()
+	x := exchange("one", "m", "m", "req1")
+	x.Request = []byte(`{"email":"alice@example.com"}`)
+	y := exchange("two", "m", "m", "req2")
+	y.Request = []byte(`{"email":"bob@example.com"}`)
+	flushAll(t, p, x, y)
+	row := onlyBundle(t, store)
+	require.Eventually(t, func() bool {
+		jobs, err := store.deliveries(ctx, row.ID)
+		return err == nil && len(jobs) == 2 && jobs[0].Status == "failed" && jobs[1].Status == "uploaded"
+	}, 5*time.Second, 10*time.Millisecond)
+	p.stop(false)
+	p = nil
+	row = onlyBundle(t, store)
+	require.Equal(t, preview.ID, *row.BucketID)
+	jobs, err := store.deliveries(ctx, row.ID)
+	require.NoError(t, err)
+	require.Contains(t, jobs[0].LastError, "temporarily unavailable")
+	original, err := os.ReadFile(row.LocalPath)
+	require.NoError(t, err)
+	require.Equal(t, original, clients[raw.ID].objects[jobs[1].Key])
+	require.Contains(t, string(original), "alice@example.com")
+	masked := clients[preview.ID].objects[row.ObjectKey]
+	require.Len(t, jsonlDocs(t, masked), 2)
+	require.NotContains(t, string(masked), "@example.com")
+	require.NotEqual(t, len(original), len(masked))
+	expired, err := store.LocalExpired(ctx, "node-a", time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.Empty(t, expired)
+	clients[other.ID].fail = nil
+	require.NoError(t, store.exec(ctx, `UPDATE gateway_log_archive_deliveries SET next_attempt_at=NULL WHERE bundle_id=$1`, row.ID))
+	peer := &pipeline{ctx: ctx, node: "node-b", store: store, objects: factory, report: func(err error) { t.Error(err) }}
+	peer.processDeliveries(true)
+	peer.processDeliveries(false)
+	require.Equal(t, 1, clients[other.ID].uploads, "another node must not claim a local copy")
+	late := add("added-later", "original", true)
+	p = start("node-a")
+	require.Eventually(t, func() bool {
+		b, err := store.Bundle(ctx, row.ID)
+		return err == nil && b.LocalDeleted
+	}, 5*time.Second, 10*time.Millisecond)
+	p.stop(false)
+	p = nil
+	require.NoFileExists(t, row.LocalPath)
+	require.Equal(t, masked, clients[other.ID].objects[jobs[0].Key])
+	require.Equal(t, 2, clients[other.ID].uploads)
+	require.Equal(t, 1, clients[preview.ID].uploads)
+	require.Equal(t, 1, clients[raw.ID].uploads)
+	require.Zero(t, clients[off.ID].uploads)
+	require.Zero(t, clients[late.ID].uploads)
+	usage, err := store.BucketUsage(ctx)
+	require.NoError(t, err)
+	require.Len(t, usage, 3)
+	require.Equal(t, BucketUsage{BundleCount: 1, SizeBytes: int64(len(original))}, usage[raw.ID])
+	require.Equal(t, BucketUsage{BundleCount: 1, SizeBytes: int64(len(masked))}, usage[other.ID])
+	require.Equal(t, usage[other.ID], usage[preview.ID])
+	local, err := store.localEntries(ctx, row.ID)
+	require.NoError(t, err)
+	require.Empty(t, local)
 }
 
 func TestUploadReportsEveryFailedBucket(t *testing.T) {

@@ -335,6 +335,7 @@ type uploadView struct {
 	StartedAt time.Time `json:"started_at"`
 	Attempt   int       `json:"attempt"`
 	Bucket    string    `json:"bucket,omitempty"`
+	Delivery  bool      `json:"delivery,omitempty"`
 	// Time with a storage request in flight, and the redaction so far.
 	NetworkMS int64           `json:"network_ms"`
 	Redacted  bool            `json:"redacted"`
@@ -365,7 +366,7 @@ func (r *Runtime) Status(ctx context.Context) RuntimeStatus {
 		}
 		if up := pipe.uploading.Load(); up != nil {
 			st.Uploading = &uploadView{BundleID: up.BundleID, FileName: up.FileName, Total: up.Total, Sent: up.sent.Load(), BodyBytes: up.bodyBytes.Load(), Retries: up.retries.Load(),
-				StartedAt: up.startedAt, Attempt: up.attempt, Bucket: up.bucket,
+				StartedAt: up.startedAt, Attempt: up.attempt, Bucket: up.bucket, Delivery: up.delivery,
 				NetworkMS: up.network.elapsed().Milliseconds(), Redacted: up.redacted, Redaction: up.redaction.view()}
 			if phase := up.phase.Load(); phase != nil {
 				st.Uploading.Phase = *phase

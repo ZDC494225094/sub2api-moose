@@ -211,6 +211,7 @@ export interface UploadProgress {
   started_at?: string
   attempt?: number
   bucket?: string
+  delivery?: boolean
   /** Omitted by older nodes. */
   network_ms?: number
   redacted?: boolean

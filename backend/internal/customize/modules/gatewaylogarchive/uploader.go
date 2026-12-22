@@ -465,7 +465,9 @@ func (p *pipeline) uploadLoop() {
 }
 
 func (p *pipeline) uploadPending() {
-	pass := &uploadPass{down: map[int64]bool{}}
+	// Only this node can read its sealed files. Run copies on the same worker
+	// as initial uploads so they share the progress and bandwidth limits.
+	p.processDeliveries(true)
 	for p.ctx.Err() == nil {
 		buckets := p.enabledBuckets()
 		if len(buckets) == 0 {
@@ -488,23 +490,25 @@ func (p *pipeline) uploadPending() {
 			continue
 		}
 		if primary, ok := primaryBucket(buckets); ok {
-			if err := p.uploadLocalToPrimary(row, primary); err != nil {
+			if err := p.uploadOne(primary, row, nil); err != nil {
 				p.failUpload(row, err)
 			} else {
 				p.stats.uploaded.Add(1)
 			}
 			continue
 		}
-		if err := p.uploadToBuckets(buckets, pass, row); err != nil {
+		if err := p.uploadToBuckets(buckets, row); err != nil {
 			p.failUpload(row, err)
 			continue
 		}
 		p.stats.uploaded.Add(1)
+		if len(buckets) > 1 {
+			p.processDeliveries(true)
+			if p.keepLocal.Load() == 0 {
+				p.cleanupLocal()
+			}
+		}
 	}
-}
-
-type uploadPass struct {
-	down map[int64]bool
 }
 
 type bucketClient struct {
@@ -532,43 +536,24 @@ func (p *pipeline) bucketClient(cfg BucketConfig) (objectStore, error) {
 	return objects, nil
 }
 
-// uploadToBuckets tries the enabled buckets in priority order and stops at the
-// first success; the bundle records which bucket received it.
-func (p *pipeline) uploadToBuckets(buckets []BucketConfig, pass *uploadPass, row *Bundle) error {
-	order := make([]BucketConfig, 0, len(buckets))
-	for _, b := range buckets {
-		if !pass.down[b.ID] {
-			order = append(order, b)
-		}
-	}
-	if len(order) == 0 {
-		order = buckets // everything failed earlier in this pass: try again in order
-	}
+// The first successful target supplies the preview index. Its commit also
+// queues every other destination, including any that already failed here.
+func (p *pipeline) uploadToBuckets(buckets []BucketConfig, row *Bundle) error {
+	failed := make(map[int64]string)
 	var failures []string
-	for _, bucket := range order {
+	for _, bucket := range buckets {
 		if p.ctx.Err() != nil {
 			return p.ctx.Err()
 		}
-		prepared, err := p.prepareUpload(row, bucket.redact(p.defaultPrivacy()))
-		if err != nil {
-			return err
-		}
-		objects, err := p.bucketClient(bucket)
-		if err != nil {
-			pass.down[bucket.ID] = true
-			failures = append(failures, bucket.Label()+"："+storageErrorText(err))
-			continue
-		}
-		err = p.uploadOne(bucket, objects, row, prepared)
+		err := p.uploadOne(bucket, row, failed)
 		if err == nil {
-			delete(pass.down, bucket.ID)
 			return nil
 		}
-		if errors.Is(err, errLocalBundleMissing) || errors.Is(err, errUploadSource) || errors.Is(err, errBundleDeleted) {
+		if errors.Is(err, errLocalBundleMissing) || errors.Is(err, errBundleDeleted) {
 			return err // no other bucket can help
 		}
-		pass.down[bucket.ID] = true
-		failures = append(failures, bucket.Label()+"："+storageErrorText(err))
+		failed[bucket.ID] = storageErrorText(err)
+		failures = append(failures, bucket.Label()+"："+failed[bucket.ID])
 	}
 	if len(failures) == 1 {
 		return errors.New(failures[0])
@@ -642,16 +627,18 @@ func (p *pipeline) chooseKey(ctx context.Context, cfg BucketConfig, objects obje
 
 var errLocalBundleMissing = errors.New("本地归档文件不存在")
 
-func (p *pipeline) uploadOne(cfg BucketConfig, objects objectStore, row *Bundle, prepared *preparedUpload) error {
-	if _, err := os.Stat(row.LocalPath); err != nil {
-		return fmt.Errorf("%w：%v", errLocalBundleMissing, err)
+func (p *pipeline) uploadOne(cfg BucketConfig, row *Bundle, failed map[int64]string) error {
+	prepared, err := p.prepareUpload(p.ctx, row, cfg.redact(p.defaultPrivacy()), p.store.BundleEntries)
+	if err != nil {
+		return err
 	}
-	progress := &uploadProgress{FileName: prepared.fileName, Total: row.SizeBytes, redacted: prepared.redact}
-	if prepared.entries != nil {
-		progress.Total = prepared.sizeHint // redaction may change the final size slightly
+	objects, err := p.bucketClient(cfg)
+	if err != nil {
+		return err
 	}
+	progress := prepared.progress(row.SizeBytes)
 	progress.setPhase("检查归档名称")
-	uploadCtx, finish := p.beginUpload(row, progress, cfg.Label())
+	uploadCtx, finish := p.beginUpload(p.ctx, row, progress, cfg.Label())
 	defer finish()
 	uploadCtx = p.withBucketProtocol(uploadCtx, cfg.ID, row.LastError)
 	defer p.rememberProtocol(uploadCtx, cfg.ID)
@@ -667,12 +654,8 @@ func (p *pipeline) uploadOne(cfg BucketConfig, objects objectStore, row *Bundle,
 	progress.setPhase("记录上传结果")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	var commitErr error
-	if cfg.StorageRole == "rustfs" {
-		commitErr = p.store.(*Store).commitUploaded(ctx, row.ID, cfg.ID, objects.Bucket(), key, layout, p.deliveryTargets(row, cfg), prepared.redact)
-	} else {
-		commitErr = p.store.MarkUploaded(ctx, row.ID, cfg.ID, objects.Bucket(), key, layout)
-	}
+	copies := deliveryTargets(p.enabledBuckets(), row, cfg, failed)
+	commitErr := p.store.commitUploaded(ctx, row.ID, cfg.ID, objects.Bucket(), key, layout, copies, prepared.redact)
 	if errors.Is(commitErr, errBundleDeleted) {
 		p.discardUploaded(objects, key)
 	}
@@ -682,6 +665,8 @@ func (p *pipeline) uploadOne(cfg BucketConfig, objects objectStore, row *Bundle,
 	progress.completed.Store(true)
 	if cfg.StorageRole == "rustfs" {
 		p.wakeRelay()
+	} else if len(copies) > 0 {
+		return nil // cleanupLocal releases the source after the last delivery.
 	}
 	if p.keepLocal.Load() == 0 {
 		if err := os.Remove(row.LocalPath); err == nil || os.IsNotExist(err) {

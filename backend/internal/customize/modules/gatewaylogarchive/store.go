@@ -91,7 +91,7 @@ type archiveStore interface {
 	ResetUploading(ctx context.Context, node string) error
 	ClaimUpload(ctx context.Context, node string, now time.Time) (*Bundle, error)
 	ObjectKeyTaken(ctx context.Context, bucket, key string, exceptID int64) (bool, error)
-	MarkUploaded(ctx context.Context, id, bucketID int64, bucket, key string, layout *uploadLayout) error
+	commitUploaded(ctx context.Context, id, bucketID int64, bucket, key string, layout *uploadLayout, copies []delivery, sourceRedacted bool) error
 	MarkUploadFailed(ctx context.Context, id int64, reason string, next time.Time) error
 	MarkLocalDeleted(ctx context.Context, id int64) error
 	LocalExpired(ctx context.Context, node string, before time.Time) ([]Bundle, error)
@@ -332,8 +332,18 @@ func (s *Store) OpenBundles(ctx context.Context, node string) ([]Bundle, error) 
 }
 
 func (s *Store) BundleEntries(ctx context.Context, bundleID int64) ([]zipEntry, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT entry_name, header_offset, crc32, compressed_size, uncompressed_size, ended_at, staged_remote, stage_key
-		FROM gateway_log_archive_entries WHERE bundle_id = $1 ORDER BY seq`, bundleID)
+	return s.readEntries(ctx, bundleID, `SELECT entry_name, header_offset, crc32, compressed_size, uncompressed_size, ended_at, staged_remote, stage_key
+		FROM gateway_log_archive_entries WHERE bundle_id = $1 ORDER BY seq`)
+}
+
+func (s *Store) localEntries(ctx context.Context, bundleID int64) ([]zipEntry, error) {
+	return s.readEntries(ctx, bundleID, `SELECT e.entry_name, l.header_offset, e.crc32, l.compressed_size, l.uncompressed_size, e.ended_at, e.staged_remote, e.stage_key
+		FROM gateway_log_archive_local_entries l JOIN gateway_log_archive_entries e USING (bundle_id, seq)
+		WHERE l.bundle_id = $1 ORDER BY l.seq`)
+}
+
+func (s *Store) readEntries(ctx context.Context, bundleID int64, query string) ([]zipEntry, error) {
+	rows, err := s.DB.QueryContext(ctx, query, bundleID)
 	if err != nil {
 		return nil, err
 	}
@@ -422,6 +432,7 @@ func (s *Store) commitUploaded(ctx context.Context, id, bucketID int64, bucket, 
 		WHERE id = $4 AND status <> 'uploaded' AND delete_requested_at IS NULL RETURNING model_key, size_bytes, entry_count`, bucket, bucketID, key, id, sourceRedacted).Scan(&modelKey, &size, &entries)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A repeated call is success; a delete requested mid-upload is not.
+		_ = tx.Rollback()
 		if s.deleteRequested(ctx, id) {
 			return errBundleDeleted
 		}
@@ -434,6 +445,13 @@ func (s *Store) commitUploaded(ctx context.Context, id, bucketID int64, bucket, 
 		if int64(len(layout.Entries)) != entries {
 			return errors.New("uploaded entry count does not match index")
 		}
+		if len(copies) > 0 && copies[0].LocalSize != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gateway_log_archive_local_entries
+				(bundle_id, seq, header_offset, compressed_size, uncompressed_size)
+				SELECT bundle_id, seq, header_offset, compressed_size, uncompressed_size FROM gateway_log_archive_entries WHERE bundle_id = $1`, id); err != nil {
+				return err
+			}
+		}
 		if err := updateUploadEntries(ctx, tx, id, layout.Entries); err != nil {
 			return err
 		}
@@ -443,7 +461,17 @@ func (s *Store) commitUploaded(ctx context.Context, id, bucketID int64, bucket, 
 		size = layout.Size
 	}
 	for _, copy := range copies {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gateway_log_archive_deliveries (bundle_id,bucket_id,object_key,source_bucket_id) VALUES ($1,$2,$3,$4)`, id, copy.BucketID, copy.Key, bucketID); err != nil {
+		var retryAt *time.Time
+		status := "pending"
+		if copy.Attempts > 0 {
+			status = "failed"
+			next := time.Now().UTC().Add(backoff(copy.Attempts))
+			retryAt = &next
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO gateway_log_archive_deliveries
+			(bundle_id,bucket_id,object_key,source_bucket_id,local_size_bytes,local_file_name,status,attempts,last_error,next_attempt_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, copy.BucketID, copy.Key, bucketID, copy.LocalSize, copy.LocalFileName,
+			status, copy.Attempts, limit(copy.LastError, 2000), retryAt); err != nil {
 			return err
 		}
 	}
@@ -509,7 +537,7 @@ func updateUploadEntries(ctx context.Context, tx *sql.Tx, bundleID int64, entrie
 
 func (s *Store) MarkUploadFailed(ctx context.Context, id int64, reason string, next time.Time) error {
 	return s.exec(ctx, `UPDATE gateway_log_archive_bundles SET status = 'failed', last_error = $1, next_attempt_at = $2,
-		updated_at = CURRENT_TIMESTAMP WHERE id = $3`, limit(reason, 2000), next.UTC(), id)
+		updated_at = CURRENT_TIMESTAMP WHERE id = $3 AND status <> 'uploaded'`, limit(reason, 2000), next.UTC(), id)
 }
 
 func (s *Store) MarkLocalDeleted(ctx context.Context, id int64) error {
@@ -518,7 +546,9 @@ func (s *Store) MarkLocalDeleted(ctx context.Context, id int64) error {
 
 func (s *Store) LocalExpired(ctx context.Context, node string, before time.Time) ([]Bundle, error) {
 	return s.bundles(ctx, `SELECT `+bundleColumns+` FROM gateway_log_archive_bundles
-		WHERE node_id = $1 AND status = 'uploaded' AND local_deleted = false AND (uploaded_at < $2 OR
+		WHERE node_id = $1 AND status = 'uploaded' AND local_deleted = false
+		AND NOT EXISTS (SELECT 1 FROM gateway_log_archive_deliveries d WHERE d.bundle_id = gateway_log_archive_bundles.id AND d.local_size_bytes IS NOT NULL AND d.status <> 'uploaded')
+		AND (uploaded_at < $2 OR
 		(stage_bucket_id IS NOT NULL AND EXISTS (SELECT 1 FROM gateway_log_archive_entries e WHERE e.bundle_id=gateway_log_archive_bundles.id AND e.staged_remote AND NOT e.stage_cleaned))) ORDER BY id LIMIT 100`, node, before.UTC())
 }
 

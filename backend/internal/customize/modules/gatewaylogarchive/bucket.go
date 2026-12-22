@@ -11,8 +11,7 @@ import (
 	"time"
 )
 
-// BucketConfig is one storage destination. Uploads use the enabled bucket with
-// the lowest Priority (then lowest ID) and fall over to the next on failure.
+// BucketConfig is one storage destination. Priority and ID order the targets.
 type BucketConfig struct {
 	ID             int64     `json:"id"`
 	Name           string    `json:"name"`

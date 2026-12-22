@@ -21,7 +21,6 @@ const deleting = ref<ArchiveBucket | null>(null)
 const busyId = ref(0)
 const tests = ref<Record<number, TestResult & { error?: string }>>({})
 
-const primaryId = computed(() => (list.value.items.find(b => b.enabled && b.storage_role === 'rustfs') || list.value.items.find(b => b.enabled))?.id ?? 0)
 const deleteMessage = computed(() => {
   const b = deleting.value
   if (!b) return ''
@@ -119,7 +118,7 @@ defineExpose({ reload: load })
       <div class="min-w-0 max-w-3xl">
         <h2 class="gla-title">存储桶</h2>
         <p class="gla-desc">
-          未配置 RustFS 主归档时，按优先级上传到第一个可用桶。启用主归档后，文件留在 RustFS 并分别转存到所有启用的目标桶；每个桶按自己的设置处理个人信息。
+          每份新归档都会上传到所有启用的目标桶。优先级决定上传顺序，各桶分别脱敏、独立重试。启用 RustFS 后会先写入主归档，再转存到各目标桶。
         </p>
       </div>
       <div class="flex shrink-0 gap-2">
@@ -165,7 +164,7 @@ defineExpose({ reload: load })
           <tr v-for="b in list.items" :key="b.id" :class="{ 'opacity-60': !b.enabled }">
             <td class="whitespace-nowrap">
               <span class="font-mono text-sm font-medium text-gray-800 dark:text-gray-100">{{ b.priority }}</span>
-              <span v-if="b.id === primaryId" class="badge badge-primary ml-2 whitespace-nowrap">当前</span>
+              <span v-if="b.enabled" class="badge badge-primary ml-2 whitespace-nowrap">{{ b.storage_role === 'rustfs' ? '主归档' : '接收中' }}</span>
             </td>
             <td class="min-w-[200px]">
               <p class="font-semibold text-gray-900 dark:text-white">{{ b.name || b.bucket }}</p>
