@@ -1832,6 +1832,13 @@ func (s *OpenAIGatewayService) openAIAccountMatchesSchedulingGroup(account *Acco
 	return account.matchesSchedulingGroup(groupID)
 }
 
+// WSAccountStillEligible checks the binding before another turn is written to
+// an already connected upstream. The initial turn went through the scheduler.
+func (s *OpenAIGatewayService) WSAccountStillEligible(ctx context.Context, groupID *int64, accountID int64) bool {
+	account, err := s.getSchedulableAccount(ctx, accountID)
+	return err == nil && account != nil && account.IsSchedulable() && s.openAIAccountMatchesSchedulingGroup(account, groupID)
+}
+
 func (s *OpenAIGatewayService) getSchedulableAccount(ctx context.Context, accountID int64) (*Account, error) {
 	var (
 		account *Account

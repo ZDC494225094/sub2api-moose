@@ -335,6 +335,7 @@ type APIKeyService struct {
 	authNegativeCacheL1       *ristretto.Cache
 	authCfg                   apiKeyAuthCacheConfig
 	authGroup                 singleflight.Group
+	authLocalRevision         atomic.Uint64
 	authLookupSlots           chan struct{}
 	authLookupTotal           atomic.Uint64
 	authLookupRejected        atomic.Uint64
@@ -791,7 +792,10 @@ func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, erro
 	}
 	cacheKey := s.authCacheKey(key)
 
-	if entry, ok := s.getAuthCacheEntry(ctx, cacheKey); ok {
+	// Use the same generation for L1, Redis and singleflight. A new request
+	// must never join an old lookup that is still reading the previous group.
+	revision, cacheable := s.authRevision(ctx, cacheKey)
+	if entry, ok := s.getAuthCacheEntry(ctx, cacheKey, revision, cacheable); ok {
 		if apiKey, used, err := s.applyAuthCacheEntry(key, entry); used {
 			if err != nil {
 				return nil, fmt.Errorf("get api key: %w", err)
@@ -801,33 +805,28 @@ func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, erro
 		}
 	}
 
+	var entry *APIKeyAuthCacheEntry
 	if s.authCfg.singleflight {
-		value, err, _ := s.authGroup.Do(cacheKey, func() (any, error) {
-			return s.loadAuthCacheEntry(ctx, key, cacheKey)
+		value, err, _ := s.authGroup.Do(cacheKey+":"+revision, func() (any, error) {
+			return s.loadAuthCacheEntry(ctx, key, cacheKey, revision, cacheable)
 		})
 		if err != nil {
 			return nil, err
 		}
-		entry, _ := value.(*APIKeyAuthCacheEntry)
-		if apiKey, used, err := s.applyAuthCacheEntry(key, entry); used {
-			if err != nil {
-				return nil, fmt.Errorf("get api key: %w", err)
-			}
-			s.compileAPIKeyIPRules(apiKey)
-			return apiKey, nil
-		}
+		entry, _ = value.(*APIKeyAuthCacheEntry)
 	} else {
-		entry, err := s.loadAuthCacheEntry(ctx, key, cacheKey)
+		var err error
+		entry, err = s.loadAuthCacheEntry(ctx, key, cacheKey, revision, cacheable)
 		if err != nil {
 			return nil, err
 		}
-		if apiKey, used, err := s.applyAuthCacheEntry(key, entry); used {
-			if err != nil {
-				return nil, fmt.Errorf("get api key: %w", err)
-			}
-			s.compileAPIKeyIPRules(apiKey)
-			return apiKey, nil
+	}
+	if apiKey, used, err := s.applyAuthCacheEntry(key, entry); used {
+		if err != nil {
+			return nil, fmt.Errorf("get api key: %w", err)
 		}
+		s.compileAPIKeyIPRules(apiKey)
+		return apiKey, nil
 	}
 
 	apiKey, err := s.lookupAPIKeyForAuth(ctx, key)

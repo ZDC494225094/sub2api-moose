@@ -90,7 +90,7 @@ func (s *APIKeyService) applyAPIKeyBindingUpdate(ctx context.Context, userID int
 	if err != nil {
 		return fmt.Errorf("get user: %w", err)
 	}
-	platform, err := s.validateBindableGroupIDs(ctx, user, plan.Platform, plan.GroupIDs)
+	platform, primary, err := s.validateBinding(ctx, user, plan.Platform, plan.GroupIDs)
 	if err != nil {
 		return err
 	}
@@ -98,31 +98,41 @@ func (s *APIKeyService) applyAPIKeyBindingUpdate(ctx context.Context, userID int
 	fields.Platform = true
 	if plan.WriteGroups {
 		key.GroupID = plan.Primary
+		key.Group = primary
 		fields.GroupID, fields.GroupIDs = true, true
 	}
 	return nil
 }
 
 func (s *APIKeyService) validateBindableGroupIDs(ctx context.Context, user *User, requestedPlatform string, groupIDs []int64) (string, error) {
+	platform, _, err := s.validateBinding(ctx, user, requestedPlatform, groupIDs)
+	return platform, err
+}
+
+func (s *APIKeyService) validateBinding(ctx context.Context, user *User, requestedPlatform string, groupIDs []int64) (string, *Group, error) {
 	platform := NormalizeAPIKeyPlatform(requestedPlatform)
 	if strings.TrimSpace(requestedPlatform) != "" && platform == "" {
-		return "", ErrInvalidAPIKeyPlatform
+		return "", nil, ErrInvalidAPIKeyPlatform
 	}
+	var primary *Group
 	for _, groupID := range NormalizeAPIKeyGroupIDs(nil, groupIDs) {
 		group, err := s.groupRepo.GetByID(ctx, groupID)
 		if err != nil {
-			return "", fmt.Errorf("get group: %w", err)
+			return "", nil, fmt.Errorf("get group: %w", err)
 		}
 		if !s.canUserBindGroup(ctx, user, group) {
-			return "", ErrGroupNotAllowed
+			return "", nil, ErrGroupNotAllowed
+		}
+		if primary == nil {
+			primary = group
 		}
 		groupPlatform := DefaultAPIKeyPlatform(group.Platform)
 		if platform == "" {
 			platform = groupPlatform
 		}
 		if groupPlatform != platform {
-			return "", ErrAPIKeyGroupPlatformMismatch
+			return "", nil, ErrAPIKeyGroupPlatformMismatch
 		}
 	}
-	return DefaultAPIKeyPlatform(platform), nil
+	return DefaultAPIKeyPlatform(platform), primary, nil
 }

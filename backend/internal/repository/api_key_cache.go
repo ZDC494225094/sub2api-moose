@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -32,6 +33,26 @@ func apiKeyCreateCountKey(userID int64) string {
 
 func apiKeyAuthCacheKey(key string) string {
 	return fmt.Sprintf("%s%s", apiKeyAuthCachePrefix, key)
+}
+
+func apiKeyAuthRevisionKey(key string) string {
+	return apiKeyAuthCachePrefix + "rev:" + key
+}
+
+// Invalidation and publication must be ordered across gateway instances. A
+// lookup started before a binding change cannot refill the new generation.
+var publishAuthSnapshot = redis.NewScript(`
+if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+return 1
+`)
+
+func (c *apiKeyCache) AuthCacheRevision(ctx context.Context, key string) (string, error) {
+	revision, err := c.rdb.Get(ctx, apiKeyAuthRevisionKey(key)).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", nil
+	}
+	return revision, err
 }
 
 type apiKeyCache struct {
@@ -102,11 +123,16 @@ func (c *apiKeyCache) SetAuthCache(ctx context.Context, key string, entry *servi
 	if err != nil {
 		return err
 	}
-	return c.rdb.Set(ctx, apiKeyAuthCacheKey(key), payload, ttl).Err()
+	return publishAuthSnapshot.Run(ctx, c.rdb, []string{apiKeyAuthRevisionKey(key), apiKeyAuthCacheKey(key)},
+		entry.Revision, payload, max(1, ttl.Milliseconds())).Err()
 }
 
 func (c *apiKeyCache) DeleteAuthCache(ctx context.Context, key string) error {
-	return c.rdb.Del(ctx, apiKeyAuthCacheKey(key)).Err()
+	pipe := c.rdb.TxPipeline()
+	pipe.Set(ctx, apiKeyAuthRevisionKey(key), uuid.NewString(), 24*time.Hour)
+	pipe.Del(ctx, apiKeyAuthCacheKey(key))
+	_, err := pipe.Exec(ctx)
+	return err
 }
 
 // PublishAuthCacheInvalidation publishes a cache invalidation message to all instances
