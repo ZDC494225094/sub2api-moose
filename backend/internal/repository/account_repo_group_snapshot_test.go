@@ -52,19 +52,3 @@ func TestReplaceGroupAccountsPublishesChangedMembershipAtomically(t *testing.T) 
 		})
 	}
 }
-
-func TestBindGroupsClearingLastGroupPublishesFormerMembership(t *testing.T) {
-	db, mock := newSQLMock(t)
-	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
-	repo := newAccountRepositoryWithSQL(client, db, nil)
-	mock.ExpectQuery(`SELECT .* FROM "account_groups"`).WithArgs(42).
-		WillReturnRows(sqlmock.NewRows([]string{"account_id", "group_id"}).AddRow(42, 81))
-	mock.ExpectBegin()
-	mock.ExpectExec(`DELETE FROM "account_groups"`).WithArgs(42).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO scheduler_outbox").
-		WithArgs(service.SchedulerOutboxEventAccountGroupsChanged, 42, nil, []byte(`{"group_ids":[81]}`)).
-		WillReturnResult(sqlmock.NewResult(1, 1))
-	mock.ExpectCommit()
-	require.NoError(t, repo.BindGroups(context.Background(), 42, nil))
-	require.NoError(t, mock.ExpectationsWereMet())
-}

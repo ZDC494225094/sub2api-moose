@@ -93,6 +93,11 @@ func TestHTTPUpstreamNonStreamingDisconnectBillsUsage(t *testing.T) {
 			t.Run(route+"/"+phase, func(t *testing.T) {
 				ctx, disconnect := context.WithCancel(t.Context())
 				defer disconnect()
+				if strings.HasPrefix(route, "claude") || route == "openai_native_anthropic" {
+					var drain *service.NonStreamDisconnectDrain
+					ctx, drain = service.WithNonStreamDisconnectDrain(ctx, 5*time.Second)
+					defer drain.Stop()
+				}
 				accepted := make(chan struct{})
 				release := make(chan struct{})
 				var releaseOnce sync.Once

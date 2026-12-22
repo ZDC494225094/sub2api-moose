@@ -3,6 +3,7 @@ package service
 import (
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/customize/modules/subscriptionextensions"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
@@ -113,6 +114,14 @@ func (s *UserSubscription) NeedsMonthlyResetAt(now time.Time) bool {
 	return !now.Before(s.MonthlyWindowStart.Add(30 * 24 * time.Hour))
 }
 
+func (s *UserSubscription) preserveExpiredUsageAt(now time.Time) bool {
+	if !s.IsExpiredAt(now) {
+		return false
+	}
+	policy, _ := subscriptionextensions.Resolve(s.CustomSubscriptionPolicy)
+	return policy == subscriptionextensions.Independent
+}
+
 func (s *UserSubscription) canAutomaticallyResetDailyAt(now time.Time) bool {
 	_, ok := s.automaticDailyWindowStartAt(now)
 	return ok
@@ -126,7 +135,7 @@ func (s *UserSubscription) automaticDailyWindowStartAt(now time.Time) (time.Time
 	if s.DailyWindowStart == nil {
 		return time.Time{}, false
 	}
-	if s.IsExpiredAt(now) {
+	if s.preserveExpiredUsageAt(now) {
 		return time.Time{}, false
 	}
 	if s.HasOneTimeDailyQuota() {

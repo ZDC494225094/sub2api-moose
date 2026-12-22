@@ -571,35 +571,6 @@ func TestAPIKeyService_GetByKey_UsesL1Cache(t *testing.T) {
 	require.Equal(t, int32(1), atomic.LoadInt32(&calls))
 }
 
-func TestAPIKeyGroupSwitchRejectsLateAuthFill(t *testing.T) {
-	started, finish := make(chan struct{}), make(chan struct{})
-	var calls atomic.Int32
-	repo := &authRepoStub{getByKeyForAuth: func(context.Context, string) (*APIKey, error) {
-		groupID := int64(calls.Add(1))
-		if groupID == 1 {
-			close(started)
-			<-finish
-		}
-		return &APIKey{ID: 7, User: &User{ID: 8}, GroupID: &groupID, Group: &Group{ID: groupID}}, nil
-	}}
-	cfg := &config.Config{APIKeyAuth: config.APIKeyAuthCacheConfig{L1Size: 100, L1TTLSeconds: 60, Singleflight: true}}
-	svc := NewAPIKeyService(repo, nil, nil, nil, nil, nil, cfg)
-	defer svc.authCacheL1.Close()
-	done := make(chan error, 1)
-	go func() {
-		_, err := svc.GetByKey(t.Context(), "switch")
-		done <- err
-	}()
-	<-started
-	svc.InvalidateAuthCacheByKey(t.Context(), "switch")
-	close(finish)
-	require.NoError(t, <-done)
-	svc.authCacheL1.Wait()
-	key, err := svc.GetByKey(t.Context(), "switch")
-	require.NoError(t, err)
-	require.Equal(t, int64(2), *key.GroupID)
-}
-
 func TestAPIKeyService_InvalidateAuthCacheByUserID(t *testing.T) {
 	cache := &authCacheStub{}
 	repo := &authRepoStub{

@@ -534,6 +534,7 @@ const RING_GRADIENTS = [
   { from: '#F59E0B', to: '#FCD34D' },
 ]
 
+let unmounted = false
 const ringAnimated = ref(false)
 const displayPcts = ref<number[]>([])
 
@@ -557,7 +558,6 @@ function getRingOffset(ring: RingItem): number {
 let ringFrame: number | undefined
 let ringDelay: ReturnType<typeof setTimeout> | undefined
 let ringRevision = 0
-let disposed = false
 
 function cancelRingAnimation() {
   ringRevision++
@@ -569,9 +569,9 @@ function cancelRingAnimation() {
 
 function triggerRingAnimation(items: RingItem[]) {
   cancelRingAnimation()
-  if (disposed) return
+  if (unmounted) return
   const revision = ringRevision
-  const isCurrent = () => !disposed && revision === ringRevision
+  const isCurrent = () => !unmounted && revision === ringRevision
   ringAnimated.value = false
   displayPcts.value = items.map(() => 0)
 
@@ -917,7 +917,7 @@ async function queryKey() {
 
     // Trigger ring animations after DOM update
     nextTick(() => {
-      triggerRingAnimation(ringItems.value)
+      if (!unmounted) triggerRingAnimation(ringItems.value)
     })
 
     appStore.showSuccess(t('keyUsage.querySuccess'))
@@ -952,7 +952,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  disposed = true
+  unmounted = true
   cancelRingAnimation()
   if (resetTimer) clearInterval(resetTimer)
 })

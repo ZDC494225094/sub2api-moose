@@ -1259,7 +1259,15 @@
     },
     {
       "file": "frontend/src/App.vue",
-      "marker": "await appStore.fetchPublicSettings(true)"
+      "marker": "await (initialSettings?.request ?? appStore.fetchPublicSettings(true))"
+    },
+    {
+      "file": "frontend/src/main.ts",
+      "marker": "const request = appStore.fetchPublicSettings(true, includeDocuments)"
+    },
+    {
+      "file": "frontend/src/main.ts",
+      "marker": "app.provide(initialSettingsKey, { path, request, consumed: false })"
     },
     {
       "file": "frontend/src/views/admin/SettingsView.vue",

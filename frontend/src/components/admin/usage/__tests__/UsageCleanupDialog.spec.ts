@@ -1,33 +1,84 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import type { AdminUsageQueryParams } from '@/api/admin/usage'
 import UsageCleanupDialog from '../UsageCleanupDialog.vue'
+import UsageFilters from '../UsageFilters.vue'
 import Pagination from '@/components/common/Pagination.vue'
-import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 
-const { listCleanupTasks, createCleanupTask, showError, showSuccess } = vi.hoisted(() => ({
+const { listCleanupTasks, createCleanupTask, showError } = vi.hoisted(() => ({
   listCleanupTasks: vi.fn(),
   createCleanupTask: vi.fn(),
-  showError: vi.fn(),
-  showSuccess: vi.fn()
+  showError: vi.fn()
 }))
-vi.mock('@/components/admin/usage/UsageFilters.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/api/admin', () => ({ adminAPI: { groups: { list: async () => ({ items: [] }) } } }))
 vi.mock('@/api/admin/usage', () => ({ adminUsageAPI: { listCleanupTasks, createCleanupTask } }))
-vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError, showSuccess }) }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError, showSuccess: vi.fn() }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.clearAllMocks(); vi.spyOn(console, 'error').mockImplementation(() => {}) })
 afterEach(() => { vi.restoreAllMocks() })
 const page = (number: number) => ({ items: [{ id: number, status: 'succeeded', deleted_rows: number, filters: {} }], total: 15, page: number, page_size: 5 })
-async function openDialog() {
-  listCleanupTasks.mockResolvedValueOnce(page(1))
+async function openDialog(filters: AdminUsageQueryParams = {}) {
+  listCleanupTasks.mockResolvedValue(page(1))
   const wrapper = mount(UsageCleanupDialog, {
-    props: { show: false, filters: {}, startDate: '2026-09-01', endDate: '2026-09-02' },
-    global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' }, UsageFilters: true, ConfirmDialog: true, Pagination: true } },
+    props: { show: false, filters, startDate: '2026-09-01', endDate: '2026-09-02' },
+    global: {
+      stubs: {
+        BaseDialog: { props: ['show'], template: '<div v-if="show"><slot/><slot name="footer"/></div>' },
+        Pagination: true
+      }
+    },
   })
   await wrapper.setProps({ show: true })
   await flushPromises()
   return wrapper
 }
+
+describe('cleanup filters', () => {
+  const listOnly = { native_compaction_v2: true, billing_mode: 'image', upstream_model_mismatch: false }
+
+  it('keeps list-only filters available on the usage list', () => {
+    const wrapper = mount(UsageFilters, {
+      props: { modelValue: { ...listOnly }, startDate: '2026-09-01', endDate: '2026-09-02', exporting: false }
+    })
+    const choices = wrapper.findAll('button[aria-haspopup]').map(button => button.text())
+    expect(choices).toEqual(expect.arrayContaining([
+      'usage.compactionOnly', 'admin.usage.billingModeImage', 'admin.usage.upstreamModelMatchedOnly'
+    ]))
+  })
+
+  it('shows only filters that can constrain cleanup', async () => {
+    const wrapper = await openDialog({ ...listOnly, request_type: 'sync', billing_type: 0 })
+    expect(new Set(wrapper.findAll('label').map(label => label.text()))).toEqual(new Set([
+      'admin.usage.userFilter', 'usage.apiKeyFilter', 'usage.model', 'admin.usage.account',
+      'usage.type', 'admin.usage.billingType', 'admin.usage.group'
+    ]))
+    const choices = wrapper.findAll('button[aria-haspopup]').map(button => button.text())
+    expect(choices).toHaveLength(4)
+    expect(choices).toContain('usage.sync')
+    expect(choices).toContain('admin.usage.billingTypeBalance')
+  })
+
+  it.each([
+    { input: { request_type: 'sync' as const }, expected: { request_type: 'sync', stream: false } },
+    { input: { stream: true }, expected: { stream: true } }
+  ])('submits only supported conditions with $input', async ({ input, expected }) => {
+    const supported = { user_id: 1, api_key_id: 2, account_id: 3, group_id: 4, model: 'example', billing_type: 0 }
+    const wrapper = await openDialog({ ...supported, ...listOnly, ...input })
+    await wrapper.get('button.btn-danger').trigger('click')
+    const confirm = wrapper.findAll('button').find(button => button.text() === 'admin.usage.cleanup.confirmSubmit')
+    await confirm!.trigger('click')
+    await flushPromises()
+    expect(createCleanupTask).toHaveBeenCalledTimes(1)
+    expect(createCleanupTask.mock.calls[0][0]).toStrictEqual({
+      ...supported,
+      ...expected,
+      start_date: '2026-09-01',
+      end_date: '2026-09-02',
+      timezone: expect.any(String)
+    })
+  })
+})
 
 describe('cleanup task pagination', () => {
   it.each(['success', 'failure'])('ignores an older page request that completes with %s', async (outcome) => {
@@ -62,72 +113,5 @@ describe('cleanup task pagination', () => {
     await flushPromises()
     expect(wrapper.findComponent(Pagination).props('page')).toBe(1)
     expect(wrapper.text()).toContain('#1')
-  })
-})
-
-describe('cleanup date modes', () => {
-  const confirm = async (wrapper: Awaited<ReturnType<typeof openDialog>>) => {
-    const submit = wrapper.findAll('button').find(b => b.text() === 'admin.usage.cleanup.submit')!
-    await submit.trigger('click')
-    await flushPromises()
-    const dialog = wrapper.findAllComponents(ConfirmDialog)[0]
-    if (dialog.props('show')) {
-      dialog.vm.$emit('confirm')
-      await flushPromises()
-    }
-  }
-
-  it('submits the edited date range', async () => {
-    createCleanupTask.mockResolvedValueOnce({})
-    listCleanupTasks.mockResolvedValue(page(1))
-    const wrapper = await openDialog()
-    expect((wrapper.find('[data-test="cleanup-start-date"]').element as HTMLInputElement).value).toBe('2026-09-01')
-    await wrapper.find('[data-test="cleanup-start-date"]').setValue('2026-08-20')
-    await confirm(wrapper)
-    expect(createCleanupTask).toHaveBeenCalledWith(expect.objectContaining({
-      mode: 'range', start_date: '2026-08-20', end_date: '2026-09-02'
-    }))
-    expect(createCleanupTask.mock.calls[0][0]).not.toHaveProperty('before_date')
-  })
-
-  it('rejects an end date before the start date without submitting', async () => {
-    const wrapper = await openDialog()
-    await wrapper.find('[data-test="cleanup-end-date"]').setValue('2026-08-01')
-    await confirm(wrapper)
-    expect(showError).toHaveBeenCalledWith('admin.usage.cleanup.invalidRange')
-    expect(createCleanupTask).not.toHaveBeenCalled()
-  })
-
-  it('submits a before-date cleanup and requires a date first', async () => {
-    createCleanupTask.mockResolvedValueOnce({})
-    listCleanupTasks.mockResolvedValue(page(1))
-    const wrapper = await openDialog()
-    await wrapper.find('[data-test="cleanup-mode-before"]').trigger('click')
-    expect(wrapper.find('[data-test="cleanup-start-date"]').exists()).toBe(false)
-
-    await confirm(wrapper)
-    expect(showError).toHaveBeenCalledWith('admin.usage.cleanup.missingBeforeDate')
-    expect(createCleanupTask).not.toHaveBeenCalled()
-
-    await wrapper.find('[data-test="cleanup-before-date"]').setValue('2026-06-01')
-    await confirm(wrapper)
-    expect(createCleanupTask).toHaveBeenCalledTimes(1)
-    const payload = createCleanupTask.mock.calls[0][0]
-    expect(payload).toMatchObject({ mode: 'before', before_date: '2026-06-01' })
-    expect(payload).not.toHaveProperty('start_date')
-    expect(payload).not.toHaveProperty('end_date')
-  })
-
-  it('resets to range mode when reopened', async () => {
-    const wrapper = await openDialog()
-    await wrapper.find('[data-test="cleanup-mode-before"]').trigger('click')
-    await wrapper.find('[data-test="cleanup-before-date"]').setValue('2026-06-01')
-    await wrapper.setProps({ show: false })
-    listCleanupTasks.mockResolvedValueOnce(page(1))
-    await wrapper.setProps({ show: true })
-    await flushPromises()
-    expect(wrapper.find('[data-test="cleanup-start-date"]').exists()).toBe(true)
-    await wrapper.find('[data-test="cleanup-mode-before"]').trigger('click')
-    expect((wrapper.find('[data-test="cleanup-before-date"]').element as HTMLInputElement).value).toBe('')
   })
 })

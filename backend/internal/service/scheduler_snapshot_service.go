@@ -567,13 +567,6 @@ func (s *SchedulerSnapshotService) handleOutboxEvent(ctx context.Context, event 
 	case SchedulerOutboxEventAccountBulkChanged:
 		return s.handleBulkAccountEvent(ctx, event.Payload, seen)
 	case SchedulerOutboxEventAccountGroupsChanged:
-		// Older group replacements only recorded group_ids. Rebuild those
-		// buckets even when the event has no individual account ID.
-		if event.AccountID == nil {
-			if ids := parseInt64Slice(event.Payload["group_ids"]); len(ids) > 0 {
-				return s.rebuildByGroupIDs(ctx, ids, "group_membership_change", seen)
-			}
-		}
 		return s.handleAccountEvent(ctx, event.AccountID, event.Payload, seen)
 	case SchedulerOutboxEventAccountChanged:
 		return s.handleAccountEvent(ctx, event.AccountID, event.Payload, seen)

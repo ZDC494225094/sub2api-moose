@@ -1556,17 +1556,33 @@ const showColumnDropdown = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
 const pendingCcsPlatform = computed(() => pendingCcsRow.value ? getKeyPlatform(pendingCcsRow.value) : null)
 const selectingCodexTransport = computed(() => pendingCcsPlatform.value === 'openai')
-const ccsClientOptions = computed(() => selectingCodexTransport.value
-  ? [
+const ccsClientOptions = computed(() => {
+  if (selectingCodexTransport.value) {
+    return [
       { clientType: 'codex-http', icon: 'terminal', label: 'codexHttp' },
       { clientType: 'codex-websocket', icon: 'terminal', label: 'codexWebSocket' }
     ] as const
-  : [
+  }
+  if (pendingCcsPlatform.value === 'composite') {
+    // Composite Responses WebSocket only reaches OpenAI/Grok targets, so Codex
+    // is imported over HTTP (same as the composite Codex config in UseKeyModal).
+    return [
       { clientType: 'claude', icon: 'terminal', label: 'claudeCode' },
-      pendingCcsPlatform.value === 'anthropic'
-        ? { clientType: 'claude-desktop', icon: 'cpu', label: 'claudeDesktop' } as const
-        : { clientType: 'gemini', icon: 'sparkles', label: 'geminiCli' } as const
-    ] as const)
+      { clientType: 'codex-http', icon: 'terminal', label: 'codexHttp' },
+      { clientType: 'gemini', icon: 'sparkles', label: 'geminiCli' }
+    ] as const
+  }
+  if (pendingCcsPlatform.value === 'anthropic') {
+    return [
+      { clientType: 'claude', icon: 'terminal', label: 'claudeCode' },
+      { clientType: 'claude-desktop', icon: 'cpu', label: 'claudeDesktop' }
+    ] as const
+  }
+  return [
+    { clientType: 'claude', icon: 'terminal', label: 'claudeCode' },
+    { clientType: 'gemini', icon: 'sparkles', label: 'geminiCli' }
+  ] as const
+})
 const selectedKey = ref<ApiKey | null>(null)
 const copiedKeyId = ref<number | null>(null)
 const groupSelectorKeyId = ref<number | null>(null)
@@ -2400,7 +2416,7 @@ const resetRateLimitUsage = async () => {
 const importToCcswitch = (row: ApiKey) => {
   const platform = getKeyPlatform(row)
 
-  if (platform === 'antigravity' || platform === 'anthropic' || platform === 'openai') {
+  if (platform === 'antigravity' || platform === 'anthropic' || platform === 'openai' || platform === 'composite') {
     pendingCcsRow.value = row
     return
   }

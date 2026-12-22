@@ -50,13 +50,13 @@ func (u *plain502FailoverUpstream) Do(req *http.Request, _ string, accountID int
 	}, nil
 }
 
-func TestResponsesPlainThenForbidden502PrefersUntriedRelay(t *testing.T) {
+func TestResponsesPlainThenForbidden502UsesAccountOrder(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	accounts := solToolsTestAccounts(true, true, true, true)
 	accounts[1].Credentials["base_url"] = "https://denied.example"
 	accounts[2].Credentials["base_url"] = "https://denied.example/v1"
 	accounts[3].Credentials["base_url"] = "https://healthy.example"
-	upstream := &plain502FailoverUpstream{forbiddenID: 2, healthyID: 4}
+	upstream := &plain502FailoverUpstream{forbiddenID: 2, healthyID: 3}
 	h, _ := newSolToolsFailoverHandler(t, accounts, upstream)
 	h.maxAccountSwitches = 2
 	c, rec := newAstraProFailoverContext(t, `{"model":"public-alias","input":"hello","reasoning":{"effort":"high"}}`)
@@ -65,7 +65,7 @@ func TestResponsesPlainThenForbidden502PrefersUntriedRelay(t *testing.T) {
 
 	h.Responses(c)
 
-	require.Equal(t, []int64{1, 2, 4}, upstream.attempts)
+	require.Equal(t, []int64{1, 2, 3}, upstream.attempts)
 	require.Equal(t, []string{"medium", "medium", "medium"}, upstream.efforts)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, "ok", gjson.GetBytes(rec.Body.Bytes(), "output.0.content.0.text").String())
@@ -134,7 +134,7 @@ func newPlain502FailoverHandler(t *testing.T, healthyID int64) (*OpenAIGatewayHa
 	accounts[2].Credentials["base_url"] = "https://alternate.example"
 	upstream := &plain502FailoverUpstream{healthyID: healthyID}
 	h, _ := newSolToolsFailoverHandler(t, accounts[:healthyID], upstream)
-	h.maxAccountSwitches = 1
+	h.maxAccountSwitches = int(healthyID) - 1
 	return h, upstream
 }
 
@@ -144,7 +144,7 @@ func TestResponsesPlain502Failover(t *testing.T) {
 		name      string
 		healthyID int64
 	}{
-		{"prefer another host within one switch", 3},
+		{"try accounts in order across hosts", 3},
 		{"retry another account on the only host", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,11 +153,23 @@ func TestResponsesPlain502Failover(t *testing.T) {
 
 			h.Responses(c)
 
-			require.Equal(t, []int64{1, tc.healthyID}, upstream.attempts)
+			require.Equal(t, []int64{1, 2, 3}[:tc.healthyID], upstream.attempts)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			require.Equal(t, "ok", gjson.GetBytes(rec.Body.Bytes(), "output.0.content.0.text").String())
 		})
 	}
+}
+
+func TestResponsesPlain502HonorsSwitchLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, upstream := newPlain502FailoverHandler(t, 3)
+	handler.maxAccountSwitches = 1
+	ctx, rec := newAstraProFailoverContext(t, `{"model":"public-alias","input":"hello","stream":false}`)
+
+	handler.Responses(ctx)
+
+	require.Equal(t, []int64{1, 2}, upstream.attempts)
+	require.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
 }
 
 func TestOpenAICompatPlain502Failover(t *testing.T) {
@@ -179,7 +191,7 @@ func TestOpenAICompatPlain502Failover(t *testing.T) {
 
 			tc.serve(h, c)
 
-			require.Equal(t, []int64{1, 3}, upstream.attempts)
+			require.Equal(t, []int64{1, 2, 3}, upstream.attempts)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			require.Equal(t, "ok", gjson.GetBytes(rec.Body.Bytes(), tc.textPath).String())
 		})

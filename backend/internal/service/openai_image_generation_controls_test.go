@@ -110,16 +110,9 @@ func TestOpenAITextModelImagePermissionDiagnostic(t *testing.T) {
 			var failover *UpstreamFailoverError
 			require.ErrorAs(t, err, &failover)
 			require.Equal(t, http.StatusForbidden, failover.StatusCode)
-			require.False(t, failover.RetryableOnSameAccount)
+			require.True(t, failover.RetryableOnSameAccount)
 			events := request.MustGet(OpsUpstreamErrorsKey).([]*OpsUpstreamErrorEvent)
-			if test.injected {
-				require.Len(t, events, 2)
-				require.Equal(t, "retry", events[0].Kind)
-				require.False(t, events[1].ImageCheck.BridgeInjected)
-				require.False(t, events[1].ImageCheck.Outbound.Hosted)
-			} else {
-				require.Len(t, events, 1)
-			}
+			require.Len(t, events, 1)
 			require.Len(t, upstream.bodies, len(events))
 			require.Equal(t, "failover", events[len(events)-1].Kind)
 			check := events[0].ImageCheck
@@ -135,99 +128,6 @@ func TestOpenAITextModelImagePermissionDiagnostic(t *testing.T) {
 			require.NotContains(t, string(encoded), "Read")
 		})
 	}
-}
-
-func TestOpenAICodexImageBridgePermissionRetry(t *testing.T) {
-	const success = `{"id":"resp_text","model":"gpt-6.3-astra","usage":{"input_tokens":3,"output_tokens":2}}`
-	for _, tc := range []struct {
-		name, extra string
-		stream      bool
-	}{
-		{name: "automatic choice"},
-		{name: "client choice and instructions", extra: `,"stream":true,"tool_choice":"auto","instructions":"Answer in Chinese"`, stream: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			denied := newOpenAIUpstreamErrorResponse(http.StatusForbidden, codexImageGroupDeniedBody)
-			denied.Header.Set("X-Request-Id", "denied-1")
-			ok := newOpenAIRejectedFieldTestResponse(http.StatusOK, success)
-			if tc.stream {
-				ok.Header.Set("Content-Type", "text/event-stream")
-				ok.Body = io.NopCloser(strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":" + success + "}\n\n"))
-			}
-			upstream := &httpUpstreamRecorder{responses: []*http.Response{denied, ok}}
-			gateway := newOpenAIImageGenerationControlTestService(upstream)
-			gateway.cfg.Gateway.CodexImageGenerationBridgeEnabled = true
-			account := newOpenAIImageGenerationControlTestAccount()
-			account.Credentials["pool_mode"] = true
-			c, recorder := newOpenAIImageGenerationControlTestContext(true, "codex_cli_rs/0.98.0")
-			body := []byte(`{"model":"gpt-6.3-astra","input":"write code","tools":[{"type":"function","name":"Read"}],"reasoning":{"effort":"xhigh"}` + tc.extra + `}`)
-			result, err := gateway.Forward(t.Context(), c, account, body)
-			require.NoError(t, err)
-			require.NotNil(t, result)
-			require.Equal(t, tc.stream, result.Stream)
-			require.Equal(t, 0, result.ImageCount)
-			require.Equal(t, 3, result.Usage.InputTokens)
-			require.Equal(t, http.StatusOK, recorder.Code)
-			require.NotContains(t, recorder.Body.String(), imageGenerationPermissionMessage)
-			require.Len(t, upstream.bodies, 2)
-			require.Equal(t, "image_generation", gjson.GetBytes(upstream.bodies[0], "tools.1.type").String())
-			require.JSONEq(t, string(body), string(upstream.bodies[1]))
-			events := opsUpstreamErrorEvents(c)
-			require.Len(t, events, 1)
-			require.Equal(t, "retry", events[0].Kind)
-			require.Equal(t, "denied-1", events[0].UpstreamRequestID)
-			require.True(t, events[0].ImageCheck.BridgeInjected)
-		})
-	}
-}
-
-func TestOpenAICodexImageBridgePermissionRetryGuards(t *testing.T) {
-	const text = `{"model":"gpt-6.3-astra","input":"hi"}`
-	for _, tc := range []struct {
-		name, body, denial   string
-		committed, poolRetry bool
-	}{
-		{name: "explicit tool", body: `{"model":"gpt-6.3-astra","tools":[{"type":"image_generation"}]}`},
-		{name: "explicit choice", body: `{"model":"gpt-6.3-astra","tool_choice":{"type":"image_generation"}}`},
-		{name: "required tool", body: `{"model":"gpt-6.3-astra","tool_choice":"required"}`},
-		{name: "image model", body: `{"model":"gpt-image-2","input":"draw"}`},
-		{name: "committed", body: text, committed: true},
-		{name: "other forbidden", body: text, denial: `{"error":{"message":"access forbidden"}}`, poolRetry: true},
-		{name: "account disabled", body: text, denial: `{"error":{"code":"account_disabled","message":"Image generation is not enabled for this group"}}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			denial := tc.denial
-			if denial == "" {
-				denial = codexImageGroupDeniedBody
-			}
-			upstream := &httpUpstreamRecorder{resp: newOpenAIUpstreamErrorResponse(http.StatusForbidden, denial)}
-			gateway := newOpenAIImageGenerationControlTestService(upstream)
-			gateway.cfg.Gateway.CodexImageGenerationBridgeEnabled = true
-			account := newOpenAIImageGenerationControlTestAccount()
-			account.Credentials["pool_mode"] = true
-			c, _ := newOpenAIImageGenerationControlTestContext(true, "codex_cli_rs/0.98.0")
-			if tc.committed {
-				MarkResponseCommitted(c)
-			}
-			_, err := gateway.Forward(t.Context(), c, account, []byte(tc.body))
-			var failover *UpstreamFailoverError
-			require.ErrorAs(t, err, &failover)
-			require.Equal(t, tc.poolRetry, failover.RetryableOnSameAccount)
-			require.Len(t, upstream.requests, 1)
-		})
-	}
-}
-
-func TestOpenAIImagePermissionDenialDoesNotDisableTextAccount(t *testing.T) {
-	repo := &openAIAuthPolicyAccountRepo{}
-	limits := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
-	counter := &openAIAuthPolicy403Counter{counts: []int64{3}}
-	limits.SetOpenAI403CounterCache(counter)
-	account := newOpenAIImageGenerationControlTestAccount()
-	require.False(t, limits.HandleUpstreamError(t.Context(), account, http.StatusForbidden, nil, []byte(codexImageGroupDeniedBody)))
-	require.Equal(t, []int64{3}, counter.counts)
-	require.Zero(t, repo.setErrorCalls)
-	require.Zero(t, repo.tempCalls)
 }
 
 func TestOpenAIImagePermissionDiagnosticNestedTools(t *testing.T) {

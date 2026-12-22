@@ -1,7 +1,7 @@
 {
   "version": 1,
   "reviewed_at": "2026-12-12",
-  "baseline": "aa5d53fe81509314f371d53e3b3aa6495ac88b00",
+  "baseline": "998890b2d8841464191cea06a297b27d39adb2f6",
   "note": "Exact-path ownership review, including the original 70 unmatched paths and Stage32 Seedance host seam. Records responsibility and host compatibility boundaries, not complete semantic coverage of regex-classified files. The sensitive dump.rdb runtime snapshot was removed from preservation and ownership ledgers; all other original inventory entries remain unchanged.",
   "reviews": [
     {
@@ -250,17 +250,6 @@
       "kind": "compatibility",
       "evidence": "Aligns subscription-expiry sample variables and expected email values to second precision.",
       "next_step": "Keep email format compatibility while extracting subscription presentation."
-    },
-    {
-      "paths": [
-        "backend/internal/service/ratelimit_service_ollama_429_test.go"
-      ],
-      "owners": [
-        "shared-infrastructure"
-      ],
-      "kind": "compatibility",
-      "evidence": "Uses the previous reset generation plus one millisecond instead of consecutive Now calls in the stale-probe race test.",
-      "next_step": "Keep deterministic clock-generation testing; this is not a new gateway behavior."
     },
     {
       "paths": [
@@ -542,14 +531,13 @@
     },
     {
       "paths": [
-        "backend/internal/service/openai_codex_transform.go",
-        "backend/internal/service/model_protocol_catalog_test.go"
+        "backend/internal/service/openai_codex_transform.go"
       ],
       "owners": [
         "shared-infrastructure"
       ],
       "kind": "compatibility",
-      "evidence": "Require an attached hosted image_generation tool before adding its bridge instructions or default tool_choice. Client image_gen namespace and additional_tools alone must not receive misleading hosted guidance. Image permissions, account strip policies and native injection stay upstream-owned. Validation also isolates Command Code test cache fixtures with a sequence number because Windows wall-clock timestamps can repeat; production catalog logic is unchanged.",
+      "evidence": "Require an attached hosted image_generation tool before adding its bridge instructions or default tool_choice. Client image_gen namespace and additional_tools alone must not receive misleading hosted guidance. Image permissions, account strip policies and native injection stay upstream-owned.",
       "next_step": "Retain failing-first namespace/carrier regressions when upstream updates this shared compatibility path; this fix is not proof of the reported desktop failure's root cause."
     },
     {
@@ -696,17 +684,6 @@
       "kind": "compatibility",
       "evidence": "v0.2.18 source merge scope, six conflict decisions, native image gate/payment boundaries, rollback and actual local validation results.",
       "next_step": "Keep runtime limitations explicit; this record does not certify production migrations, real model generation or payments."
-    },
-    {
-      "paths": [
-        "backend/internal/pkg/sysutil/memory_test.go"
-      ],
-      "owners": [
-        "shared-infrastructure"
-      ],
-      "kind": "compatibility",
-      "evidence": "The upstream cgroup escape regression still checks traversal on Windows. The symlink portion skips only Windows permission/privilege-not-held errors; native os.Root enforcement is unchanged.",
-      "next_step": "Run the complete symlink escape assertion on Linux or a symlink-capable host; do not infer this branch executed from a Windows suite pass."
     },
     {
       "paths": [
@@ -900,6 +877,133 @@
       "kind": "compatibility",
       "evidence": "Release source aa5d53fe8, conflict resolutions, local verification and deployment prerequisites.",
       "next_step": "Keep the release tag separate from later upstream main commits."
+    },
+    {
+      "paths": [
+        ".goreleaser.simple.yaml",
+        ".goreleaser.yaml"
+      ],
+      "owners": [
+        "shared-infrastructure"
+      ],
+      "kind": "build",
+      "evidence": "Both release profiles include nodynamic for the WebP codec in static embedded binaries.",
+      "next_step": "Keep the build tags aligned with the gateway image codec and release targets."
+    },
+    {
+      "paths": [
+        "backend/internal/customize/modules/botnotify/runtime_test.go",
+        "frontend/src/extensions/modules/bot-notify/BotNotifyView.spec.ts"
+      ],
+      "owners": [
+        "extension-host",
+        "customer-support"
+      ],
+      "kind": "business",
+      "evidence": "Tests cover worker lease cleanup and distinguish contention, takeover and failed status reads in the management view.",
+      "next_step": "Retest ownership and UI status when changing bot worker lifecycle."
+    },
+    {
+      "paths": [
+        "backend/internal/handler/image_compression.go",
+        "backend/internal/pkg/imagecompress/codec.go",
+        "backend/internal/pkg/imagecompress/request.go",
+        "backend/internal/pkg/imagecompress/request_test.go",
+        "frontend/src/components/common/GatewayImageCompression.vue"
+      ],
+      "owners": [
+        "media-gateway"
+      ],
+      "kind": "shared-host",
+      "evidence": "Gateway request preprocessing and settings provide optional image compression, including codec and payload tests.",
+      "next_step": "Keep request limits, image permission checks and account selection under the upstream gateway."
+    },
+    {
+      "paths": [
+        "backend/internal/handler/image_concurrency_limiter.go",
+        "backend/internal/pkg/requesttiming/timing.go",
+        "backend/internal/pkg/requesttiming/timing_test.go",
+        "backend/internal/pkg/requesttiming/upstream.go"
+      ],
+      "owners": [
+        "request-trace"
+      ],
+      "kind": "shared-host",
+      "evidence": "Per-request transport and queue timers include image slot wait time and preserve snapshots across retries and disconnects.",
+      "next_step": "Measure wait time without modifying slot acquisition, release or retry order."
+    },
+    {
+      "paths": [
+        "backend/internal/handler/sidebar_layout.go",
+        "backend/internal/service/sidebar_layout.go",
+        "frontend/src/views/admin/SidebarLayoutView.vue"
+      ],
+      "owners": [
+        "site-customization"
+      ],
+      "kind": "business",
+      "evidence": "Persisted sidebar layout and its editor control menu ordering for the user and admin consoles.",
+      "next_step": "Apply layout only after upstream permission and feature filtering."
+    },
+    {
+      "paths": [
+        "backend/internal/service/public_view.go",
+        "backend/internal/service/public_view_test.go",
+        "frontend/src/views/public/LegalDocumentView.vue"
+      ],
+      "owners": [
+        "site-customization",
+        "access-policy"
+      ],
+      "kind": "shared-host",
+      "evidence": "Public settings cache and document index support lightweight boot and lazy legal text loading. Access checks still depend on a fresh browser request.",
+      "next_step": "Check login, registration, document navigation and request-specific access decisions together."
+    },
+    {
+      "paths": [
+        "frontend/src/utils/__tests__/formatReasoningEffort.spec.ts",
+        "frontend/src/utils/format.ts"
+      ],
+      "owners": [
+        "request-trace"
+      ],
+      "kind": "shared-host",
+      "evidence": "The shared effort formatter distinguishes explicit None and Minimal values from a missing effort.",
+      "next_step": "Keep the original and forwarded reasoning levels distinct across usage and diagnostic displays."
+    },
+    {
+      "paths": [
+        "backend/internal/handler/admin/ops_handler.go",
+        "backend/internal/handler/ops_error_logger.go",
+        "backend/internal/service/ops_error_diagnostic.go",
+        "backend/internal/service/ops_error_diagnostic_test.go",
+        "backend/internal/service/ops_models.go",
+        "backend/internal/service/ops_port.go",
+        "backend/internal/service/ops_service.go",
+        "backend/internal/service/ops_upstream_context.go",
+        "frontend/src/views/admin/ops/components/OpsErrorDetailModal.vue",
+        "frontend/src/views/admin/ops/components/OpsErrorLogTable.vue",
+        "frontend/src/views/admin/ops/components/OpsErrorSummary.vue",
+        "frontend/src/views/admin/ops/components/__tests__/OpsErrorDetailModal.spec.ts",
+        "frontend/src/views/admin/ops/components/__tests__/OpsErrorLogTable.spec.ts",
+        "frontend/src/views/admin/ops/utils/__tests__/errorDetailResponse.spec.ts",
+        "frontend/src/views/admin/ops/utils/errorDetailResponse.ts",
+        "frontend/src/views/admin/ops/utils/errorDiagnostic.ts"
+      ],
+      "owners": [
+        "request-trace",
+        "operations-analytics"
+      ],
+      "kind": "shared-host",
+      "evidence": "Ops error lists and details include failure diagnostics, image signals and sanitized per-attempt model and effort fields.",
+      "next_step": "Retain diagnostics without changing upstream error classification, scheduling or replay decisions."
+    },
+    {
+      "paths": ["docs/upstream-v0.2.32-merge.md"],
+      "owners": ["shared-infrastructure"],
+      "kind": "compatibility",
+      "evidence": "Release 998890b2d, upstream scheduler precedence, retained extensions and regression results.",
+      "next_step": "Verify the group 8K price migration and real gateway behavior separately from source checks."
     }
   ]
 }

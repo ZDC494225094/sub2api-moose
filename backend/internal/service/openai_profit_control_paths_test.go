@@ -261,40 +261,6 @@ func TestProfitControl_GateUsesUserOverrideRate(t *testing.T) {
 	require.InDelta(t, 2.0, gate.threshold, 1e-12)
 }
 
-func TestProfitControl_GroupPriceChangeAppliesToReturningAndNewUsers(t *testing.T) {
-	defer resetOpenAIAdvancedSchedulerSettingCacheForTest()
-	groupID := int64(7)
-	group := profitControlTestGroup(groupID, 0.1, 0)
-	group.RateMultiplier = 0.5
-	account := profitControlWSAccount(301, 0.8, time.Now())
-	account.GroupIDs = []int64{groupID}
-	repo := &userGroupRateResolverRepoStub{}
-	svc := &OpenAIGatewayService{
-		cfg:                   &config.Config{},
-		accountRepo:           schedulerTestOpenAIAccountRepo{accounts: []Account{account}},
-		rateLimitService:      newOpenAIAdvancedSchedulerRateLimitService("false"),
-		userGroupRateResolver: newUserGroupRateResolver(repo, nil, time.Minute, nil, "test.profit"),
-	}
-	selectFor := func(userID int64) error {
-		ctx := context.WithValue(profitControlTestCtx(group), ctxkey.UserID, userID)
-		ctx, _ = svc.WithOpenAIRequestPricingContext(ctx, &groupID)
-		selection, _, err := svc.SelectAccountWithSchedulerForCapability(ctx, &groupID, "", "", "gpt-6.3-astra", nil,
-			OpenAIUpstreamTransportAny, OpenAIEndpointCapabilityChatCompletions, false, false, true)
-		if err == nil {
-			require.Equal(t, account.ID, selection.Account.ID)
-			selection.ReleaseFunc()
-		}
-		return err
-	}
-	require.ErrorContains(t, selectFor(1), "profit_threshold=1")
-	group.RateMultiplier = 1.0
-	require.NoError(t, selectFor(2))
-	require.NoError(t, selectFor(1))
-	group.RateMultiplier = 0.5
-	require.ErrorContains(t, selectFor(2), "profit_threshold=1")
-	require.Equal(t, 2, repo.calls, "absence of an override should also be cached")
-}
-
 type profitControlGroupRepo struct {
 	GroupRepository
 	group *Group

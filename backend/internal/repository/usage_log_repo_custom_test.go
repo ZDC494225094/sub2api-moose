@@ -195,6 +195,7 @@ func TestListAdminMergedUsageLogsReadsUpstreamUsageColumns(t *testing.T) {
 	// Without exact_total or a user/key/account filter there is no COUNT(*):
 	// the total only shows that another page exists, as in ListWithFilters.
 	require.Equal(t, int64(3), page.Total)
+	require.True(t, page.TotalIsLowerBound)
 
 	got := logs[0]
 	require.Equal(t, int64(11), got.ID)
@@ -258,6 +259,7 @@ func TestListAdminMergedUsageLogsAppliesUpstreamFilters(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 	require.Empty(t, logs)
 	require.Equal(t, int64(4), page.Total)
+	require.False(t, page.TotalIsLowerBound)
 }
 
 func TestListAdminMergedUsageLogsExactTotalAndModelSort(t *testing.T) {
@@ -277,4 +279,5 @@ func TestListAdminMergedUsageLogsExactTotalAndModelSort(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 	require.Empty(t, logs)
 	require.Equal(t, int64(0), page.Total)
+	require.False(t, page.TotalIsLowerBound)
 }

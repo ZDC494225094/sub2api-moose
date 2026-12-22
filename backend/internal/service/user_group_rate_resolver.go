@@ -41,32 +41,19 @@ func newUserGroupRateResolver(repo UserGroupRateRepository, cache *gocache.Cache
 	}
 }
 
-// Cache only the user override. A nil hit means the caller should use its own
-// group price, which may change during the TTL or even during a shared lookup.
-func (r *userGroupRateResolver) cachedOverride(key string) (any, bool) {
-	if r.cache == nil {
-		return nil, false
-	}
-	value, found := r.cache.Get(key)
-	_, valid := value.(float64)
-	if !found || (value != nil && !valid) {
-		return nil, false
-	}
-	userGroupRateCacheHitTotal.Add(1)
-	return value, true
-}
-
 func (r *userGroupRateResolver) Resolve(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
 	if r == nil || userID <= 0 || groupID <= 0 {
 		return groupDefaultMultiplier
 	}
 
 	key := fmt.Sprintf("%d:%d", userID, groupID)
-	if cached, ok := r.cachedOverride(key); ok {
-		if multiplier, overridden := cached.(float64); overridden {
-			return multiplier
+	if r.cache != nil {
+		if cached, ok := r.cache.Get(key); ok {
+			if multiplier, castOK := cached.(float64); castOK {
+				userGroupRateCacheHitTotal.Add(1)
+				return multiplier
+			}
 		}
-		return groupDefaultMultiplier
 	}
 	if r.repo == nil {
 		return groupDefaultMultiplier
@@ -74,8 +61,13 @@ func (r *userGroupRateResolver) Resolve(ctx context.Context, userID, groupID int
 	userGroupRateCacheMissTotal.Add(1)
 
 	value, err, shared := r.sf.Do(key, func() (any, error) {
-		if cached, ok := r.cachedOverride(key); ok {
-			return cached, nil
+		if r.cache != nil {
+			if cached, ok := r.cache.Get(key); ok {
+				if multiplier, castOK := cached.(float64); castOK {
+					userGroupRateCacheHitTotal.Add(1)
+					return multiplier, nil
+				}
+			}
 		}
 
 		userGroupRateCacheLoadTotal.Add(1)
@@ -84,7 +76,7 @@ func (r *userGroupRateResolver) Resolve(ctx context.Context, userID, groupID int
 			return nil, repoErr
 		}
 
-		var multiplier any
+		multiplier := groupDefaultMultiplier
 		if userRate != nil {
 			multiplier = *userRate
 		}
@@ -102,8 +94,10 @@ func (r *userGroupRateResolver) Resolve(ctx context.Context, userID, groupID int
 		return groupDefaultMultiplier
 	}
 
-	if multiplier, overridden := value.(float64); overridden {
-		return multiplier
+	multiplier, ok := value.(float64)
+	if !ok {
+		userGroupRateCacheFallbackTotal.Add(1)
+		return groupDefaultMultiplier
 	}
-	return groupDefaultMultiplier
+	return multiplier
 }

@@ -356,33 +356,6 @@ func TestSchedulerCacheSnapshotMemoCrossBucketMetadataRewrite(t *testing.T) {
 	require.Equal(t, 9, got[0].Priority)
 }
 
-func TestSchedulerCacheSnapshotMemoKeepsPriorityPerGroup(t *testing.T) {
-	cache, _, _ := newSchedulerCacheMemoUnit(t, defaultSchedulerSnapshotWriteChunkSize)
-	original := memoTestBucket(105)
-	copied := memoTestBucket(106)
-	shared := memoTestAccount(41, "shared")
-	shared.AccountGroups = []service.AccountGroup{
-		{AccountID: shared.ID, GroupID: original.GroupID, Priority: 0},
-		{AccountID: shared.ID, GroupID: copied.GroupID, Priority: 50},
-	}
-	memoPublish(t, cache, original, shared)
-	require.Zero(t, memoRead(t, cache, original)[0].Priority)
-
-	shared.Priority = 50
-	memoPublish(t, cache, copied, shared)
-	require.Equal(t, 50, memoRead(t, cache, copied)[0].Priority)
-	require.Zero(t, memoRead(t, cache, original)[0].Priority)
-
-	shared.Priority = 7
-	shared.Name = "updated"
-	require.NoError(t, cache.SetAccount(t.Context(), &shared))
-	for bucket, priority := range map[service.SchedulerBucket]int{original: 0, copied: 50} {
-		got := memoRead(t, cache, bucket)[0]
-		require.Equal(t, "updated", got.Name)
-		require.Equal(t, priority, got.Priority)
-	}
-}
-
 func TestSchedulerCacheSnapshotMemoUnencodableLastUsedDeletionMisses(t *testing.T) {
 	ctx := context.Background()
 	cache, _, _ := newSchedulerCacheMemoUnit(t, defaultSchedulerSnapshotWriteChunkSize)

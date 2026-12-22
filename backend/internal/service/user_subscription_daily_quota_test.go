@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/customize/modules/subscriptionextensions"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/stretchr/testify/require"
 )
@@ -312,6 +313,20 @@ func TestNormalizeExpiredWindows_ExpiredSubscriptionPreservesUsageForDisplay(t *
 	require.NotNil(t, subs[0].DailyWindowStart)
 	require.NotNil(t, subs[0].WeeklyWindowStart)
 	require.NotNil(t, subs[0].MonthlyWindowStart)
+
+	independent := subs[0]
+	independent.CustomSubscriptionPolicy = subscriptionextensions.Independent
+	native := subs[0]
+	native.CustomSubscriptionPolicy = subscriptionextensions.Native
+	policies := []UserSubscription{independent, native}
+	normalizeExpiredWindows(policies)
+	require.Equal(t, independent, policies[0])
+	require.Zero(t, policies[1].DailyUsageUSD)
+	require.Zero(t, policies[1].WeeklyUsageUSD)
+	require.Zero(t, policies[1].MonthlyUsageUSD)
+	require.Nil(t, policies[1].DailyWindowStart)
+	require.Nil(t, policies[1].WeeklyWindowStart)
+	require.Nil(t, policies[1].MonthlyWindowStart)
 }
 
 func TestValidateAndCheckLimits_DailyCardDoesNotAllowSecondQuotaAfterMidnight(t *testing.T) {

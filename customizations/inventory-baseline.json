@@ -3259,6 +3259,14 @@
   ],
   "relocations": [
     {
+      "from": "backend/internal/handler/openai_account_selection_error.go",
+      "to": [
+        "backend/internal/handler/no_account_error.go",
+        "backend/internal/handler/no_account_error_test.go"
+      ],
+      "reason": "v0.2.32: upstream classifies unavailable accounts, unsupported models and rate-limited pools for the gateway. Retire the unused local message formatter."
+    },
+    {
       "from": "frontend/src/api/admin/operationsFinance.ts",
       "to": [
         "frontend/src/extensions/modules/operations-analytics/api.ts"

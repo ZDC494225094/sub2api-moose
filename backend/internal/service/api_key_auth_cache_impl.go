@@ -8,14 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"strconv"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 29 // v29: fence fills racing a group change
+const apiKeyAuthSnapshotVersion = 30
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -157,7 +156,6 @@ func (s *APIKeyService) invalidateLocalAuthCache(cacheKey string) {
 	if s == nil {
 		return
 	}
-	s.authLocalRevision.Add(1)
 	if s.authCacheL1 != nil {
 		s.authCacheL1.Del(cacheKey)
 	}
@@ -198,41 +196,17 @@ func (s *APIKeyService) authCacheKey(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Pub/Sub is asynchronous. Even an L1 hit must observe a group change made
-// by another gateway before the invalidation message arrives.
-type authCacheRevisionReader interface {
-	AuthCacheRevision(context.Context, string) (string, error)
-}
-
-func (s *APIKeyService) authRevision(ctx context.Context, cacheKey string) (string, bool) {
-	if reader, ok := s.cache.(authCacheRevisionReader); ok && (s.authCfg.l2Enabled() || s.authCacheL1 != nil) {
-		revision, err := reader.AuthCacheRevision(ctx, cacheKey)
-		if err == nil {
-			return revision, true
-		}
-		// A failed revision read cannot authorize reuse or publication.
-		return "uncached-" + strconv.FormatUint(s.authLocalRevision.Load(), 10), false
-	}
-	if revision := s.authLocalRevision.Load(); revision != 0 {
-		return strconv.FormatUint(revision, 10), true
-	}
-	return "", true
-}
-
-func (s *APIKeyService) getAuthCacheEntry(ctx context.Context, cacheKey, revision string, cacheable bool) (*APIKeyAuthCacheEntry, bool) {
-	if !cacheable {
-		return nil, false
-	}
+func (s *APIKeyService) getAuthCacheEntry(ctx context.Context, cacheKey string) (*APIKeyAuthCacheEntry, bool) {
 	if s.authCacheL1 != nil {
 		if val, ok := s.authCacheL1.Get(cacheKey); ok {
-			if entry, ok := val.(*APIKeyAuthCacheEntry); ok && entry.Revision == revision {
+			if entry, ok := val.(*APIKeyAuthCacheEntry); ok {
 				return entry, true
 			}
 		}
 	}
 	if s.authNegativeCacheL1 != nil {
 		if val, ok := s.authNegativeCacheL1.Get(cacheKey); ok {
-			if entry, ok := val.(*APIKeyAuthCacheEntry); ok && entry.NotFound && entry.Revision == revision {
+			if entry, ok := val.(*APIKeyAuthCacheEntry); ok && entry.NotFound {
 				return entry, true
 			}
 		}
@@ -241,7 +215,7 @@ func (s *APIKeyService) getAuthCacheEntry(ctx context.Context, cacheKey, revisio
 		return nil, false
 	}
 	entry, err := s.cache.GetAuthCache(ctx, cacheKey)
-	if err != nil || entry == nil || entry.Revision != revision {
+	if err != nil {
 		return nil, false
 	}
 	s.setAuthCacheL1(cacheKey, entry)
@@ -278,25 +252,26 @@ func (s *APIKeyService) setAuthCacheEntry(ctx context.Context, cacheKey string, 
 }
 
 func (s *APIKeyService) deleteAuthCache(ctx context.Context, cacheKey string) {
-	s.invalidateLocalAuthCache(cacheKey)
+	if s.authCacheL1 != nil {
+		s.authCacheL1.Del(cacheKey)
+	}
+	if s.authNegativeCacheL1 != nil {
+		s.authNegativeCacheL1.Del(cacheKey)
+	}
 	if s.cache == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), authInvalidationRedisTimeout)
-	defer cancel()
-	if err := s.cache.DeleteAuthCache(ctx, cacheKey); err != nil {
-		slog.Warn("api key auth cache invalidation failed", "error", err)
-	}
+	_ = s.cache.DeleteAuthCache(ctx, cacheKey)
 	// Publish invalidation message to other instances
 	_ = s.cache.PublishAuthCacheInvalidation(ctx, cacheKey)
 }
 
-func (s *APIKeyService) loadAuthCacheEntry(ctx context.Context, key, cacheKey, revision string, cacheable bool) (*APIKeyAuthCacheEntry, error) {
+func (s *APIKeyService) loadAuthCacheEntry(ctx context.Context, key, cacheKey string) (*APIKeyAuthCacheEntry, error) {
 	apiKey, err := s.lookupAPIKeyForAuth(ctx, key)
 	if err != nil {
 		if errors.Is(err, ErrAPIKeyNotFound) {
-			entry := &APIKeyAuthCacheEntry{NotFound: true, Revision: revision}
-			if cacheable && s.authCfg.negativeEnabled() {
+			entry := &APIKeyAuthCacheEntry{NotFound: true}
+			if s.authCfg.negativeEnabled() {
 				// Invalid keys are attacker-controlled and high-cardinality. Keep their
 				// negative entries in the bounded process-local cache; do not amplify
 				// random-key scans into Redis writes on every instance.
@@ -311,10 +286,8 @@ func (s *APIKeyService) loadAuthCacheEntry(ctx context.Context, key, cacheKey, r
 	if snapshot == nil {
 		return nil, fmt.Errorf("get api key: %w", ErrAPIKeyNotFound)
 	}
-	entry := &APIKeyAuthCacheEntry{Snapshot: snapshot, Revision: revision}
-	if cacheable {
-		s.setAuthCacheEntry(ctx, cacheKey, entry, s.authCfg.l2TTL)
-	}
+	entry := &APIKeyAuthCacheEntry{Snapshot: snapshot}
+	s.setAuthCacheEntry(ctx, cacheKey, entry, s.authCfg.l2TTL)
 	return entry, nil
 }
 
@@ -429,6 +402,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ImagePrice1K:                    apiKey.Group.ImagePrice1K,
 			ImagePrice2K:                    apiKey.Group.ImagePrice2K,
 			ImagePrice4K:                    apiKey.Group.ImagePrice4K,
+			ImagePrice8K:                    apiKey.Group.ImagePrice8K,
 			VideoRateIndependent:            apiKey.Group.VideoRateIndependent,
 			VideoRateMultiplier:             apiKey.Group.VideoRateMultiplier,
 			VideoPrice480P:                  apiKey.Group.VideoPrice480P,
@@ -554,6 +528,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ImagePrice1K:                    snapshot.Group.ImagePrice1K,
 			ImagePrice2K:                    snapshot.Group.ImagePrice2K,
 			ImagePrice4K:                    snapshot.Group.ImagePrice4K,
+			ImagePrice8K:                    snapshot.Group.ImagePrice8K,
 			VideoRateIndependent:            snapshot.Group.VideoRateIndependent,
 			VideoRateMultiplier:             snapshot.Group.VideoRateMultiplier,
 			VideoPrice480P:                  snapshot.Group.VideoPrice480P,

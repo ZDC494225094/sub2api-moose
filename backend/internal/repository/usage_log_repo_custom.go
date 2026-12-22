@@ -100,12 +100,8 @@ func (r *usageLogRepository) listAdminMergedUsageLogs(ctx context.Context, param
 		return nil, nil, err
 	}
 	if !exactTotal {
-		total = int64(offset) + int64(len(logs))
-		if len(logs) > limit {
-			// Only promise a next page instead of counting the merged tables.
-			logs = logs[:limit]
-			total = int64(offset) + int64(limit) + 1
-		}
+		logs, result := trimUsageLogLookahead(logs, params)
+		return logs, result, nil
 	}
 	return logs, paginationResultFromTotal(total, params), nil
 }

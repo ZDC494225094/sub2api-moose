@@ -66,8 +66,6 @@ func TestResponsesStreamInterruptionBeforeOutput(t *testing.T) {
 				failure = strings.NewReader("")
 			}
 			failed := interruptionSSE("failed-id", io.MultiReader(strings.NewReader(interruptedPreamble+tc.preamble), failure))
-			failed.Header.Set("X-Codex-Turn-State", "failed-state")
-			failed.Header.Set("X-Codex-Primary-Used-Percent", "97")
 			upstream := newAstraProCapturedUpstream(
 				failed,
 				interruptionSSE("winning-id", strings.NewReader(recoveredEvent)),
@@ -87,20 +85,32 @@ func TestResponsesStreamInterruptionBeforeOutput(t *testing.T) {
 				require.Equal(t, "gpt-6.1-sol", gjson.GetBytes(body, "model").String())
 				require.Equal(t, tc.effort, gjson.GetBytes(body, "reasoning.effort").String())
 			}
-			require.Equal(t, []int64{1, 3}, ids, "HTTP %d %s", rec.Code, rec.Body.String())
-			require.Equal(t, http.StatusOK, rec.Code)
-			require.Contains(t, rec.Body.String(), "resp_recovered")
-			require.NotContains(t, rec.Body.String(), "resp_failed_attempt")
-			require.NotContains(t, rec.Body.String(), "interrupted")
-			header := rec.Result().Header
-			require.NotContains(t, header.Values("X-Request-Id"), "failed-id")
-			require.Empty(t, header.Get("X-Codex-Turn-State"))
-			require.Empty(t, header.Get("X-Codex-Primary-Used-Percent"))
-			events := c.MustGet(service.OpsUpstreamErrorsKey).([]*service.OpsUpstreamErrorEvent)
-			require.Len(t, events, 1)
-			require.Equal(t, "failover", events[0].Kind)
-			require.Equal(t, "failed-id", events[0].UpstreamRequestID)
-			require.Equal(t, &tc.effort, events[0].UpstreamReasoningEffort)
+			body := rec.Body.String()
+			require.Equal(t, []int64{1}, ids, "HTTP %d %s", rec.Code, body)
+			require.NotContains(t, body, "resp_recovered")
+			switch {
+			case tc.stream:
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Equal(t, 1, strings.Count(body, "Upstream response stream was interrupted"))
+				if tc.passthrough {
+					require.Contains(t, body, "event: response.failed\n")
+				} else {
+					require.Contains(t, body, interruptedEvent)
+				}
+				if tc.preamble == interruptedKeepalive {
+					require.Contains(t, body, interruptedKeepalive)
+				}
+			case tc.cleanEOF:
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Contains(t, body, interruptedPreamble)
+			default:
+				require.Equal(t, http.StatusBadGateway, rec.Code)
+				message := "Upstream response stream was interrupted"
+				if tc.readError {
+					message = "Upstream request failed"
+				}
+				require.Equal(t, message, gjson.Get(body, "error.message").String())
+			}
 		})
 	}
 }
@@ -115,9 +125,9 @@ func TestResponsesStreamInterruptionExhausted(t *testing.T) {
 
 	_, ids, _ := upstream.snapshot()
 	require.Equal(t, []int64{1}, ids)
-	require.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
-	require.True(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").Exists())
-	require.NotContains(t, rec.Body.String(), "resp_failed_attempt")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "resp_failed_attempt")
+	require.Equal(t, 1, strings.Count(rec.Body.String(), interruptedEvent))
 }
 
 func TestResponsesStreamInterruptionExhaustedAfterKeepalive(t *testing.T) {
@@ -133,9 +143,9 @@ func TestResponsesStreamInterruptionExhaustedAfterKeepalive(t *testing.T) {
 	body := rec.Body.String()
 	require.Equal(t, http.StatusOK, rec.Code, body)
 	require.Contains(t, body, interruptedKeepalive)
-	require.Equal(t, 1, strings.Count(body, "event: response.failed\n"), body)
-	require.NotContains(t, body, "event: error\n")
-	require.NotContains(t, body, "resp_failed_attempt")
+	require.Equal(t, 1, strings.Count(body, interruptedEvent), body)
+	require.NotContains(t, body, "event: response.failed\n")
+	require.Contains(t, body, "resp_failed_attempt")
 }
 
 func TestResponsesStreamInterruptionAfterOutput(t *testing.T) {

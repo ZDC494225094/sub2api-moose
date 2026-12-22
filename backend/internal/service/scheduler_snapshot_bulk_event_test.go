@@ -114,17 +114,6 @@ func TestSchedulerBulkAccountEventScopesOpenAIRebuildToFreshPlatform(t *testing.
 	require.Empty(t, deleted)
 }
 
-func TestSchedulerGroupReplacementWithLegacyGroupOnlyPayload(t *testing.T) {
-	cache := newBulkEventSnapshotCache()
-	svc := newBulkEventTestService(cache, newBulkEventAccountRepo())
-	err := svc.handleOutboxEvent(context.Background(), SchedulerOutboxEvent{
-		EventType: SchedulerOutboxEventAccountGroupsChanged,
-		Payload:   map[string]any{"group_ids": []any{float64(81)}},
-	}, make(map[batchSeenKey]struct{}))
-	require.NoError(t, err)
-	require.ElementsMatch(t, schedulerBucketsForGroup(81), cache.capturedBuckets())
-}
-
 func TestSchedulerBulkAccountEventScopesCNRebuildToFreshPlatform(t *testing.T) {
 	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformOllamaCloud} {
 		t.Run(platform, func(t *testing.T) {

@@ -22,39 +22,6 @@ type openAICompatBufferedReadErrorCloser struct {
 func (r *openAICompatBufferedReadErrorCloser) Read([]byte) (int, error) { return 0, r.err }
 func (r *openAICompatBufferedReadErrorCloser) Close() error             { return nil }
 
-func TestOpenAIStreamInterruptionBufferedReadGuards(t *testing.T) {
-	for _, scenario := range []string{"canceled", "committed", "wrote output", "too large", "compact", "JSON", "deadline"} {
-		t.Run(scenario, func(t *testing.T) {
-			c, _ := newNonStreamingFailoverContext(t)
-			resp := newNonStreamingSSEResponse()
-			cause := io.ErrUnexpectedEOF
-			switch scenario {
-			case "canceled":
-				ctx, cancel := context.WithCancel(c.Request.Context())
-				cancel()
-				c.Request = c.Request.WithContext(ctx)
-			case "committed":
-				MarkResponseCommitted(c)
-			case "wrote output":
-				_, _ = c.Writer.WriteString("partial")
-			case "too large":
-				cause = ErrUpstreamResponseBodyTooLarge
-			case "compact":
-				c.Request.URL.Path = "/v1/responses/compact"
-			case "JSON":
-				resp.Header.Set("Content-Type", "application/json")
-			case "deadline":
-				cause = context.DeadlineExceeded
-			}
-			resp.Body = &openAICompatBufferedReadErrorCloser{err: cause}
-			_, err := newNonStreamingFailoverService().handleNonStreamingResponse(t.Context(), resp, c, newNonStreamingFailoverAccount(), "model", "model")
-			require.ErrorIs(t, err, cause)
-			var failover *UpstreamFailoverError
-			require.NotErrorAs(t, err, &failover)
-		})
-	}
-}
-
 func TestChatCompletionsBufferedResponsesReadErrorReturnsFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

@@ -143,13 +143,10 @@ func TestOpenAIResponsesWebSocket_GroupRateChangeReachesProfitGateOnNextTurn(t *
 	})
 }
 
-func TestOpenAIResponsesWebSocket_KeyMovedToAnotherGroupRequiresReconnect(t *testing.T) {
-	for _, mode := range []string{service.OpenAIWSIngressModePassthrough, service.OpenAIWSIngressModeCtxPool} {
-		t.Run(mode, func(t *testing.T) {
+func TestOpenAIResponsesWebSocket_KeyMovedToAnotherGroupKeepsConnectionGroup(t *testing.T) {
 	repo := newWSGroupPricingAPIKeyRepoStub(3.0)
 	apiKeyService := newWSGroupPricingAPIKeyService(repo)
-	runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-		ingressMode: mode,
+	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 		firstPayload:     wsGroupPricingFirst,
 		secondPayload:    wsGroupPricingSecond,
 		apiKeyService:    apiKeyService,
@@ -162,12 +159,11 @@ func TestOpenAIResponsesWebSocket_KeyMovedToAnotherGroupRequiresReconnect(t *tes
 				group.RateMultiplier = 0.3
 			})
 		},
-		secondTurnCloseExpected: true,
-		closeStatus: coderws.StatusTryAgainLater,
-		closeReason: "group changed",
 	})
-		})
-	}
+
+	require.Len(t, got.logs, 2)
+	require.InDelta(t, 3.0, got.logs[1].RateMultiplier, 1e-12,
+		"a key moved to another group keeps the connection's group: the connection was scheduled from it")
 }
 
 func TestOpenAIResponsesWebSocket_FailedKeyRefreshKeepsConnectionGroup(t *testing.T) {
@@ -222,11 +218,10 @@ func TestRefreshOpenAIWSTurnBillingAPIKey(t *testing.T) {
 	}
 
 	t.Run("same group adopts the latest group and nothing else", func(t *testing.T) {
-		got, err := refreshOpenAIWSTurnBillingAPIKey(context.Background(), wsTurnAPIKeyLookupFunc(func(ctx context.Context, key string) (*service.APIKey, error) {
+		got := refreshOpenAIWSTurnBillingAPIKey(context.Background(), wsTurnAPIKeyLookupFunc(func(ctx context.Context, key string) (*service.APIKey, error) {
 			require.Equal(t, "sk-conn", key)
 			return latestWith(nil), nil
 		}), conn)
-		require.NoError(t, err)
 		require.NotSame(t, conn, got)
 		require.InDelta(t, 0.3, got.Group.RateMultiplier, 1e-12)
 		require.Same(t, conn.User, got.User, "only the group snapshot is refreshed")
@@ -245,6 +240,9 @@ func TestRefreshOpenAIWSTurnBillingAPIKey(t *testing.T) {
 		"different key id": func(ctx context.Context, key string) (*service.APIKey, error) {
 			return latestWith(func(k *service.APIKey) { k.ID = 6 }), nil
 		},
+		"moved group": func(ctx context.Context, key string) (*service.APIKey, error) {
+			return latestWith(func(k *service.APIKey) { other := int64(78); k.GroupID = &other; k.Group.ID = other }), nil
+		},
 		"no group": func(ctx context.Context, key string) (*service.APIKey, error) {
 			return latestWith(func(k *service.APIKey) { k.Group = nil }), nil
 		},
@@ -257,27 +255,11 @@ func TestRefreshOpenAIWSTurnBillingAPIKey(t *testing.T) {
 	}
 	for name, lookup := range keep {
 		t.Run(name+" keeps the connection snapshot", func(t *testing.T) {
-			got, err := refreshOpenAIWSTurnBillingAPIKey(context.Background(), lookup, conn)
-			require.NoError(t, err)
-			require.Same(t, conn, got)
+			require.Same(t, conn, refreshOpenAIWSTurnBillingAPIKey(context.Background(), lookup, conn))
 		})
 	}
 
-	t.Run("secondary subscription group is not a binding change", func(t *testing.T) {
-		secondary := *conn
-		secondary.GroupIDs = []int64{78, groupID}
-		got, err := refreshOpenAIWSTurnBillingAPIKey(t.Context(), wsTurnAPIKeyLookupFunc(func(context.Context, string) (*service.APIKey, error) {
-			return latestWith(func(k *service.APIKey) {
-				k.GroupIDs = []int64{78, groupID}
-				k.GroupID = &k.GroupIDs[0]
-				k.Group.ID = 78
-			}), nil
-		}), &secondary)
-		require.NoError(t, err)
-		require.Same(t, &secondary, got)
-	})
-
-	t.Run("no credential skips the lookup", func(t *testing.T) {
+	t.Run("no credential or no group skips the lookup", func(t *testing.T) {
 		called := false
 		lookup := wsTurnAPIKeyLookupFunc(func(ctx context.Context, key string) (*service.APIKey, error) {
 			called = true
@@ -285,14 +267,12 @@ func TestRefreshOpenAIWSTurnBillingAPIKey(t *testing.T) {
 		})
 		noKey := *conn
 		noKey.Key = ""
-		for _, key := range []*service.APIKey{&noKey, nil} {
-			got, err := refreshOpenAIWSTurnBillingAPIKey(t.Context(), lookup, key)
-			require.NoError(t, err)
-			require.Same(t, key, got)
-		}
-		got, err := refreshOpenAIWSTurnBillingAPIKey(t.Context(), nil, conn)
-		require.NoError(t, err)
-		require.Same(t, conn, got)
+		require.Same(t, &noKey, refreshOpenAIWSTurnBillingAPIKey(context.Background(), lookup, &noKey))
+		noGroup := *conn
+		noGroup.Group = nil
+		require.Same(t, &noGroup, refreshOpenAIWSTurnBillingAPIKey(context.Background(), lookup, &noGroup))
+		require.Nil(t, refreshOpenAIWSTurnBillingAPIKey(context.Background(), lookup, nil))
+		require.Same(t, conn, refreshOpenAIWSTurnBillingAPIKey(context.Background(), nil, conn))
 		require.False(t, called)
 	})
 }
