@@ -8,9 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -39,6 +42,7 @@ func (u *plain502FailoverUpstream) Do(req *http.Request, _ string, accountID int
 	if accountID == u.healthyID {
 		status, contentType = http.StatusOK, "application/json"
 		body = `{"id":"resp_recovered","object":"response","model":"gpt-6.1-sol","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1}}`
+		body = strings.Replace(body, "gpt-6.1-sol", gjson.GetBytes(requestBody, "model").String(), 1)
 		if u.stream {
 			contentType = "text/event-stream"
 			body = `data: {"type":"response.completed","response":` + body + "}\n\n"
@@ -48,6 +52,73 @@ func (u *plain502FailoverUpstream) Do(req *http.Request, _ string, accountID int
 		Request: req, StatusCode: status, Header: http.Header{"Content-Type": []string{contentType}},
 		Body: io.NopCloser(strings.NewReader(body)),
 	}, nil
+}
+
+// Both keys fail twice. The next request on the same group and session must
+// reach a recovered upstream without waiting for the local breaker to expire.
+func TestResponsesRecoversOriginalProGroupAfterBothModelsCool(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const model = "gpt-6.2-astra"
+	for _, tc := range []struct {
+		name      string
+		healthyID int64
+		attempts  []int64
+	}{
+		{"first_recovers", 1, []int64{1}},
+		{"first_still_fails", 2, []int64{1, 2}},
+		{"first_disabled", 2, []int64{2}},
+		{"first_removed_from_pro", 2, []int64{2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			accounts := solToolsTestAccounts(true, true)
+			for i := range accounts {
+				accounts[i].GroupIDs = []int64{3132, 3133}
+				accounts[i].Credentials["model_mapping"] = map[string]any{model: model}
+			}
+			upstream := &plain502FailoverUpstream{}
+			h, rawRepo := newSolToolsFailoverHandler(t, accounts, upstream)
+			repo := &preContentFailoverAccountRepo{grokCredentialHandlerRepo: rawRepo}
+			h.cfg.SimpleMode.GroupIsolation = true
+			h.cfg.Gateway.Scheduling.DbFallbackEnabled = true
+			rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+			t.Cleanup(func() { _ = rdb.Close() })
+			bindings := repository.NewGatewayCache(rdb)
+			snapshot := service.NewSchedulerSnapshotService(repository.NewSchedulerCache(rdb), nil, repo, nil, h.cfg)
+			limits := service.NewRateLimitService(repo, nil, h.cfg, nil, nil)
+			h.gatewayService = service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, bindings, h.cfg,
+				snapshot, nil, nil, limits, nil, upstream, nil, nil, nil, nil, nil, nil, nil, nil)
+			query := func(expected int) []int64 {
+				t.Helper()
+				start := len(upstream.attempts)
+				c, rec := newAstraProFailoverContext(t, `{"model":"gpt-6.2-astra","input":"hello","stream":false}`)
+				key, _ := middleware.GetAPIKeyFromContext(c)
+				key.Group.RateMultiplier = 0.35
+				c.Request.Header.Set("session_id", "same-pro-session")
+				h.Responses(c)
+				require.Equal(t, expected, rec.Code, rec.Body.String())
+				if expected == http.StatusOK {
+					require.Equal(t, "ok", gjson.GetBytes(rec.Body.Bytes(), "output.0.content.0.text").String())
+				}
+				return upstream.attempts[start:]
+			}
+			for range 2 {
+				require.ElementsMatch(t, []int64{1, 2}, query(http.StatusBadGateway))
+			}
+			// Leave the old member in the snapshot and in the session binding.
+			switch tc.name {
+			case "first_disabled":
+				rawRepo.accounts[0].Schedulable = false
+			case "first_removed_from_pro":
+				rawRepo.accounts[0].GroupIDs = []int64{3133}
+			}
+			upstream.healthyID = tc.healthyID
+			require.Equal(t, tc.attempts, query(http.StatusOK))
+			require.Equal(t, []int64{tc.healthyID}, query(http.StatusOK))
+			bound, err := bindings.GetSessionAccountID(t.Context(), 3132, "openai:"+service.DeriveSessionHashFromSeed("same-pro-session"))
+			require.NoError(t, err)
+			require.Equal(t, tc.healthyID, bound)
+		})
+	}
 }
 
 func TestResponsesPlainThenForbidden502UsesAccountOrder(t *testing.T) {

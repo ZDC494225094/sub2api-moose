@@ -371,7 +371,9 @@ export default {
           profitThreshold: '有账号因利润门槛被过滤。请核对该用户的分组专属倍率、分组默认倍率和账号成本。',
           capabilityMismatch: '有账号缺少本次请求所需的端点能力。请核对 Responses 支持情况及请求中的原生压缩或生图参数。',
           modelCooldown: '有账号正在对本次请求的模型限流。请核对模型冷却原因和恢复时间。',
-          runtimeBlocked: '网关实例暂时跳过了部分账号。请在该实例的系统日志中核对模型冷却记录。',
+          runtimeBlocked: '本实例暂时跳过了账号。可查同一实例的 openai_model_transient_state 日志，核对账号 ID、上游状态码、模型和冷却时长。',
+          modelProbeLimited: '账号的模型仍在冷却，恢复请求正在进行或尚未到下次试调时间。同一实例内，各分组共用该账号和模型的试调间隔。',
+          modelProbeBusy: '模型冷却期间，候选账号没有空闲并发槽位。本次恢复请求未发送到上游。',
           emptyPool: '调度器返回的账号池为空。请核对实际分组、账号绑定和调度快照刷新情况。',
           unknown: '用请求 ID 和时间查询网关日志。未记录上游响应不能证明服务商故障。'
         }

@@ -796,6 +796,35 @@ func TestSchedulerCacheBucketRetirementFencesWritersAndReopen(t *testing.T) {
 	require.Equal(t, account.ID, snapshot[0].ID)
 }
 
+func TestSchedulerCacheGroupEditFencesOldSnapshotAccountWrites(t *testing.T) {
+	ctx := t.Context()
+	cache := newSchedulerCacheUnit(t)
+	bucket := service.SchedulerBucket{GroupID: 81, Platform: service.PlatformOpenAI, Mode: service.SchedulerModeSingle}
+	old := service.Account{ID: 12, Platform: service.PlatformOpenAI, Schedulable: true, GroupIDs: []int64{81, 82}}
+	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
+	require.NoError(t, err)
+	version, err := cache.allocateSnapshotVersion(ctx, bucket, token)
+	require.NoError(t, err)
+
+	// The startup worker already allocated its version. The group is edited
+	// before the worker gets around to writing the first account chunk.
+	current, err := cache.AdvanceBucketWriteToken(ctx, bucket)
+	require.NoError(t, err)
+	require.Greater(t, current.Epoch, token.Epoch)
+	latest := old
+	latest.GroupIDs = []int64{82}
+	require.NoError(t, cache.SetAccount(ctx, &latest))
+	require.NoError(t, cache.SetSnapshot(ctx, bucket, current, nil))
+	_, err = cache.writeSnapshotVersionAndReturnAccountIDs(ctx, token, version, []service.Account{old})
+	require.ErrorIs(t, err, service.ErrSchedulerBucketWriteFenced)
+	stored, err := cache.GetAccount(ctx, old.ID)
+	require.NoError(t, err)
+	require.Equal(t, latest.GroupIDs, stored.GroupIDs)
+	require.NoError(t, cache.RetireBucket(ctx, bucket))
+	_, err = cache.AdvanceBucketWriteToken(ctx, bucket)
+	require.ErrorIs(t, err, service.ErrSchedulerBucketRetired)
+}
+
 func TestSchedulerCacheActivationIsFencedAfterRetire(t *testing.T) {
 	ctx := context.Background()
 	cache := newSchedulerCacheUnit(t)
@@ -806,7 +835,7 @@ func TestSchedulerCacheActivationIsFencedAfterRetire(t *testing.T) {
 	require.NoError(t, err)
 	version, err := cache.allocateSnapshotVersion(ctx, bucket, token)
 	require.NoError(t, err)
-	_, err = cache.writeSnapshotVersionAndReturnAccountIDs(ctx, bucket, version, []service.Account{account})
+	_, err = cache.writeSnapshotVersionAndReturnAccountIDs(ctx, token, version, []service.Account{account})
 	require.NoError(t, err)
 
 	// Deterministic race C: retirement and authoritative reopen both happen after

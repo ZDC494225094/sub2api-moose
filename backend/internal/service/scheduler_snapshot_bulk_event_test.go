@@ -84,6 +84,37 @@ func bulkEventPayload(accountIDs []int64, groupIDs []int64) map[string]any {
 	}
 }
 
+func TestSchedulerOutboxRetriesBusyOpenAIGroupAfterMembershipChange(t *testing.T) {
+	cache := newBulkEventSnapshotCache()
+	repo := newBulkEventAccountRepo(&Account{ID: 1, Platform: PlatformOpenAI, GroupIDs: []int64{82}})
+	svc := newBulkEventTestService(cache, repo)
+	event := SchedulerOutboxEvent{EventType: SchedulerOutboxEventAccountBulkChanged, Payload: bulkEventPayload([]int64{1}, []int64{81})}
+	bucket := SchedulerBucket{GroupID: 81, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
+	cache.lockBusy[bucket] = true
+	require.ErrorIs(t, svc.handleOutboxEvent(t.Context(), event, make(map[batchSeenKey]struct{})), ErrSchedulerBucketRebuildBusy)
+	other := SchedulerBucket{GroupID: 82, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
+	_, _, otherVersion, _ := cache.bucketState(other)
+	require.Zero(t, otherVersion, "leave the remaining locks to the current writer")
+	delete(cache.lockBusy, bucket)
+	require.NoError(t, svc.handleOutboxEvent(t.Context(), event, make(map[batchSeenKey]struct{})))
+	_, _, version, _ := cache.bucketState(bucket)
+	require.Equal(t, 1, version)
+}
+
+func TestSchedulerOutboxRemovingLastMembershipRebuildsOldAndUngrouped(t *testing.T) {
+	cache := newBulkEventSnapshotCache()
+	member := recoveryAccount(1)
+	member.GroupIDs = nil
+	svc := newBulkEventTestService(cache, schedulerTestOpenAIAccountRepo{accounts: []Account{member}})
+	err := svc.handleOutboxEvent(t.Context(), SchedulerOutboxEvent{
+		EventType: SchedulerOutboxEventAccountGroupsChanged,
+		AccountID: &member.ID,
+		Payload:   map[string]any{"group_ids": []any{float64(81), float64(82)}},
+	}, make(map[batchSeenKey]struct{}))
+	require.NoError(t, err)
+	require.ElementsMatch(t, schedulerBucketsForTest([]int64{0, 81, 82}, PlatformOpenAI), cache.capturedBuckets())
+}
+
 func schedulerBucketsForTest(groupIDs []int64, platforms ...string) []SchedulerBucket {
 	buckets := make([]SchedulerBucket, 0, len(groupIDs)*len(platforms)*3)
 	for _, platform := range platforms {
@@ -112,6 +143,17 @@ func TestSchedulerBulkAccountEventScopesOpenAIRebuildToFreshPlatform(t *testing.
 	set, deleted := cache.accountWrites()
 	require.Equal(t, []int64{1}, set)
 	require.Empty(t, deleted)
+}
+
+func TestSchedulerGroupReplacementWithLegacyGroupOnlyPayload(t *testing.T) {
+	cache := newBulkEventSnapshotCache()
+	svc := newBulkEventTestService(cache, newBulkEventAccountRepo())
+	err := svc.handleOutboxEvent(context.Background(), SchedulerOutboxEvent{
+		EventType: SchedulerOutboxEventAccountGroupsChanged,
+		Payload:   map[string]any{"group_ids": []any{float64(81)}},
+	}, make(map[batchSeenKey]struct{}))
+	require.NoError(t, err)
+	require.ElementsMatch(t, schedulerBucketsForGroup(81), cache.capturedBuckets())
 }
 
 func TestSchedulerBulkAccountEventScopesCNRebuildToFreshPlatform(t *testing.T) {

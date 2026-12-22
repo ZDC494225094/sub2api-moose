@@ -742,6 +742,9 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 			return nil, fmt.Errorf("failed to bind accounts to new group: %w", err)
 		}
 		group.AccountCount = int64(len(accountIDsToCopy))
+		if group.Platform == PlatformOpenAI || group.Platform == PlatformComposite {
+			s.refreshOpenAIPoolsAfterCommit(ctx, []int64{group.ID})
+		}
 	}
 
 	return group, nil
@@ -1254,6 +1257,9 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 				return nil, fmt.Errorf("failed to bind accounts to group: %w", err)
 			}
 		}
+		if group.Platform == PlatformOpenAI || group.Platform == PlatformComposite {
+			s.refreshOpenAIPoolsAfterCommit(ctx, []int64{id})
+		}
 	}
 
 	return group, nil
@@ -1363,25 +1369,35 @@ func (s *adminServiceImpl) GetGroupAccounts(ctx context.Context, groupID int64) 
 }
 
 func (s *adminServiceImpl) UpdateGroupAccounts(ctx context.Context, groupID int64, accountIDs []int64) ([]Account, error) {
+	var refreshOpenAI bool
 	return adminefficiency.ReplaceGroupAccounts(ctx, s.settingService.CustomExtensions(), groupID, accountIDs, adminefficiency.GroupAccountPorts[Account]{
-		Validate: s.validateReplacementGroupAccounts,
+		Validate: func(ctx context.Context, id int64, ids []int64) error {
+			group, err := s.groupRepo.GetByID(ctx, id)
+			if err != nil {
+				return err
+			}
+			refreshOpenAI = group.Platform == PlatformOpenAI || group.Platform == PlatformComposite
+			return s.validateReplacementGroupAccounts(ctx, group, ids)
+		},
 		Replace: func(ctx context.Context, id int64, ids []int64) error {
 			repo, err := s.accountGroupManagementRepo()
 			if err != nil {
 				return err
 			}
-			return repo.ReplaceGroupAccounts(ctx, id, ids)
+			if err := repo.ReplaceGroupAccounts(ctx, id, ids); err != nil {
+				return err
+			}
+			if refreshOpenAI {
+				s.refreshOpenAIPoolsAfterCommit(ctx, []int64{id})
+			}
+			return nil
 		},
 		List: s.GetGroupAccounts,
 	})
 }
 
 // Native platform/OAuth safety stays in the host, shared with its account model.
-func (s *adminServiceImpl) validateReplacementGroupAccounts(ctx context.Context, groupID int64, uniqueIDs []int64) error {
-	group, err := s.groupRepo.GetByID(ctx, groupID)
-	if err != nil {
-		return err
-	}
+func (s *adminServiceImpl) validateReplacementGroupAccounts(ctx context.Context, group *Group, uniqueIDs []int64) error {
 	if len(uniqueIDs) > 0 {
 		accounts, err := s.accountRepo.GetByIDs(ctx, uniqueIDs)
 		if err != nil {

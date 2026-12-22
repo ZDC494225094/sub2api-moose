@@ -389,6 +389,8 @@ const summary = computed(() => detail.value ? describeError({ ...detail.value, e
 const selectionFailure = ref('')
 const selectionHint = computed(() => {
   const reason = selectionFailure.value
+  if (reason.includes('model_probe=limited')) return t('admin.ops.errorDiagnostic.hint.modelProbeLimited')
+  if (reason.includes('model_probe=slot_busy')) return t('admin.ops.errorDiagnostic.hint.modelProbeBusy')
   if (reason.includes('selection_order_exhausted')) return t('admin.ops.errorDiagnostic.hint.selectionExhausted')
   if (reason.includes('profit_threshold=')) return t('admin.ops.errorDiagnostic.hint.profitThreshold')
   if (reason.includes('capability_mismatch=')) return t('admin.ops.errorDiagnostic.hint.capabilityMismatch')

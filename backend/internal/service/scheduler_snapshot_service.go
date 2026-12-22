@@ -55,6 +55,14 @@ type schedulerBucketWriteTask struct {
 	token  SchedulerBucketWriteToken
 }
 
+type schedulerRebuildPolicy uint8
+
+const (
+	schedulerRebuildOrdinary    schedulerRebuildPolicy = iota // Skip locked or superseded buckets.
+	schedulerRebuildReopened                                  // Report conflicts but finish the full rebuild.
+	schedulerRebuildIncremental                               // Yield remaining locks to another outbox consumer on contention.
+)
+
 type schedulerAccountQueryKey struct {
 	groupID  int64
 	platform string
@@ -155,6 +163,8 @@ type SchedulerSnapshotService struct {
 
 	// fallbackLoads 合并同一 bucket 的并发数据库回源。
 	fallbackLoads singleflight.Group
+	// A repeated no-account result must not turn a busy group into a DB poll per request.
+	exhaustedRechecks sync.Map // SchedulerBucket -> struct{}, short-lived
 }
 
 func NewSchedulerSnapshotService(
@@ -244,7 +254,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 		}
 	}
 
-	accounts, err := s.loadFallbackAccounts(ctx, bucket, useMixed)
+	accounts, err := s.loadFallbackAccounts(ctx, bucket, useMixed, false)
 	if err != nil {
 		return nil, useMixed, err
 	}
@@ -272,15 +282,32 @@ func (s *SchedulerSnapshotService) readSnapshotAccounts(ctx context.Context, buc
 // loadFallbackAccounts 回源数据库读取 bucket 的账号，取得发布令牌时尽力回写快照。
 // 同一 bucket 的并发回源合并为一次：合并回源与回写不随单个调用方取消，各调用方按自身 ctx 等待结果，
 // 并各自得到一份只含当前可调度账号的独占切片；账号的 map、切片底层数组与指针指向的值在调用方之间共享，不得原地修改。
-func (s *SchedulerSnapshotService) loadFallbackAccounts(ctx context.Context, bucket SchedulerBucket, useMixed bool) ([]Account, error) {
+func (s *SchedulerSnapshotService) loadFallbackAccounts(ctx context.Context, bucket SchedulerBucket, useMixed, recheck bool) ([]Account, error) {
+	if s.cfg != nil && !s.cfg.Gateway.Scheduling.DbFallbackEnabled {
+		return nil, ErrSchedulerCacheNotReady
+	}
 	loadCtx := context.WithoutCancel(ctx)
-	results := s.fallbackLoads.DoChan(bucket.String(), func() (result any, err error) {
+	key := bucket.String()
+	if recheck {
+		// A rate-limited recheck must never suppress a real cache miss.
+		key += ":recheck"
+	}
+	results := s.fallbackLoads.DoChan(key, func() (result any, err error) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				slog.Error("scheduler db fallback panicked", "bucket", bucket.String(), "panic", recovered, "stack", string(debug.Stack()))
 				result, err = nil, fmt.Errorf("scheduler db fallback panicked: %v", recovered)
 			}
 		}()
+		if bucket.Platform == PlatformOpenAI {
+			_, recent := s.exhaustedRechecks.LoadOrStore(bucket, struct{}{})
+			if recent && recheck {
+				return nil, ErrSchedulerFallbackLimited
+			}
+			if !recent {
+				defer time.AfterFunc(time.Second, func() { s.exhaustedRechecks.Delete(bucket) })
+			}
+		}
 		return s.loadAndPublishFallback(loadCtx, bucket, useMixed)
 	})
 	select {
@@ -567,6 +594,12 @@ func (s *SchedulerSnapshotService) handleOutboxEvent(ctx context.Context, event 
 	case SchedulerOutboxEventAccountBulkChanged:
 		return s.handleBulkAccountEvent(ctx, event.Payload, seen)
 	case SchedulerOutboxEventAccountGroupsChanged:
+		// Older group replacements only carried group_ids, without an account ID.
+		if event.AccountID == nil {
+			if ids := parseInt64Slice(event.Payload["group_ids"]); len(ids) > 0 {
+				return s.rebuildByGroupIDs(ctx, ids, "group_membership_change", seen)
+			}
+		}
 		return s.handleAccountEvent(ctx, event.AccountID, event.Payload, seen)
 	case SchedulerOutboxEventAccountChanged:
 		return s.handleAccountEvent(ctx, event.AccountID, event.Payload, seen)
@@ -742,7 +775,7 @@ func (s *SchedulerSnapshotService) handleBulkAccountEvent(ctx context.Context, p
 		sort.Slice(platformGroupIDs, func(i, j int) bool { return platformGroupIDs[i] < platformGroupIDs[j] })
 		buckets = append(buckets, s.bucketsForPlatform(platform, platformGroupIDs, seen)...)
 	}
-	return s.rebuildBuckets(ctx, buckets, "account_bulk_change")
+	return s.rebuildBuckets(ctx, buckets, "account_bulk_change", schedulerRebuildIncremental)
 }
 
 func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accountID *int64, payload map[string]any, seen map[batchSeenKey]struct{}) error {
@@ -777,6 +810,11 @@ func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accou
 	}
 	if len(groupIDs) == 0 {
 		groupIDs = account.GroupIDs
+	} else if len(account.GroupIDs) == 0 && !s.cfg.UsesSharedSimpleModePool() {
+		// Removing the final membership also makes the account ungrouped.
+		if err := s.rebuildByAccount(ctx, account, nil, "account_change", seen); err != nil {
+			return err
+		}
 	}
 	return s.rebuildByAccount(ctx, account, groupIDs, "account_change", seen)
 }
@@ -917,7 +955,7 @@ func (s *SchedulerSnapshotService) rebuildByAccount(ctx context.Context, account
 		buckets = append(buckets, s.bucketsForPlatform(PlatformAnthropic, groupIDs, seen)...)
 		buckets = append(buckets, s.bucketsForPlatform(PlatformGemini, groupIDs, seen)...)
 	}
-	return s.rebuildBuckets(ctx, buckets, reason)
+	return s.rebuildBuckets(ctx, buckets, reason, schedulerRebuildIncremental)
 }
 
 // schedulerSnapshotPlatforms 返回需要维护调度快照的全部具体平台（平台清单）。
@@ -968,7 +1006,7 @@ func (s *SchedulerSnapshotService) rebuildByGroupIDs(ctx context.Context, groupI
 	for _, platform := range schedulerSnapshotPlatforms() {
 		buckets = append(buckets, s.bucketsForPlatform(platform, groupIDs, seen)...)
 	}
-	return s.rebuildBuckets(ctx, buckets, reason)
+	return s.rebuildBuckets(ctx, buckets, reason, schedulerRebuildIncremental)
 }
 
 func (s *SchedulerSnapshotService) bucketsForPlatform(platform string, groupIDs []int64, seen map[batchSeenKey]struct{}) []SchedulerBucket {
@@ -997,10 +1035,12 @@ func (s *SchedulerSnapshotService) bucketsForPlatform(platform string, groupIDs 
 	return buckets
 }
 
-func (s *SchedulerSnapshotService) rebuildBuckets(ctx context.Context, buckets []SchedulerBucket, reason string) error {
+// Outbox callers require strict publication. A lock owner may have loaded
+// an older DB state, so skipping that bucket cannot advance the watermark.
+func (s *SchedulerSnapshotService) rebuildBuckets(ctx context.Context, buckets []SchedulerBucket, reason string, policy schedulerRebuildPolicy) error {
 	tasks, firstErr := s.prepareBucketWriteTasks(ctx, buckets)
 	queries := newSchedulerAccountQueryCache(tasks)
-	if err := s.rebuildPreparedBucketTasks(ctx, tasks, reason, false, queries); err != nil && firstErr == nil {
+	if err := s.rebuildPreparedBucketTasks(ctx, tasks, reason, policy, queries); err != nil && firstErr == nil {
 		firstErr = err
 	}
 	return firstErr
@@ -1032,13 +1072,18 @@ func (s *SchedulerSnapshotService) rebuildPreparedBucketTasks(
 	ctx context.Context,
 	tasks []schedulerBucketWriteTask,
 	reason string,
-	strict bool,
+	policy schedulerRebuildPolicy,
 	queries *schedulerAccountQueryCache,
 ) error {
 	var firstErr error
+	strict := policy != schedulerRebuildOrdinary
 	for _, task := range tasks {
-		if err := s.rebuildBucketWithTokenPolicyAndQueryCache(ctx, task, reason, strict, queries); err != nil && firstErr == nil {
+		err := s.rebuildBucketWithTokenPolicyAndQueryCache(ctx, task, reason, strict, queries)
+		if err != nil && firstErr == nil {
 			firstErr = err
+		}
+		if policy == schedulerRebuildIncremental && errors.Is(err, ErrSchedulerBucketRebuildBusy) {
+			break
 		}
 	}
 	return firstErr
@@ -1312,10 +1357,10 @@ func (s *SchedulerSnapshotService) prepareAndRebuildFullSnapshot(
 	}
 	captured = append(captured, ordinary...)
 	queries := newSchedulerAccountQueryCache(reopened, captured)
-	if err := s.rebuildPreparedBucketTasks(ctx, reopened, reason, true, queries); err != nil {
+	if err := s.rebuildPreparedBucketTasks(ctx, reopened, reason, schedulerRebuildReopened, queries); err != nil {
 		firstErr = err
 	}
-	if err := s.rebuildPreparedBucketTasks(ctx, captured, reason, false, queries); err != nil && firstErr == nil {
+	if err := s.rebuildPreparedBucketTasks(ctx, captured, reason, schedulerRebuildOrdinary, queries); err != nil && firstErr == nil {
 		firstErr = err
 	}
 	return firstErr

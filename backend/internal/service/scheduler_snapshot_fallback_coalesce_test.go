@@ -66,6 +66,42 @@ func newFallbackCoalesceService(cache SchedulerCache, repo AccountRepository) *S
 	})
 }
 
+func TestSchedulerFallbackRecheckThrottlesExhaustedGroupOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := &fallbackCoalesceCache{}
+		repo := &fallbackCoalesceRepo{release: make(chan struct{})}
+		svc := newFallbackCoalesceService(cache, repo)
+		bucket := SchedulerBucket{GroupID: 81, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
+		var calls sync.WaitGroup
+		for range 12 {
+			calls.Go(func() {
+				_, err := svc.loadFallbackAccounts(t.Context(), bucket, false, true)
+				if err != nil {
+					t.Errorf("concurrent recheck: %v", err)
+				}
+			})
+		}
+		synctest.Wait()
+		require.Equal(t, int32(1), repo.calls.Load())
+		close(repo.release)
+		calls.Wait()
+		_, err := svc.loadFallbackAccounts(t.Context(), bucket, false, true)
+		require.ErrorIs(t, err, ErrSchedulerFallbackLimited)
+		_, _, err = svc.ListSchedulableAccounts(t.Context(), &bucket.GroupID, PlatformOpenAI, false)
+		require.NoError(t, err, "a real cache miss must still be allowed")
+		sibling := bucket
+		sibling.GroupID++
+		_, err = svc.loadFallbackAccounts(t.Context(), sibling, false, true)
+		require.NoError(t, err)
+		require.Equal(t, int32(3), repo.calls.Load())
+		time.Sleep(time.Second)
+		synctest.Wait()
+		_, err = svc.loadFallbackAccounts(t.Context(), bucket, false, true)
+		require.NoError(t, err)
+		require.Equal(t, int32(4), repo.calls.Load())
+	})
+}
+
 func TestSchedulerFallbackConcurrentMissesShareOneDBLoad(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cache := &fallbackCoalesceCache{}

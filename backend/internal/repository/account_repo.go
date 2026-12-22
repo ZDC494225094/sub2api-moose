@@ -2268,6 +2268,12 @@ func (r *accountRepository) syncSchedulerAccountSnapshots(ctx context.Context, a
 		logger.LegacyPrintf("repository.account", "[Scheduler] batch sync account snapshot read failed: count=%d err=%v", len(uniqueIDs), err)
 		return
 	}
+	if cache, ok := r.schedulerCache.(*schedulerCache); ok {
+		if err := cache.setAccounts(ctx, accounts); err != nil {
+			logger.LegacyPrintf("repository.account", "[Scheduler] batch sync account snapshot write failed: count=%d err=%v", len(accounts), err)
+		}
+		return
+	}
 
 	for _, account := range accounts {
 		if account == nil {
@@ -2298,25 +2304,23 @@ func (r *accountRepository) ClearError(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (r *accountRepository) AddToGroup(ctx context.Context, accountID, groupID int64, priority int) error {
-	tx, err := r.client.Tx(ctx)
+// applySchedulingChange commits the account change and its outbox record
+// together. The cache must read through the original repository after commit.
+func (r *accountRepository) applySchedulingChange(ctx context.Context, id int64, event string, change func(*dbent.Client) (any, error)) error {
+	client := clientFromContext(ctx, r.client)
+	tx, err := client.Tx(ctx)
 	if err != nil && !errors.Is(err, dbent.ErrTxStarted) {
 		return err
 	}
-	client := r.client
 	if tx != nil {
 		defer func() { _ = tx.Rollback() }()
 		client = tx.Client()
 	}
-	if err := lockLiveGroups(ctx, client, []int64{groupID}); err != nil {
+	payload, err := change(client)
+	if err != nil {
 		return err
 	}
-	_, err = client.AccountGroup.Create().
-		SetAccountID(accountID).
-		SetGroupID(groupID).
-		SetPriority(priority).
-		Save(ctx)
-	if err != nil {
+	if err := enqueueSchedulerOutbox(ctx, client, event, &id, nil, payload); err != nil {
 		return err
 	}
 	if tx != nil {
@@ -2324,28 +2328,33 @@ func (r *accountRepository) AddToGroup(ctx context.Context, accountID, groupID i
 			return err
 		}
 	}
-	payload := buildSchedulerGroupPayload([]int64{groupID})
-	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountGroupsChanged, &accountID, nil, payload); err != nil {
-		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue add to group failed: account=%d group=%d err=%v", accountID, groupID, err)
-	}
+	service.AfterAccountCommit(ctx, func(committed context.Context) {
+		r.syncSchedulerAccountSnapshotDetached(committed, id)
+	})
 	return nil
 }
 
+func (r *accountRepository) AddToGroup(ctx context.Context, accountID, groupID int64, priority int) error {
+	return r.applySchedulingChange(ctx, accountID, service.SchedulerOutboxEventAccountGroupsChanged, func(client *dbent.Client) (any, error) {
+		if err := lockLiveGroups(ctx, client, []int64{groupID}); err != nil {
+			return nil, err
+		}
+		_, err := client.AccountGroup.Create().
+			SetAccountID(accountID).
+			SetGroupID(groupID).
+			SetPriority(priority).
+			Save(ctx)
+		return buildSchedulerGroupPayload([]int64{groupID}), err
+	})
+}
+
 func (r *accountRepository) RemoveFromGroup(ctx context.Context, accountID, groupID int64) error {
-	_, err := r.client.AccountGroup.Delete().
-		Where(
-			dbaccountgroup.AccountIDEQ(accountID),
-			dbaccountgroup.GroupIDEQ(groupID),
-		).
-		Exec(ctx)
-	if err != nil {
-		return err
-	}
-	payload := buildSchedulerGroupPayload([]int64{groupID})
-	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountGroupsChanged, &accountID, nil, payload); err != nil {
-		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue remove from group failed: account=%d group=%d err=%v", accountID, groupID, err)
-	}
-	return nil
+	return r.applySchedulingChange(ctx, accountID, service.SchedulerOutboxEventAccountGroupsChanged, func(client *dbent.Client) (any, error) {
+		_, err := client.AccountGroup.Delete().
+			Where(dbaccountgroup.AccountIDEQ(accountID), dbaccountgroup.GroupIDEQ(groupID)).
+			Exec(ctx)
+		return buildSchedulerGroupPayload([]int64{groupID}), err
+	})
 }
 
 func (r *accountRepository) GetGroups(ctx context.Context, accountID int64) ([]service.Group, error) {
@@ -2366,68 +2375,41 @@ func (r *accountRepository) GetGroups(ctx context.Context, accountID int64) ([]s
 }
 
 func (r *accountRepository) BindGroups(ctx context.Context, accountID int64, groupIDs []int64) error {
-	if scoped := r.accountTransactionScope(ctx); scoped != r {
-		return scoped.BindGroups(ctx, accountID, groupIDs)
-	}
 	if adminaccess.RestrictedFromContext(ctx) != nil {
-		return r.scopedAdminBindGroups(ctx, accountID, groupIDs)
+		return r.accountTransactionScope(ctx).scopedAdminBindGroups(ctx, accountID, groupIDs)
 	}
-	existingGroupIDs, err := r.loadAccountGroupIDs(ctx, accountID)
-	if err != nil {
-		return err
-	}
-	// 使用事务保证删除旧绑定与创建新绑定的原子性
-	tx, err := r.client.Tx(ctx)
-	if err != nil && !errors.Is(err, dbent.ErrTxStarted) {
-		return err
-	}
-
-	var txClient *dbent.Client
-	if err == nil {
-		defer func() { _ = tx.Rollback() }()
-		txClient = tx.Client()
-	} else {
-		// 已处于外部事务中（ErrTxStarted），复用当前 client
-		txClient = r.client
-	}
-	if err := lockLiveGroups(ctx, txClient, groupIDs); err != nil {
-		return err
-	}
-
-	if _, err := txClient.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(accountID)).Exec(ctx); err != nil {
-		return err
-	}
-
-	if len(groupIDs) == 0 {
-		if tx != nil {
-			return tx.Commit()
+	return r.applySchedulingChange(ctx, accountID, service.SchedulerOutboxEventAccountGroupsChanged, func(client *dbent.Client) (any, error) {
+		if err := lockLiveGroups(ctx, client, groupIDs); err != nil {
+			return nil, err
 		}
-		return nil
-	}
-
-	builders := make([]*dbent.AccountGroupCreate, 0, len(groupIDs))
-	for i, groupID := range groupIDs {
-		builders = append(builders, txClient.AccountGroup.Create().
-			SetAccountID(accountID).
-			SetGroupID(groupID).
-			SetPriority(i+1),
-		)
-	}
-
-	if _, err := txClient.AccountGroup.CreateBulk(builders...).Save(ctx); err != nil {
-		return err
-	}
-
-	if tx != nil {
-		if err := tx.Commit(); err != nil {
-			return err
+		// Serialize concurrent full replacements for this account. Clearing
+		// the last link must still notify every group that lost a member.
+		if _, err := client.Account.Query().Where(dbaccount.IDEQ(accountID)).ForUpdate().OnlyID(ctx); err != nil {
+			return nil, translatePersistenceError(err, service.ErrAccountNotFound, nil)
 		}
-	}
-	payload := buildSchedulerGroupPayload(mergeGroupIDs(existingGroupIDs, groupIDs))
-	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountGroupsChanged, &accountID, nil, payload); err != nil {
-		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue bind groups failed: account=%d err=%v", accountID, err)
-	}
-	return nil
+		var existingGroupIDs []int64
+		if err := client.AccountGroup.Query().Where(dbaccountgroup.AccountIDEQ(accountID)).
+			Select(dbaccountgroup.FieldGroupID).Scan(ctx, &existingGroupIDs); err != nil {
+			return nil, err
+		}
+		if _, err := client.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(accountID)).Exec(ctx); err != nil {
+			return nil, err
+		}
+		if len(groupIDs) > 0 {
+			builders := make([]*dbent.AccountGroupCreate, 0, len(groupIDs))
+			for i, groupID := range groupIDs {
+				builders = append(builders, client.AccountGroup.Create().
+					SetAccountID(accountID).
+					SetGroupID(groupID).
+					SetPriority(i+1),
+				)
+			}
+			if _, err := client.AccountGroup.CreateBulk(builders...).Save(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return buildSchedulerGroupPayload(mergeGroupIDs(existingGroupIDs, groupIDs)), nil
+	})
 }
 
 func (r *accountRepository) ReplaceGroupAccounts(ctx context.Context, groupID int64, accountIDs []int64) error {
@@ -2478,15 +2460,19 @@ func (r *accountRepository) ReplaceGroupAccounts(ctx context.Context, groupID in
 		}
 	}
 
-	if affected := uniquePositiveInt64s(append(previousIDs, uniqueIDs...)); len(affected) > 0 {
+	affected := uniquePositiveInt64s(append(previousIDs, uniqueIDs...))
+	if len(affected) > 0 {
 		payload := map[string]any{"account_ids": affected, "group_ids": []int64{groupID}}
 		if err := enqueueSchedulerOutbox(ctx, txClient, service.SchedulerOutboxEventAccountBulkChanged, nil, nil, payload); err != nil {
 			return err
 		}
 	}
 	if tx != nil {
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
+	r.syncSchedulerAccountsAfterCommit(ctx, affected)
 	return nil
 }
 
@@ -3234,23 +3220,10 @@ func (r *accountRepository) UpdateSessionWindowEnd(ctx context.Context, id int64
 }
 
 func (r *accountRepository) SetSchedulable(ctx context.Context, id int64, schedulable bool) error {
-	if scoped := r.accountTransactionScope(ctx); scoped != r {
-		return scoped.SetSchedulable(ctx, id, schedulable)
-	}
-	_, err := r.client.Account.Update().
-		Where(dbaccount.IDEQ(id)).
-		SetSchedulable(schedulable).
-		Save(ctx)
-	if err != nil {
-		return err
-	}
-	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
-		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue schedulable change failed: account=%d err=%v", id, err)
-	}
-	if !schedulable {
-		r.syncSchedulerAccountSnapshot(ctx, id)
-	}
-	return nil
+	return r.applySchedulingChange(ctx, id, service.SchedulerOutboxEventAccountChanged, func(client *dbent.Client) (any, error) {
+		_, err := client.Account.Update().Where(dbaccount.IDEQ(id)).SetSchedulable(schedulable).Save(ctx)
+		return nil, err
+	})
 }
 
 func (r *accountRepository) AutoPauseExpiredAccounts(ctx context.Context, now time.Time) (int64, error) {
@@ -4018,19 +3991,21 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			return 0, err
 		}
 	}
-	if rows > 0 && contextTx == nil {
-		shouldSync := false
-		if updates.Status != nil && (*updates.Status == service.StatusError || *updates.Status == service.StatusDisabled) {
-			shouldSync = true
-		}
-		if updates.Schedulable != nil && !*updates.Schedulable {
-			shouldSync = true
-		}
-		if shouldSync {
-			r.syncSchedulerAccountSnapshots(baseCtx, ids)
-		}
+	if rows > 0 && (updates.Status != nil || updates.Schedulable != nil) {
+		r.syncSchedulerAccountsAfterCommit(baseCtx, ids)
 	}
 	return rows, nil
+}
+
+func (r *accountRepository) syncSchedulerAccountsAfterCommit(ctx context.Context, ids []int64) {
+	if r.schedulerCache == nil || len(ids) == 0 {
+		return
+	}
+	service.AfterAccountCommit(ctx, func(committed context.Context) {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(committed), 5*time.Second)
+		defer cancel()
+		r.syncSchedulerAccountSnapshots(refreshCtx, ids)
+	})
 }
 
 type accountGroupQueryOptions struct {

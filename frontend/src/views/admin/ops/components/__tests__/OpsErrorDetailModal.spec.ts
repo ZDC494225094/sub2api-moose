@@ -65,6 +65,28 @@ describe('OpsErrorDetailModal', () => {
     expect(wrapper.find('[data-testid="error-attempts"]').exists()).toBe(false)
   })
 
+  it.each([
+    ['', 'runtimeBlocked'],
+    [', model_probe=limited', 'modelProbeLimited'],
+    [', model_probe=slot_busy', 'modelProbeBusy']
+  ])('explains an original group cooldown with probe status %s', async (marker, hint) => {
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 81, request_id: 'gateway-81', created_at: '2026-12-20T05:36:53Z',
+      status_code: 503, platform: 'openai', phase: 'routing', message: 'Service temporarily unavailable'
+    })
+    const error = 'no available OpenAI accounts supporting model: gpt-6.2-astra (pool=2, filtered: runtime_blocked=2)' + marker
+    mocks.listSystemLogs.mockResolvedValue({ items: [
+      { request_id: 'gateway-81', message: 'openai.account_select_failed', extra: { error } }
+    ] })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 81, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="selection-failure"]').text()).toContain(error)
+    expect(wrapper.get('[data-testid="error-diagnostic"]').text()).toContain('admin.ops.errorDiagnostic.hint.' + hint)
+  })
+
   it('ignores a late scheduler log after switching to a request without system logs', async () => {
     mocks.getRequestErrorDetail.mockImplementation(async (id: number) => ({
       id, request_id: String(id), created_at: '2026-12-20T05:36:53Z', status_code: 503,

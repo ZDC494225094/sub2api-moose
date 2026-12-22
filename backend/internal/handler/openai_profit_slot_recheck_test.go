@@ -140,6 +140,38 @@ func TestAcquireResponsesAccountSlotProfitRecheck(t *testing.T) {
 	})
 }
 
+func TestAcquireResponsesAccountSlotRechecksGroupAfterSelection(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const groupID int64 = 3132
+	for _, change := range []string{"disabled", "removed"} {
+		t.Run(change, func(t *testing.T) {
+			selected := profitSlotTestAccount(1, 0.35)
+			selected.GroupIDs = []int64{groupID}
+			changed := *selected
+			if change == "disabled" {
+				changed.Schedulable = false
+			} else {
+				changed.GroupIDs = []int64{groupID + 1}
+			}
+			h, _ := newSolToolsFailoverHandler(t, []service.Account{changed}, nil)
+			h.cfg.SimpleMode.GroupIsolation = true
+			cache := &profitCountingConcurrencyCache{}
+			h.concurrencyHelper = NewConcurrencyHelper(service.NewConcurrencyService(cache), SSEPingFormatClaude, 0)
+			c, rec := newAstraProFailoverContext(t, `{"model":"gpt-6.2-astra"}`)
+			selection := &service.AccountSelectionResult{
+				Account:  selected,
+				WaitPlan: &service.AccountWaitPlan{AccountID: selected.ID, MaxConcurrency: 2, Timeout: time.Second, MaxWaiting: 2},
+			}
+			streamStarted := false
+			release, result := h.acquireResponsesAccountSlot(c, &selected.GroupIDs[0], "", selection, false, &streamStarted, zap.NewNop())
+			require.Equal(t, openAISlotAcquireProfitVetoed, result, "retry with another account before writing any response")
+			require.Nil(t, release)
+			require.Empty(t, rec.Body.String())
+			require.Equal(t, int64(1), cache.accountReleases.Load())
+		})
+	}
+}
+
 func TestOpenAIResponsesRequiredCapabilityForRequest(t *testing.T) {
 	require.Equal(t, service.OpenAIEndpointCapabilityResponses, openAIResponsesRequiredCapability(true, service.PlatformOpenAI))
 	require.Equal(t, service.OpenAIEndpointCapabilityChatCompletions, openAIResponsesRequiredCapability(false, service.PlatformOpenAI))

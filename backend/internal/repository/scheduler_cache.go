@@ -114,7 +114,21 @@ local parsedEpoch = tonumber(currentEpoch)
 if parsedEpoch == nil or parsedEpoch < 1 then
     return -2
 end
+if ARGV[1] == 'advance' then
+    return redis.call('INCR', KEYS[1])
+end
 return parsedEpoch
+`)
+
+	// Account payloads are shared by all groups. Fence them inside the same
+	// Redis operation as the write, not just when activating the member list.
+	writeSnapshotAccountsScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[2]) == 1 then return -1 end
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -2 end
+for i = 3, #KEYS do
+    redis.call('SET', KEYS[i], ARGV[i - 1])
+end
+return 1
 `)
 
 	allocateSnapshotVersionScript = redis.NewScript(`
@@ -695,10 +709,20 @@ func schedulerCacheOptionalString(value any) (string, error) {
 }
 
 func (c *schedulerCache) CaptureBucketWriteToken(ctx context.Context, bucket service.SchedulerBucket) (service.SchedulerBucketWriteToken, error) {
+	return c.bucketWriteToken(ctx, bucket, "capture")
+}
+
+// AdvanceBucketWriteToken fences in-flight rebuilds after a membership commit
+// without ever reopening a retired bucket or clearing the readable version.
+func (c *schedulerCache) AdvanceBucketWriteToken(ctx context.Context, bucket service.SchedulerBucket) (service.SchedulerBucketWriteToken, error) {
+	return c.bucketWriteToken(ctx, bucket, "advance")
+}
+
+func (c *schedulerCache) bucketWriteToken(ctx context.Context, bucket service.SchedulerBucket, mode string) (service.SchedulerBucketWriteToken, error) {
 	result, err := captureBucketWriteTokenScript.Run(ctx, c.rdb, []string{
 		schedulerBucketKey(schedulerEpochPrefix, bucket),
 		schedulerBucketKey(schedulerRetiredPrefix, bucket),
-	}).Int64()
+	}, mode).Int64()
 	if err != nil {
 		return service.SchedulerBucketWriteToken{}, err
 	}
@@ -806,7 +830,7 @@ func (c *schedulerCache) SetSnapshot(ctx context.Context, bucket service.Schedul
 	}
 	// 快照成员最终只依赖可编码账号的有序 ID；直接复用 ID 路径，避免为
 	// 随后立即丢弃的完整 Account 再分配一份临时切片。
-	if _, err := c.writeSnapshotVersionAndReturnAccountIDs(ctx, bucket, version, accounts); err != nil {
+	if _, err := c.writeSnapshotVersionAndReturnAccountIDs(ctx, token, version, accounts); err != nil {
 		return err
 	}
 	return c.activateSnapshotVersion(ctx, bucket, token, version)
@@ -823,7 +847,7 @@ func (c *schedulerCache) SetSnapshotAndReturnAccountIDs(ctx context.Context, buc
 	if err != nil {
 		return nil, err
 	}
-	accountIDs, err := c.writeSnapshotVersionAndReturnAccountIDs(ctx, bucket, version, accounts)
+	accountIDs, err := c.writeSnapshotVersionAndReturnAccountIDs(ctx, token, version, accounts)
 	if err != nil {
 		return nil, err
 	}
@@ -864,12 +888,12 @@ func (c *schedulerCache) allocateSnapshotVersion(ctx context.Context, bucket ser
 	return strconv.FormatInt(result, 10), nil
 }
 
-func (c *schedulerCache) writeSnapshotVersionAndReturnAccountIDs(ctx context.Context, bucket service.SchedulerBucket, version string, accounts []service.Account) ([]int64, error) {
-	accountIDs, err := c.writeAccountIDs(ctx, accounts)
+func (c *schedulerCache) writeSnapshotVersionAndReturnAccountIDs(ctx context.Context, token service.SchedulerBucketWriteToken, version string, accounts []service.Account) ([]int64, error) {
+	accountIDs, err := c.writeAccountPayloads(ctx, accounts, token)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.writeSnapshotAccountIDs(ctx, bucket, version, accountIDs); err != nil {
+	if err := c.writeSnapshotAccountIDs(ctx, token.Bucket, version, accountIDs); err != nil {
 		return nil, err
 	}
 	return accountIDs, nil
@@ -980,6 +1004,32 @@ func (c *schedulerCache) SetAccount(ctx context.Context, account *service.Accoun
 	}
 	if len(accountIDs) == 0 {
 		return c.DeleteAccount(ctx, account.ID)
+	}
+	return nil
+}
+
+// Use the snapshot writer's chunking and change detection for bulk admin
+// edits. Match SetAccount's eviction behavior for unencodable records.
+func (c *schedulerCache) setAccounts(ctx context.Context, accounts []*service.Account) error {
+	values := make([]service.Account, 0, len(accounts))
+	for _, account := range accounts {
+		if account != nil && account.ID > 0 {
+			values = append(values, *account)
+		}
+	}
+	written, err := c.writeAccountIDs(ctx, values)
+	if err != nil || len(written) == len(values) {
+		return err
+	}
+	// writeAccountIDs preserves input order when skipping invalid records.
+	for i := range values {
+		if len(written) > 0 && written[0] == values[i].ID {
+			written = written[1:]
+			continue
+		}
+		if err := c.DeleteAccount(ctx, values[i].ID); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1233,6 +1283,10 @@ type schedulerAccountCacheChange struct {
 // 漏检由进程内快照缓存的直接复用时长与宽限期兜底。
 // 任一块执行出错时，此前已执行的块与出错的块都可能已有精简记录生效，返回时启动后台写入全局修订号。
 func (c *schedulerCache) writeAccountIDs(ctx context.Context, accounts []service.Account) ([]int64, error) {
+	return c.writeAccountPayloads(ctx, accounts, service.SchedulerBucketWriteToken{})
+}
+
+func (c *schedulerCache) writeAccountPayloads(ctx context.Context, accounts []service.Account, token service.SchedulerBucketWriteToken) ([]int64, error) {
 	if len(accounts) == 0 {
 		return nil, nil
 	}
@@ -1284,10 +1338,25 @@ func (c *schedulerCache) writeAccountIDs(ctx context.Context, accounts []service
 		}
 	}()
 	platforms := make([]string, 0, 2)
+	fenced := token.Bucket.Platform == service.PlatformOpenAI
 	for chunkIndex, start := 0, 0; start < len(writes); chunkIndex, start = chunkIndex+1, start+chunkSize {
 		end := min(start+chunkSize, len(writes))
 		chunk := writes[start:end]
 		pipe := c.rdb.Pipeline()
+		var keys []string
+		var values []any
+		if fenced {
+			keys = []string{schedulerBucketKey(schedulerEpochPrefix, token.Bucket), schedulerBucketKey(schedulerRetiredPrefix, token.Bucket)}
+			values = []any{token.Epoch}
+		}
+		set := func(key string, value any) {
+			if fenced {
+				keys = append(keys, key)
+				values = append(values, value)
+				return
+			}
+			pipe.Set(ctx, key, value, 0)
+		}
 		metaWrites := make([]metaWrite, 0, len(chunk))
 		queued := 0
 		for offset := range chunk {
@@ -1297,18 +1366,18 @@ func (c *schedulerCache) writeAccountIDs(ctx context.Context, accounts []service
 			}
 			write := chunk[offset]
 			if change.fullChanged {
-				pipe.Set(ctx, schedulerAccountKey(write.keyID), write.fullPayload, 0)
+				set(schedulerAccountKey(write.keyID), write.fullPayload)
 				queued++
 			}
 			if change.metaChanged {
-				if unconditional {
+				if unconditional && !fenced {
 					metaWrites = append(metaWrites, metaWrite{
 						platform: write.platform,
 						previous: pipe.SetArgs(ctx, schedulerAccountMetaKey(write.keyID), write.metaPayload, redis.SetArgs{Get: true}),
 					})
 				} else {
-					pipe.Set(ctx, schedulerAccountMetaKey(write.keyID), write.metaPayload, 0)
-					platformChanged = platformChanged || change.platformChanged
+					set(schedulerAccountMetaKey(write.keyID), write.metaPayload)
+					platformChanged = platformChanged || unconditional || change.platformChanged
 				}
 				queued++
 			}
@@ -1321,8 +1390,19 @@ func (c *schedulerCache) writeAccountIDs(ctx context.Context, accounts []service
 		}
 		if chunkIndex == lastWriteChunk {
 			for _, platform := range platforms {
-				pipe.Set(ctx, schedulerAccountMetaRevisionKeyForPlatform(platform), newSchedulerAccountMetaRevision(), 0)
+				set(schedulerAccountMetaRevisionKeyForPlatform(platform), newSchedulerAccountMetaRevision())
 			}
+		}
+		if fenced {
+			result, err := writeSnapshotAccountsScript.Run(ctx, c.rdb, keys, values...).Int64()
+			if err == nil {
+				err = schedulerBucketWriteResultError(result, token.Bucket)
+			}
+			if err != nil {
+				execFailed = true
+				return nil, err
+			}
+			continue
 		}
 		cmds, err := pipe.Exec(ctx)
 		if err != nil && !errors.Is(err, redis.Nil) {

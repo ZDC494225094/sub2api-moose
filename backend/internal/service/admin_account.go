@@ -676,6 +676,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 			return nil, err
 		}
 	}
+	if account.IsOpenAI() {
+		s.refreshOpenAIPoolsAfterCommit(ctx, appendOpenAIPoolIDs(nil, groupIDs))
+	}
 
 	AfterAccountCommit(ctx, func(_ context.Context) {
 		s.invalidateOpenAIVideoOptInCache()
@@ -1173,6 +1176,10 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
+	if updated != nil && account.IsOpenAI() && (input.Status != "" || input.GroupIDs != nil) {
+		groups := appendOpenAIPoolIDs(nil, account.GroupIDs)
+		s.refreshOpenAIPoolsAfterCommit(ctx, appendOpenAIPoolIDs(groups, updated.GroupIDs))
+	}
 	AfterAccountCommit(ctx, func(context.Context) {
 		s.invalidateOpenAIVideoOptInCache()
 	})
@@ -1316,7 +1323,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	// 避免多次 DB 查询。ollama_cloud 门禁需要读到「变更后状态」（credentials/extra 合并、
 	// status/schedulable 切换），所以携带这些输入时也必须预取。
 	var cachedTargets []*Account
-	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || hasProbeConfigUpdate || input.RateMultiplier != nil || input.Schedulable != nil || input.Status != "" || len(input.Extra) > 0 {
+	if len(input.Credentials) > 0 || input.ProxyID != nil || input.GroupIDs != nil || openAISettings.any() || input.ProbeEnabled != nil || hasProbeConfigUpdate || input.RateMultiplier != nil || input.Schedulable != nil || input.Status != "" || len(input.Extra) > 0 {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
@@ -1555,6 +1562,20 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		result.Results = append(result.Results, entry)
 	}
 
+	if input.Schedulable != nil || input.Status != "" || input.GroupIDs != nil {
+		var groups []int64
+		for _, account := range cachedTargets {
+			if account != nil && account.IsOpenAI() {
+				groups = appendOpenAIPoolIDs(groups, account.GroupIDs)
+			}
+		}
+		if len(groups) > 0 {
+			if input.GroupIDs != nil {
+				groups = appendOpenAIPoolIDs(groups, *input.GroupIDs)
+			}
+			s.refreshOpenAIPoolsAfterCommit(ctx, groups)
+		}
+	}
 	AfterAccountCommit(ctx, func(context.Context) {
 		s.invalidateOpenAIVideoOptInCache()
 	})
@@ -1741,6 +1762,9 @@ func (s *adminServiceImpl) ClearAccountError(ctx context.Context, id int64) (*Ac
 		}
 		s.invalidateOpenAIVideoOptInCache()
 	})
+	if account != nil && account.IsOpenAI() {
+		s.refreshOpenAIPoolsAfterCommit(ctx, appendOpenAIPoolIDs(nil, account.GroupIDs))
+	}
 	return account, nil
 }
 
@@ -1776,6 +1800,9 @@ func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, 
 	updated, err := s.accountRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if updated != nil && updated.IsOpenAI() {
+		s.refreshOpenAIPoolsAfterCommit(ctx, appendOpenAIPoolIDs(nil, updated.GroupIDs))
 	}
 	AfterAccountCommit(ctx, func(context.Context) {
 		s.invalidateOpenAIVideoOptInCache()

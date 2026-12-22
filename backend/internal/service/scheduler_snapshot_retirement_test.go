@@ -216,7 +216,7 @@ func TestSchedulerRebuildRetireAfterDBLoadFencesPublish(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() {
-		result <- svc.rebuildBuckets(context.Background(), []SchedulerBucket{bucket}, "retirement_race_b")
+		result <- svc.rebuildBuckets(context.Background(), []SchedulerBucket{bucket}, "retirement_race_b", schedulerRebuildOrdinary)
 	}()
 	select {
 	case <-dbReturned:

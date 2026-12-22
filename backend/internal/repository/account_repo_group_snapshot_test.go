@@ -13,6 +13,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSetSchedulableRollsBackWhenOutboxFails(t *testing.T) {
+	db, mock := newSQLMock(t)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	repo := newAccountRepositoryWithSQL(client, db, nil)
+	outboxErr := errors.New("outbox unavailable")
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE "accounts" SET .*"schedulable"`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO scheduler_outbox").WillReturnError(outboxErr)
+	mock.ExpectRollback()
+	require.ErrorIs(t, repo.SetSchedulable(t.Context(), 42, false), outboxErr)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestBindGroupsClearingLastGroupPublishesFormerMembership(t *testing.T) {
+	db, mock := newSQLMock(t)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	repo := newAccountRepositoryWithSQL(client, db, nil)
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT .* FROM "accounts" .* FOR UPDATE`).WithArgs(42).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+	mock.ExpectQuery(`SELECT .* FROM "account_groups"`).WithArgs(42).
+		WillReturnRows(sqlmock.NewRows([]string{"group_id"}).AddRow(81))
+	mock.ExpectExec(`DELETE FROM "account_groups"`).WithArgs(42).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO scheduler_outbox").
+		WithArgs(service.SchedulerOutboxEventAccountGroupsChanged, 42, nil, []byte(`{"group_ids":[81]}`)).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	require.NoError(t, repo.BindGroups(context.Background(), 42, nil))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestReplaceGroupAccountsPublishesChangedMembershipAtomically(t *testing.T) {
 	outboxErr := errors.New("outbox unavailable")
 	for _, tc := range []struct {

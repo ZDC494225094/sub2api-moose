@@ -277,7 +277,7 @@ func TestSchedulerRebuildBatchReusesSingleForcedQueryAndKeepsSnapshotsIndependen
 	}
 	svc := newBatchQueryTestService(cache, repo, config.RunModeStandard)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "first"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "first", schedulerRebuildOrdinary))
 	queryKey := batchAccountQueryKey{groupID: groupID, platform: PlatformOpenAI}
 	require.Equal(t, 1, repo.callCount(queryKey))
 	for _, bucket := range []SchedulerBucket{single, forced} {
@@ -293,7 +293,7 @@ func TestSchedulerRebuildBatchReusesSingleForcedQueryAndKeepsSnapshotsIndependen
 	_, _, _, forcedWrites := cache.bucketState(forced)
 	require.NotEqual(t, singleWrites[0].token.Epoch, forcedWrites[0].token.Epoch)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "second"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "second", schedulerRebuildOrdinary))
 	require.Equal(t, 2, repo.callCount(queryKey), "successful results must not be cached across rebuild batches")
 	for _, bucket := range []SchedulerBucket{single, forced} {
 		locks, attempts, version, writes := cache.bucketState(bucket)
@@ -314,7 +314,7 @@ func TestSchedulerRebuildBatchReusesAccountPayloadForSingleForced(t *testing.T) 
 	svc := newBatchQueryTestService(cache, repo, config.RunModeStandard)
 
 	for run := 1; run <= 2; run++ {
-		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "reuse"))
+		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "reuse", schedulerRebuildOrdinary))
 		full, idOnly := cache.reuseCounts(single)
 		require.Equal(t, run, full)
 		require.Zero(t, idOnly)
@@ -334,7 +334,7 @@ func TestSchedulerRebuildBatchDoesNotReuseAccountPayloadAfterFirstWriterFailure(
 	cache.setErrors[single] = wantErr
 	svc := newBatchQueryTestService(cache, newBatchAccountQueryRepo(), config.RunModeStandard)
 
-	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "failure")
+	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "failure", schedulerRebuildOrdinary)
 	require.ErrorIs(t, err, wantErr)
 	full, idOnly := cache.reuseCounts(single)
 	require.Equal(t, 1, full)
@@ -356,7 +356,7 @@ func TestSchedulerRebuildBatchDoesNotReuseAccountPayloadAfterLateFirstWriterFail
 	cache.fullLateErr[single] = wantErr
 	svc := newBatchQueryTestService(cache, newBatchAccountQueryRepo(), config.RunModeStandard)
 
-	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "late-failure")
+	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "late-failure", schedulerRebuildOrdinary)
 	require.ErrorIs(t, err, wantErr)
 	full, idOnly := cache.reuseCounts(single)
 	require.Equal(t, 1, full)
@@ -377,7 +377,7 @@ func TestSchedulerRebuildBatchDoesNotReuseAccountPayloadAfterLockBusy(t *testing
 	cache.lockBusy[single] = true
 	svc := newBatchQueryTestService(cache, newBatchAccountQueryRepo(), config.RunModeStandard)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "busy"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "busy", schedulerRebuildOrdinary))
 	full, idOnly := cache.reuseCounts(single)
 	require.Zero(t, full)
 	require.Zero(t, idOnly)
@@ -398,7 +398,7 @@ func TestSchedulerRebuildBatchKeepsMixedAndDifferentQueriesOnFullWrites(t *testi
 	cache := newBatchSnapshotAccountIDCache()
 	svc := newBatchQueryTestService(cache, newBatchAccountQueryRepo(), config.RunModeStandard)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{openAISingle, openAIForced, anthropicSingle, anthropicMixed}, "scope"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{openAISingle, openAIForced, anthropicSingle, anthropicMixed}, "scope", schedulerRebuildOrdinary))
 	full, idOnly := cache.reuseCounts(openAISingle)
 	require.Equal(t, 1, full)
 	require.Zero(t, idOnly)
@@ -427,7 +427,7 @@ func TestSchedulerRebuildBatchPropagatesAccountIDOnlyWriteFailure(t *testing.T) 
 	cache.idOnlyError[forced] = wantErr
 	svc := newBatchQueryTestService(cache, newBatchAccountQueryRepo(), config.RunModeStandard)
 
-	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "id-error")
+	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "id-error", schedulerRebuildOrdinary)
 	require.ErrorIs(t, err, wantErr)
 	full, idOnly := cache.reuseCounts(forced)
 	require.Zero(t, full, "ID-only 失败不得静默回退为完整写")
@@ -442,7 +442,7 @@ func TestSchedulerRebuildBatchReusesSuccessfulEmptyAccountIDs(t *testing.T) {
 	cache.returnEmpty = true
 	svc := newBatchQueryTestService(cache, newBatchAccountQueryRepo(), config.RunModeStandard)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "empty"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "empty", schedulerRebuildOrdinary))
 	full, idOnly := cache.reuseCounts(single)
 	require.Equal(t, 1, full)
 	require.Zero(t, idOnly)
@@ -460,7 +460,7 @@ func TestSchedulerRebuildBatchReusesAccountPayloadForSimpleGroupZero(t *testing.
 	cache := newBatchSnapshotAccountIDCache()
 	svc := newBatchQueryTestService(cache, newBatchAccountQueryRepo(), config.RunModeSimple)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "simple"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "simple", schedulerRebuildOrdinary))
 	full, idOnly := cache.reuseCounts(single)
 	require.Equal(t, 1, full)
 	require.Zero(t, idOnly)
@@ -500,7 +500,7 @@ func TestSchedulerRebuildBatchKeepsMixedAndDifferentKeysIndependent(t *testing.T
 	repo := newBatchAccountQueryRepo()
 	svc := newBatchQueryTestService(cache, repo, config.RunModeStandard)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), buckets, "test"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), buckets, "test", schedulerRebuildOrdinary))
 	require.Equal(t, 1, repo.callCount(batchAccountQueryKey{groupID: groupID, platform: PlatformAnthropic}))
 	require.Equal(t, 1, repo.callCount(batchAccountQueryKey{groupID: groupID, platform: PlatformAnthropic, mixed: true}))
 	require.Equal(t, 1, repo.callCount(batchAccountQueryKey{groupID: groupID + 1, platform: PlatformAnthropic}))
@@ -521,7 +521,7 @@ func TestSchedulerRebuildBatchKeepsSimpleModeBucketGroupsIndependent(t *testing.
 	repo := newBatchAccountQueryRepo()
 	svc := newBatchQueryTestService(cache, repo, config.RunModeSimple)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test", schedulerRebuildOrdinary))
 	require.Equal(t, 2, repo.callCount(batchAccountQueryKey{platform: PlatformOpenAI}))
 }
 
@@ -554,7 +554,7 @@ func TestSchedulerRebuildBatchDoesNotCacheMixedOrHistoricalQueries(t *testing.T)
 			}
 			queries := newSchedulerAccountQueryCache(tasks)
 
-			require.NoError(t, svc.rebuildPreparedBucketTasks(context.Background(), tasks, "test", false, queries))
+			require.NoError(t, svc.rebuildPreparedBucketTasks(context.Background(), tasks, "test", schedulerRebuildOrdinary, queries))
 			require.Equal(t, 2, repo.callCount(tc.key))
 			require.Empty(t, queries.accounts)
 			locks, attempts, version, _ := cache.bucketState(tc.bucket)
@@ -579,7 +579,7 @@ func TestSchedulerRebuildBatchRetriesQueryFailureForFollowingBucket(t *testing.T
 	cache := newBatchSnapshotCache()
 	svc := newBatchQueryTestService(cache, repo, config.RunModeStandard)
 
-	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test")
+	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test", schedulerRebuildOrdinary)
 	require.ErrorIs(t, err, wantErr)
 	require.Equal(t, 2, repo.callCount(key), "failed queries must not enter the batch cache")
 	_, singleAttempts, singleVersion, _ := cache.bucketState(single)
@@ -632,7 +632,7 @@ func TestSchedulerRebuildBatchPreservesLockBusyAndFencingPolicy(t *testing.T) {
 		repo := newBatchAccountQueryRepo()
 		svc := newBatchQueryTestService(cache, repo, config.RunModeStandard)
 
-		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test"))
+		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test", schedulerRebuildOrdinary))
 		require.Equal(t, 1, repo.callCount(batchAccountQueryKey{groupID: groupID, platform: PlatformOpenAI}))
 		_, singleAttempts, _, _ := cache.bucketState(single)
 		_, forcedAttempts, forcedVersion, _ := cache.bucketState(forced)
@@ -671,7 +671,7 @@ func TestSchedulerRebuildBatchPreservesLockBusyAndFencingPolicy(t *testing.T) {
 		repo := newBatchAccountQueryRepo()
 		svc := newBatchQueryTestService(cache, repo, config.RunModeStandard)
 
-		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test"))
+		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test", schedulerRebuildOrdinary))
 		require.Equal(t, 1, repo.callCount(batchAccountQueryKey{groupID: groupID, platform: PlatformOpenAI}))
 		_, singleAttempts, singleVersion, _ := cache.bucketState(single)
 		_, forcedAttempts, forcedVersion, _ := cache.bucketState(forced)
@@ -713,7 +713,7 @@ func TestSchedulerRebuildBatchReleasesResultsAfterLastConsumer(t *testing.T) {
 	}
 	svc := newBatchQueryTestService(cache, repo, config.RunModeStandard)
 
-	err := svc.rebuildPreparedBucketTasks(context.Background(), tasks, "test", false, queries)
+	err := svc.rebuildPreparedBucketTasks(context.Background(), tasks, "test", schedulerRebuildOrdinary, queries)
 	require.ErrorIs(t, err, wantLockErr)
 	require.LessOrEqual(t, maxResident, 1, "adjacent single/forced pairs must not accumulate full-batch results")
 	require.Empty(t, queries.accounts)
@@ -779,7 +779,7 @@ func BenchmarkSchedulerRebuildBatchQueryReuse(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if err := svc.rebuildBuckets(context.Background(), buckets, "benchmark"); err != nil {
+				if err := svc.rebuildBuckets(context.Background(), buckets, "benchmark", schedulerRebuildOrdinary); err != nil {
 					b.Fatal(err)
 				}
 			}
