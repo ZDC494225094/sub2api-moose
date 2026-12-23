@@ -43,6 +43,33 @@ func TestGatewayCallerStreamsAndSendsOnlyTheTemplate(t *testing.T) {
 	require.False(t, hasMax, "no output cap unless configured")
 }
 
+func TestGatewayCallerMarksStreamWithoutCompletionSignalsTruncated(t *testing.T) {
+	const partialSVG = `<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(raw, &body))
+		_, hasMax := body["max_tokens"]
+		require.False(t, hasMax, "zero means no max_tokens parameter")
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, err := json.Marshal(map[string]any{
+			"choices": []any{map[string]any{
+				"delta": map[string]string{"content": partialSVG},
+			}},
+		})
+		require.NoError(t, err)
+		_, _ = io.WriteString(w, "data: "+string(chunk)+"\n\n")
+	}))
+	defer srv.Close()
+
+	g := &GatewayCaller{BaseURL: func() string { return srv.URL }}
+	out, err := g.Call(context.Background(), CallRequest{APIKey: "k", Model: "m", Prompt: "draw", Timeout: 5 * time.Second})
+	require.NoError(t, err)
+	require.Equal(t, partialSVG, out.Content)
+	require.True(t, out.Truncated, "EOF without a finish reason or [DONE] marks the reply truncated")
+}
+
 func TestGatewayCallerClassifiesErrors(t *testing.T) {
 	status := http.StatusBadGateway
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

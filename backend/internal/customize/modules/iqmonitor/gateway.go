@@ -116,6 +116,7 @@ func (g *GatewayCaller) Call(ctx context.Context, req CallRequest) (CallResult, 
 	}
 	var content strings.Builder
 	sawData := false
+	sawDone := false
 	var streamErr string
 	reader := bufio.NewReaderSize(io.LimitReader(resp.Body, maxResponseBytes), 64<<10)
 	plain := &bytes.Buffer{}
@@ -125,7 +126,9 @@ func (g *GatewayCaller) Call(ctx context.Context, req CallRequest) (CallResult, 
 		if strings.HasPrefix(trimmed, "data:") {
 			sawData = true
 			data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-			if data != "" && data != "[DONE]" {
+			if data == "[DONE]" {
+				sawDone = true
+			} else if data != "" {
 				if msg := applyChunk(data, &content, &result); msg != "" {
 					streamErr = msg
 				}
@@ -159,6 +162,12 @@ func (g *GatewayCaller) Call(ctx context.Context, req CallRequest) (CallResult, 
 	}
 	result.Content = content.String()
 	result.Truncated = isTruncation(result.FinishReason)
+	if sawData && (!sawDone || result.FinishReason == "") {
+		// A normal chat-completion stream includes a finish reason and ends
+		// with [DONE]. EOF without either signal may leave a renderable but
+		// incomplete document, so keep it for inspection and mark it truncated.
+		result.Truncated = true
+	}
 	if streamErr != "" && strings.TrimSpace(result.Content) == "" {
 		return result, &CallError{Message: streamErr, Retryable: true, Result: result}
 	}
