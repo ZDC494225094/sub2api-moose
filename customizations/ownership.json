@@ -204,6 +204,7 @@
     "patterns": [
       "^backend/internal/customize/modules/sitecustomization/",
       "^frontend/src/extensions/modules/site-customization/",
+      "^frontend/public/guide-images/[a-z0-9-]+\\.webp$",
       "[Ss]etting",
       "setting_",
       "[Ff]ooter",

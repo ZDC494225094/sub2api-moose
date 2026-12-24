@@ -11,7 +11,7 @@ import (
 
 const ID = "user-guide"
 
-const DefaultTitle = "使用手册：从注册到用上 Claude Code / Codex"
+const DefaultTitle = "麋鹿云接入指南"
 
 //go:embed default.md
 var defaultContent string

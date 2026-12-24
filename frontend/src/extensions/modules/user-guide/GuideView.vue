@@ -35,47 +35,82 @@
         <h1>文档暂时无法加载</h1>
         <p>{{ loadError }}</p>
       </div>
-      <div v-else class="guide-layout">
-        <aside class="guide-toc" aria-label="文档目录">
-          <div class="guide-toc-card">
-            <p class="guide-toc-title">本页目录</p>
-            <a
-              v-for="item in toc"
-              :key="item.id"
-              :href="`#${item.id}`"
-              :class="{ 'is-h3': item.level === 3, 'is-active': item.id === activeId }"
-              :aria-current="item.id === activeId ? 'location' : undefined"
-            >{{ item.text }}</a>
-          </div>
+      <div v-else :id="chapterId" class="guide-layout" :class="{ 'guide-chapters': manual.chapters }">
+        <aside v-if="manual.toc.length" ref="tocRef" class="guide-toc" aria-label="文档目录" @keydown.esc="menuOpen = false">
+          <button
+            type="button"
+            class="guide-menu-toggle"
+            aria-controls="guide-menu"
+            :aria-expanded="menuOpen"
+            @click="menuOpen = !menuOpen"
+          >
+            <span>目录</span>
+            <strong>{{ currentItem?.text }}</strong>
+          </button>
+          <nav id="guide-menu" ref="menuRef" class="guide-toc-card" :class="{ 'is-open': menuOpen }">
+            <p v-if="!manual.chapters" class="guide-toc-title">本页目录</p>
+            <template v-for="item in manual.toc" :key="item.id">
+              <p v-if="manual.chapters && item.level === 2" class="guide-toc-title">{{ item.text }}</p>
+              <a
+                v-else
+                :href="'#' + item.id"
+                :class="{ 'is-h3': !manual.chapters && item.level === 3, 'is-active': item.id === activeId }"
+                :aria-current="item.id === activeId ? 'location' : undefined"
+                @click="onLinkClick"
+              >{{ item.text }}</a>
+            </template>
+          </nav>
         </aside>
-        <article class="guide-article">
-          <p class="guide-eyebrow">文档中心</p>
-          <h1 class="guide-title">{{ title }}</h1>
+        <article class="guide-article" :class="{ 'guide-index': isIndex }">
+          <p v-if="!manual.chapters" class="guide-eyebrow">文档中心</p>
+          <h1 class="guide-title">{{ pageTitle }}</h1>
           <p v-if="updatedText" class="guide-meta">更新于 {{ updatedText }}</p>
-          <!-- Content is admin-authored markdown, rendered through marked + DOMPurify. -->
+          <!-- Admin-authored markdown, rendered through marked + DOMPurify. -->
           <!-- eslint-disable-next-line vue/no-v-html -->
           <div ref="contentRef" class="markdown-body" v-html="html" @click="onContentClick"></div>
+          <a v-if="chapterId && !isIndex" class="guide-return" :href="'#' + firstChapter?.id" @click="onLinkClick">
+            ← {{ firstChapter?.text }}
+          </a>
         </article>
       </div>
     </main>
 
-    <div v-if="lightbox" class="guide-lightbox" @click="lightbox = ''">
-      <img :src="lightbox" alt="" />
-    </div>
+    <dialog ref="dialogRef" class="guide-lightbox" aria-label="查看截图" @close="lightbox = null">
+      <template v-if="lightbox">
+        <div class="guide-lightbox-controls">
+          <span>{{ lightbox.alt }}</span>
+          <button type="button" @click="fullSize = !fullSize">{{ fullSize ? '适应屏幕' : '放大查看' }}</button>
+          <button type="button" autofocus @click="dialogRef?.close()">关闭</button>
+        </div>
+        <div class="guide-image-viewer" :class="{ 'is-full': fullSize }" @click.self="dialogRef?.close()">
+          <img
+            :src="lightbox.src"
+            :alt="lightbox.alt"
+            :width="fullSize ? lightbox.width * 2 : undefined"
+            @click="fullSize = !fullSize"
+          />
+        </div>
+      </template>
+    </dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onClickOutside } from '@vueuse/core'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useAppStore, useAuthStore } from '@/stores'
+import { useClipboard } from '@/composables/useClipboard'
 import { guideAPI } from './api'
-import { renderMarkdown, type GuideTocItem } from './render'
+import { renderMarkdown, type GuideContent } from './render'
 import '@/features/premium-home/runtime/premium-home.css'
 import './guide.css'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+const { copyToClipboard } = useClipboard()
 
 const siteName = computed(() => appStore.cachedPublicSettings?.site_name || appStore.siteName || 'AI Hub')
 const siteLogo = computed(() => appStore.cachedPublicSettings?.site_logo || appStore.siteLogo || '')
@@ -84,12 +119,47 @@ const isAuthenticated = computed(() => authStore.isAuthenticated)
 const loading = ref(true)
 const loadError = ref('')
 const title = ref('')
-const html = ref('')
-const toc = ref<GuideTocItem[]>([])
-const lightbox = ref('')
 const updatedAt = ref<string | null>(null)
-const activeId = ref('')
-const contentRef = ref<HTMLElement | null>(null)
+const manual = shallowRef<GuideContent>({ toc: [], html: '' })
+const tocRef = ref<HTMLElement>()
+const menuRef = ref<HTMLElement>()
+const menuOpen = ref(false)
+const contentRef = ref<HTMLElement>()
+const activeHeading = ref('')
+const dialogRef = ref<HTMLDialogElement>()
+const lightbox = ref<{ src: string; alt: string; width: number } | null>(null)
+const fullSize = ref(false)
+
+const firstChapter = computed(() => manual.value.toc.find(item => item.level === 3))
+const chapterId = computed(() => {
+  const chapters = manual.value.chapters
+  if (!chapters) return undefined
+  const requested = route.hash.slice(1)
+  return chapters.has(requested) ? requested : firstChapter.value?.id
+})
+const isIndex = computed(() => !!chapterId.value && chapterId.value === firstChapter.value?.id)
+const activeId = computed(() => chapterId.value || activeHeading.value)
+const currentItem = computed(() => manual.value.toc.find(item => item.id === activeId.value))
+const pageTitle = computed(() => chapterId.value && !isIndex.value ? currentItem.value?.text : title.value)
+const html = computed(() => manual.value.chapters?.get(chapterId.value || '') ?? manual.value.html)
+
+onClickOutside(tocRef, () => { menuOpen.value = false })
+
+watch(chapterId, () => {
+  menuOpen.value = false
+  if (dialogRef.value?.open) dialogRef.value.close()
+  if (chapterId.value) document.title = isIndex.value ? title.value : pageTitle.value + ' · ' + title.value
+})
+
+watch([activeId, menuOpen], () => {
+  const menu = menuRef.value
+  const link = menu?.querySelector<HTMLElement>('.is-active')
+  if (!menu || !link || !menu.clientHeight) return
+  const offset = link.getBoundingClientRect().top - menu.getBoundingClientRect().top
+  if (offset < 0 || offset + link.offsetHeight > menu.clientHeight) {
+    menu.scrollTop += offset - menu.clientHeight / 2
+  }
+}, { flush: 'post' })
 
 const updatedText = computed(() => {
   if (!updatedAt.value) return ''
@@ -106,7 +176,7 @@ function watchHeadings() {
   if (!root || typeof IntersectionObserver === 'undefined') return
   const headings = Array.from(root.querySelectorAll<HTMLElement>('h2[id], h3[id]'))
   if (headings.length === 0) return
-  activeId.value = headings[0].id
+  activeHeading.value = headings[0].id
   const visible = new Set<string>()
   headingObserver = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
@@ -115,21 +185,68 @@ function watchHeadings() {
     })
     const first = headings.find((heading) => visible.has(heading.id))
     if (first) {
-      activeId.value = first.id
+      activeHeading.value = first.id
       return
     }
     // Between headings: keep the last one that scrolled above the band.
     const passed = headings.filter((heading) => heading.getBoundingClientRect().top < 120)
-    if (passed.length > 0) activeId.value = passed[passed.length - 1].id
+    if (passed.length > 0) activeHeading.value = passed[passed.length - 1].id
   }, { rootMargin: '-96px 0px -60% 0px' })
   headings.forEach((heading) => headingObserver?.observe(heading))
 }
 
-function onContentClick(e: MouseEvent) {
-  const target = e.target as HTMLElement
-  if (target.tagName === 'IMG') {
-    lightbox.value = (target as HTMLImageElement).src
+function showSteps(steps: HTMLDetailsElement, open: boolean) {
+  steps.open = open
+  const summary = steps.querySelector('summary')
+  summary?.focus({ preventScroll: true })
+  summary?.scrollIntoView()
+}
+
+function onLinkClick(event: MouseEvent) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  menuOpen.value = false
+  const anchor = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#"]')
+  if (anchor && manual.value.chapters?.has(anchor.hash.slice(1))) {
+    event.preventDefault()
+    // A prerequisite may link to the next set of steps on this same page.
+    const steps = contentRef.value?.querySelector<HTMLDetailsElement>(
+      'details[data-chapter="' + anchor.hash.slice(1) + '"]',
+    )
+    if (steps && contentRef.value?.contains(anchor)) {
+      showSteps(steps, true)
+      return
+    }
+    void router.push({ hash: anchor.hash })
   }
+}
+
+async function onContentClick(event: MouseEvent) {
+  const target = event.target as Element
+  if (target.closest('a')) return onLinkClick(event)
+  const button = target.closest('button')
+  if (button?.classList.contains('guide-resume')) {
+    const steps = button.closest('details')
+    if (steps) showSteps(steps, false)
+    return
+  }
+  if (button?.classList.contains('guide-copy-code')) {
+    const code = button.previousElementSibling?.textContent?.replace(/\n$/, '')
+    if (code && await copyToClipboard(code, '已复制')) {
+      button.textContent = '已复制'
+      window.setTimeout(() => { button.textContent = '复制' }, 1800)
+    }
+    return
+  }
+  const img = target instanceof HTMLImageElement ? target : button?.querySelector('img')
+  if (!img) return
+  fullSize.value = false
+  lightbox.value = {
+    src: img.src,
+    alt: img.alt,
+    width: img.naturalWidth || img.width,
+  }
+  await nextTick()
+  dialogRef.value?.showModal()
 }
 
 onMounted(async () => {
@@ -141,16 +258,17 @@ onMounted(async () => {
     title.value = cfg.title
     updatedAt.value = cfg.is_default ? null : cfg.updated_at
     document.title = cfg.title
-    const rendered = renderMarkdown(cfg.content_md)
-    html.value = rendered.html
-    toc.value = rendered.toc
+    manual.value = renderMarkdown(cfg.content_md)
   } catch {
     loadError.value = '文档中心暂时不可用，请稍后再试。'
   } finally {
     loading.value = false
   }
+  if (manual.value.chapters) return
   await nextTick()
   watchHeadings()
+  const target = document.getElementById(route.hash.slice(1))
+  if (target && contentRef.value?.contains(target)) target.scrollIntoView()
 })
 
 onBeforeUnmount(() => headingObserver?.disconnect())

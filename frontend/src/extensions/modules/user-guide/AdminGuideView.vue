@@ -5,7 +5,7 @@
         <div>
           <h1 class="guide-admin-title">用户手册</h1>
           <p class="guide-admin-sub">
-            文档中心（/docs）显示的手册内容。保存后立即生效；图片放在站内 /guide-images/ 目录下，正文里用 Markdown 图片语法引用。
+            文档中心（/docs）显示这里的内容。图片放在站内 /guide-images/ 目录下，正文里用 Markdown 图片语法引用。
           </p>
         </div>
         <div class="guide-admin-actions">
@@ -51,7 +51,9 @@
         </div>
       </div>
       <p class="guide-admin-hint">
-        支持 Markdown：## 二级标题会进入左侧目录；截图用 ![说明](/guide-images/文件名.jpg) 引用站内图片，也可以填外部图片地址；代码块用三个反引号包裹。
+        标题末尾加 {#id} 可设置跳转地址。保留首行的 guide:chapters 标记时，## 用于目录分组，### 用于分页。预览会连续展示所有章节。
+        用 &gt; [标题](#id) 在当前教程里展开另一章。被引用章节末尾的 &lt;nav&gt; 导航会换成「收起并继续下一步」。
+        截图示例为 ![说明](/guide-images/文件名.webp "图注 | 800x450")，尺寸可省略。
       </p>
     </div>
 
@@ -93,7 +95,7 @@ const mode = ref<'edit' | 'split' | 'preview'>('split')
 const confirmReset = ref(false)
 
 const dirty = computed(() => title.value !== savedTitle.value || content.value !== savedContent.value)
-const previewHtml = computed(() => renderMarkdown(content.value).html)
+const previewHtml = computed(() => renderMarkdown(content.value, false).html)
 
 function formatTime(v: string) {
   const d = new Date(v)
@@ -330,47 +332,81 @@ onMounted(load)
 .guide-preview-body {
   line-height: 1.8;
   font-size: 14.5px;
+  overflow-wrap: anywhere;
   color: #2c3e55;
 }
 
-.guide-preview-body img {
+.guide-preview-body :deep(:is(h2, h3, h4)) {
+  font-weight: 650;
+  margin: 20px 0 8px;
+  line-height: 1.5;
+}
+
+.guide-preview-body :deep(h2) {
+  font-size: 19px;
+  border-top: 1px solid #e7dfce;
+  padding-top: 12px;
+}
+
+.guide-preview-body :deep(h3) {
+  font-size: 17px;
+}
+
+.guide-preview-body :deep(:is(p, details, pre, table)) {
+  margin: 8px 0;
+}
+
+.guide-preview-body :deep(a) {
+  color: #b45309;
+}
+
+.guide-preview-body :deep(img) {
   max-width: 100%;
+  height: auto;
+  margin: 0 auto;
   border-radius: 8px;
   border: 1px solid #e7dfce;
 }
 
-.guide-preview-body pre {
+.guide-preview-body :deep(a img[src^="/guide-images/icon-"]) {
+  display: inline-block;
+  width: 24px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.guide-preview-body :deep(pre) {
   background: #1f2937;
   color: #e5e7eb;
   border-radius: 8px;
   padding: 10px 12px;
-  overflow-x: auto;
+  white-space: pre-wrap;
 }
 
-.guide-preview-body code {
+.guide-preview-body :deep(code) {
   background: #f1ead8;
   border-radius: 4px;
   padding: 0 4px;
 }
 
-.guide-preview-body pre code {
+.guide-preview-body :deep(pre code) {
   background: none;
   padding: 0;
 }
 
-.guide-preview-body table {
+.guide-preview-body :deep(table) {
   border-collapse: collapse;
+  table-layout: fixed;
   width: 100%;
 }
 
-.guide-preview-body th,
-.guide-preview-body td {
+.guide-preview-body :deep(:is(th, td)) {
   border: 1px solid #e7dfce;
   padding: 6px 8px;
   text-align: left;
 }
 
-.guide-preview-body blockquote {
+.guide-preview-body :deep(blockquote) {
   background: #fbf3dc;
   border-left: 4px solid #d97706;
   margin: 10px 0;
