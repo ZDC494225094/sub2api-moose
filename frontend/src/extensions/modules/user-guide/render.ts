@@ -36,9 +36,28 @@ function buildToc(body: Element, chapterGuide: boolean): GuideTocItem[] {
   return toc
 }
 
-function formatScreenshots(body: Element, interactive: boolean) {
+const screenshotPath = /^\/guide-images\/(?!icon-)[\w-]+\.webp$/i
+
+// The upload directory can be unavailable even while the site is healthy.
+// Retry once using the copy packaged with this release.
+export function useLocalScreenshot(event: Event) {
+  const img = event.target
+  if (!(img instanceof HTMLImageElement)) return
+  const local = img.dataset.localScreenshot
+  if (!local || !screenshotPath.test(local)) return
+  delete img.dataset.localScreenshot
+  img.src = local
+}
+
+function formatScreenshots(body: Element, interactive: boolean, imageBaseURL: string) {
   const doc = body.ownerDocument
   body.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
+    delete img.dataset.localScreenshot
+    const path = img.getAttribute('src') || ''
+    if (imageBaseURL.startsWith('https://') && screenshotPath.test(path)) {
+      img.dataset.localScreenshot = path
+      img.src = imageBaseURL.replace(/\/+$/, '') + path.slice('/guide-images'.length)
+    }
     img.setAttribute('loading', 'lazy')
     img.setAttribute('decoding', 'async')
     const paragraph = img.parentElement
@@ -123,7 +142,7 @@ function collectChapters(body: Element): Map<string, string> {
 }
 
 /** Render the public manual or its continuous, non-interactive admin preview. */
-export function renderMarkdown(md: string, interactive = true): GuideContent {
+export function renderMarkdown(md: string, interactive = true, imageBaseURL = ''): GuideContent {
   if (!md.trim()) return { html: '', toc: [] }
   const raw = marked.parse(md, { breaks: true, gfm: true, async: false })
   const body = DOMPurify.sanitize(raw, { RETURN_DOM: true, ADD_ATTR: ['target'] })
@@ -131,7 +150,7 @@ export function renderMarkdown(md: string, interactive = true): GuideContent {
   const chapterGuide = interactive && md.trimStart().startsWith('<!-- guide:chapters -->')
     && !!body.querySelector(':scope > h3')
   const toc = buildToc(body, chapterGuide)
-  formatScreenshots(body, interactive)
+  formatScreenshots(body, interactive, imageBaseURL)
   if (interactive) {
     body.querySelectorAll('pre > code').forEach((code) => {
       const button = body.ownerDocument.createElement('button')

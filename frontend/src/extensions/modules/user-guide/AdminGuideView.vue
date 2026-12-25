@@ -5,7 +5,8 @@
         <div>
           <h1 class="guide-admin-title">用户手册</h1>
           <p class="guide-admin-sub">
-            文档中心（/docs）显示这里的内容。图片放在站内 /guide-images/ 目录下，正文里用 Markdown 图片语法引用。
+            文档中心（/docs）显示这里的内容。截图使用 /guide-images/ 下的文件名，支持 Markdown 图片语法。
+            <span v-if="imageBaseURL">当前从 {{ imageBaseURL }} 加载截图，加载失败时使用站内原图。</span>
           </p>
         </div>
         <div class="guide-admin-actions">
@@ -47,13 +48,13 @@
           <h2 class="guide-admin-preview-title">{{ title }}</h2>
           <!-- Admin-authored markdown preview, rendered through marked + DOMPurify. -->
           <!-- eslint-disable-next-line vue/no-v-html -->
-          <div class="markdown-body guide-preview-body" v-html="previewHtml"></div>
+          <div class="markdown-body guide-preview-body" v-html="previewHtml" @error.capture="useLocalScreenshot"></div>
         </div>
       </div>
       <p class="guide-admin-hint">
         标题末尾加 {#id} 可设置跳转地址。保留首行的 guide:chapters 标记时，## 用于目录分组，### 用于分页。预览会连续展示所有章节。
         用 &gt; [标题](#id) 在当前教程里展开另一章。被引用章节末尾的 &lt;nav&gt; 导航会换成「收起并继续下一步」。
-        截图示例为 ![说明](/guide-images/文件名.webp "图注 | 800x450")，尺寸可省略。
+        截图示例为 ![说明](/guide-images/mp-anti.webp "magpie | 3270x2304")，尺寸填写原图宽高，可省略。
       </p>
     </div>
 
@@ -78,12 +79,13 @@
 import { computed, onMounted, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { guideAPI } from './api'
-import { renderMarkdown } from './render'
+import { guideAPI, type GuideConfig } from './api'
+import { renderMarkdown, useLocalScreenshot } from './render'
 import './guide.css'
 
 const title = ref('')
 const content = ref('')
+const imageBaseURL = ref('')
 const savedTitle = ref('')
 const savedContent = ref('')
 const updatedAt = ref<string | null>(null)
@@ -95,16 +97,17 @@ const mode = ref<'edit' | 'split' | 'preview'>('split')
 const confirmReset = ref(false)
 
 const dirty = computed(() => title.value !== savedTitle.value || content.value !== savedContent.value)
-const previewHtml = computed(() => renderMarkdown(content.value, false).html)
+const previewHtml = computed(() => renderMarkdown(content.value, false, imageBaseURL.value).html)
 
 function formatTime(v: string) {
   const d = new Date(v)
   return Number.isNaN(d.getTime()) ? v : d.toLocaleString('zh-CN', { hour12: false })
 }
 
-function apply(cfg: { title: string; content_md: string; updated_at: string | null; is_default: boolean }) {
+function apply(cfg: GuideConfig) {
   title.value = cfg.title
   content.value = cfg.content_md
+  imageBaseURL.value = cfg.image_base_url || ''
   savedTitle.value = cfg.title
   savedContent.value = cfg.content_md
   updatedAt.value = cfg.updated_at

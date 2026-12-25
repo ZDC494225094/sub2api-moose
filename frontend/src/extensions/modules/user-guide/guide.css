@@ -198,8 +198,8 @@
   display: none;
 }
 
-.docs-home .guide-shell {
-  max-width: 1296px;
+.docs-home .shell.guide-shell {
+  width: min(1480px, calc(100% - 64px));
 }
 
 .guide-article:only-child {
@@ -416,6 +416,25 @@
   padding: 0;
 }
 
+.guide-figure .guide-zoom::after {
+  content: '点击放大';
+  display: block;
+  margin-top: 6px;
+  color: var(--blue);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.guide-figure .guide-zoom:has(+ figcaption)::after {
+  display: none;
+}
+
+.guide-figure .guide-zoom + figcaption::after {
+  content: '点击图片放大';
+  margin-left: 12px;
+  color: var(--blue);
+}
+
 .guide-article .markdown-body pre:has(.guide-copy-code) {
   display: flex;
   gap: 12px;
@@ -507,20 +526,23 @@ html:has(.guide-lightbox[open]) {
 .guide-image-viewer img {
   flex: none;
   margin: auto;
+  width: auto;
   height: auto;
-  min-width: min(360px, 100%);
+  min-width: 0;
   max-width: 100%;
   max-height: 100%;
-  object-fit: contain;
-  border-radius: 10px;
+  user-select: none;
   cursor: zoom-in;
 }
 
 .guide-image-viewer.is-full img {
-  min-width: min(600px, 175%);
-  max-width: 250%;
+  max-width: none;
   max-height: none;
-  cursor: zoom-out;
+  cursor: grab;
+}
+
+.guide-image-viewer.is-full img:active {
+  cursor: grabbing;
 }
 
 @media (max-width: 1190px) {
@@ -530,6 +552,24 @@ html:has(.guide-lightbox[open]) {
 }
 
 @media (max-width: 860px) {
+  .docs-home .shell.guide-shell {
+    width: calc(100% - 32px);
+  }
+
+  .guide-lightbox-controls {
+    padding: 10px;
+    gap: 6px;
+  }
+
+  .guide-lightbox-controls span {
+    max-height: 6em;
+    overflow: auto;
+  }
+
+  .guide-image-viewer {
+    padding: 4px;
+  }
+
   .guide-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;

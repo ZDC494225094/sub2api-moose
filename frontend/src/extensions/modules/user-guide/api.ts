@@ -5,6 +5,7 @@ export interface GuideConfig {
   content_md: string
   updated_at: string | null
   is_default: boolean
+  image_base_url?: string
 }
 
 export interface GuideAdminConfig extends GuideConfig {

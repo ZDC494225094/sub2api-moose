@@ -45,6 +45,7 @@ func (h *Handler) getConfig(c *gin.Context) {
 	response.Success(c, gin.H{
 		"title": cfg.Title, "content_md": cfg.ContentMD,
 		"updated_at": cfg.UpdatedAt, "is_default": cfg.IsDefault,
+		"image_base_url": cfg.ImageBaseURL,
 		"default_title": DefaultTitle, "default_content_md": defaultContent,
 	})
 }

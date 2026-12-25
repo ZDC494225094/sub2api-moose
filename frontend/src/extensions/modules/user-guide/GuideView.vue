@@ -67,7 +67,7 @@
           <p v-if="updatedText" class="guide-meta">更新于 {{ updatedText }}</p>
           <!-- Admin-authored markdown, rendered through marked + DOMPurify. -->
           <!-- eslint-disable-next-line vue/no-v-html -->
-          <div ref="contentRef" class="markdown-body" v-html="html" @click="onContentClick"></div>
+          <div ref="contentRef" class="markdown-body" v-html="html" @click="onContentClick" @error.capture="useLocalScreenshot"></div>
           <a v-if="chapterId && !isIndex" class="guide-return" :href="'#' + firstChapter?.id" @click="onLinkClick">
             ← {{ firstChapter?.text }}
           </a>
@@ -79,15 +79,21 @@
       <template v-if="lightbox">
         <div class="guide-lightbox-controls">
           <span>{{ lightbox.alt }}</span>
-          <button type="button" @click="fullSize = !fullSize">{{ fullSize ? '适应屏幕' : '放大查看' }}</button>
+          <button type="button" @click="toggleSize()">{{ fullSize ? '适应屏幕' : '查看原图' }}</button>
           <button type="button" autofocus @click="dialogRef?.close()">关闭</button>
         </div>
-        <div class="guide-image-viewer" :class="{ 'is-full': fullSize }" @click.self="dialogRef?.close()">
+        <div ref="viewerRef" class="guide-image-viewer" :class="{ 'is-full': fullSize }" @click.self="dialogRef?.close()">
           <img
+            ref="imageRef"
             :src="lightbox.src"
             :alt="lightbox.alt"
-            :width="fullSize ? lightbox.width * 2 : undefined"
-            @click="fullSize = !fullSize"
+            :data-local-screenshot="lightbox.local"
+            draggable="false"
+            @error="useLocalScreenshot"
+            @pointerdown="startPan"
+            @pointermove="pan"
+            @lostpointercapture="panStart = null"
+            @click="toggleSize"
           />
         </div>
       </template>
@@ -102,7 +108,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useAppStore, useAuthStore } from '@/stores'
 import { useClipboard } from '@/composables/useClipboard'
 import { guideAPI } from './api'
-import { renderMarkdown, type GuideContent } from './render'
+import { renderMarkdown, useLocalScreenshot, type GuideContent } from './render'
 import '@/features/premium-home/runtime/premium-home.css'
 import './guide.css'
 
@@ -127,8 +133,12 @@ const menuOpen = ref(false)
 const contentRef = ref<HTMLElement>()
 const activeHeading = ref('')
 const dialogRef = ref<HTMLDialogElement>()
-const lightbox = ref<{ src: string; alt: string; width: number } | null>(null)
+const viewerRef = ref<HTMLElement>()
+const imageRef = ref<HTMLImageElement>()
+const lightbox = ref<{ src: string; alt: string; local?: string } | null>(null)
 const fullSize = ref(false)
+let panStart: { x: number; y: number; left: number; top: number } | null = null
+let panned = false
 
 const firstChapter = computed(() => manual.value.toc.find(item => item.level === 3))
 const chapterId = computed(() => {
@@ -220,6 +230,44 @@ function onLinkClick(event: MouseEvent) {
   }
 }
 
+function startPan(event: PointerEvent) {
+  panned = false
+  const viewer = viewerRef.value
+  // Leave touch scrolling and pinch gestures to the browser.
+  if (!viewer || !fullSize.value || event.pointerType !== 'mouse' || event.button !== 0) return
+  imageRef.value?.setPointerCapture(event.pointerId)
+  panStart = { x: event.clientX, y: event.clientY, left: viewer.scrollLeft, top: viewer.scrollTop }
+}
+
+function pan(event: PointerEvent) {
+  const viewer = viewerRef.value
+  if (!panStart || !viewer || !imageRef.value?.hasPointerCapture(event.pointerId)) return
+  const dx = event.clientX - panStart.x
+  const dy = event.clientY - panStart.y
+  if (Math.abs(dx) + Math.abs(dy) < 4 && !panned) return
+  panned = true
+  viewer.scrollLeft = panStart.left - dx
+  viewer.scrollTop = panStart.top - dy
+}
+
+async function toggleSize(event?: MouseEvent) {
+  const viewer = viewerRef.value
+  const image = imageRef.value
+  if (!viewer || !image || (event && panned)) return
+  fullSize.value = !fullSize.value
+  if (!fullSize.value) return
+
+  // Zoom around the selected control, or the centre for keyboard activation.
+  const bounds = image.getBoundingClientRect()
+  const x = event && bounds.width ? (event.clientX - bounds.left) / bounds.width : 0.5
+  const y = event && bounds.height ? (event.clientY - bounds.top) / bounds.height : 0.5
+  await nextTick()
+  const frame = viewer.getBoundingClientRect()
+  const original = image.getBoundingClientRect()
+  viewer.scrollLeft += original.left + x * original.width - frame.left - viewer.clientWidth / 2
+  viewer.scrollTop += original.top + y * original.height - frame.top - viewer.clientHeight / 2
+}
+
 async function onContentClick(event: MouseEvent) {
   const target = event.target as Element
   if (target.closest('a')) return onLinkClick(event)
@@ -240,11 +288,9 @@ async function onContentClick(event: MouseEvent) {
   const img = target instanceof HTMLImageElement ? target : button?.querySelector('img')
   if (!img) return
   fullSize.value = false
-  lightbox.value = {
-    src: img.src,
-    alt: img.alt,
-    width: img.naturalWidth || img.width,
-  }
+  panned = false
+  panStart = null
+  lightbox.value = { src: img.src, alt: img.alt, local: img.dataset.localScreenshot }
   await nextTick()
   dialogRef.value?.showModal()
 }
@@ -258,7 +304,7 @@ onMounted(async () => {
     title.value = cfg.title
     updatedAt.value = cfg.is_default ? null : cfg.updated_at
     document.title = cfg.title
-    manual.value = renderMarkdown(cfg.content_md)
+    manual.value = renderMarkdown(cfg.content_md, true, cfg.image_base_url)
   } catch {
     loadError.value = '文档中心暂时不可用，请稍后再试。'
   } finally {
