@@ -47,6 +47,59 @@ func TestSimpleModeGroupIsolationOpenAISelection(t *testing.T) {
 	}
 }
 
+func TestChatProbeAndGroupPauseInSharedSimplePool(t *testing.T) {
+	ctx := context.Background()
+	groupA, groupB := int64(10), int64(20)
+	accounts := []Account{
+		{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Priority: 1, GroupIDs: []int64{groupA}},
+		{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Priority: 2, GroupIDs: []int64{groupA, groupB}},
+		{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Priority: 3, GroupIDs: []int64{groupB}},
+	}
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	cache := &schedulerTestGatewayCache{}
+	store := NewOpenAIWSStateStore(cache)
+	svc := &OpenAIGatewayService{cfg: cfg, cache: cache, accountRepo: schedulerTestOpenAIAccountRepo{accounts: accounts}, openaiWSStateStore: store}
+	ordinary, err := svc.SelectAccountForModel(ctx, &groupB, "", "gpt-5.1")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, ordinary.ID)
+	registry := NewLoopbackTraceRegistry()
+	token := registry.BeginChatProbe(LoopbackChatProbe{APIKeyID: 5, GroupID: groupB})
+	probeCtx, err := registry.BindChatProbe(ctx, token, 5)
+	require.NoError(t, err)
+	first, err := svc.SelectAccountForModel(probeCtx, &groupB, "", "gpt-5.1")
+	require.NoError(t, err)
+	require.EqualValues(t, 2, first.ID)
+	old := *first
+	require.NoError(t, store.BindResponseAccount(ctx, groupB, "resp_before_pause", first.ID, time.Hour))
+	require.NoError(t, svc.BindStickySession(ctx, &groupB, "before-pause", first.ID))
+	accounts[1].Extra = map[string]any{AccountGroupPausesKey: map[string]any{"20": "event"}}
+	latest, veto, reason := svc.RecheckOpenAIAccountAfterWait(ctx, &groupB, &old)
+	require.Nil(t, latest)
+	require.True(t, veto)
+	require.Equal(t, "account_unavailable", reason)
+	latest, veto, _ = svc.RecheckOpenAIAccountAfterWait(ctx, &groupA, &old)
+	require.False(t, veto)
+	require.EqualValues(t, 2, latest.ID)
+	pinned, err := svc.SelectAccountByPreviousResponseID(ctx, &groupB, "resp_before_pause", "gpt-5.1", nil, false)
+	require.NoError(t, err)
+	require.Nil(t, pinned)
+	second, err := svc.SelectAccountForModel(probeCtx, &groupB, "before-pause", "gpt-5.1")
+	require.NoError(t, err)
+	require.EqualValues(t, 3, second.ID)
+	snapshot := NewSchedulerSnapshotService(&openAISnapshotCacheStub{snapshotAccounts: []*Account{&accounts[1], &accounts[2]}}, nil, nil, nil, cfg)
+	available, _, err := snapshot.ListSchedulableAccounts(ctx, &groupB, PlatformOpenAI, false)
+	require.NoError(t, err)
+	require.Len(t, available, 1)
+	require.EqualValues(t, 3, available[0].ID)
+	available, _, err = snapshot.ListSchedulableAccounts(ctx, &groupA, PlatformOpenAI, false)
+	require.NoError(t, err)
+	require.Len(t, available, 2)
+	delete(accounts[1].Extra, AccountGroupPausesKey)
+	latest, veto, _ = svc.RecheckOpenAIAccountAfterWait(ctx, &groupB, &old)
+	require.False(t, veto)
+	require.EqualValues(t, 2, latest.ID)
+}
+
 func TestSimpleModeGroupIsolationSnapshot(t *testing.T) {
 	cfg := &config.Config{RunMode: config.RunModeSimple, SimpleMode: config.SimpleModeConfig{GroupIsolation: true}}
 	cfg.Gateway.Scheduling.DbFallbackEnabled = true

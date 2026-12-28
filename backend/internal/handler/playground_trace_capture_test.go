@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 func newLoopbackCaptureRouter(registry *service.LoopbackTraceRegistry, handler gin.HandlerFunc) *gin.Engine {
@@ -89,5 +91,52 @@ func TestLoopbackTraceCaptureIgnoresForgedToken(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), req)
 	if !called || registry.Len() != 0 {
 		t.Fatalf("called=%v entries=%d", called, registry.Len())
+	}
+}
+
+func TestChatProbeReceiptIsPrivateAndRequiresSuccessfulForward(t *testing.T) {
+	group := int64(20)
+	key := &service.APIKey{ID: 5, GroupID: &group}
+	final := &service.Account{ID: 73, Name: "private-name", GroupIDs: []int64{20}}
+	for _, tc := range []struct {
+		name    string
+		account *service.Account
+		status  int
+		want    bool
+	}{
+		{"selected only", nil, http.StatusOK, false},
+		{"failed forward", final, http.StatusBadGateway, false},
+		{"other group", &service.Account{ID: 74, GroupIDs: []int64{10}}, http.StatusOK, false},
+		{"excluded", &service.Account{ID: 71, GroupIDs: []int64{20}}, http.StatusOK, false},
+		{"successful failover", final, http.StatusOK, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := service.NewLoopbackTraceRegistry()
+			token := registry.BeginChatProbe(service.LoopbackChatProbe{APIKeyID: key.ID, GroupID: group, Exclude: []int64{71}})
+			router := newLoopbackCaptureRouter(registry, func(c *gin.Context) {
+				c.Set(opsAccountIDKey, int64(72))
+				c.Set(service.OpsUpstreamErrorsKey, []*service.OpsUpstreamErrorEvent{{AccountID: 72, UpstreamStatusCode: 503}})
+				if tc.account != nil {
+					recordChatProbeSuccess(c, key, tc.account)
+				}
+				c.Status(tc.status)
+			})
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			ctx, err := registry.BindChatProbe(req.Context(), token, key.ID)
+			require.NoError(t, err)
+			req.Header.Set(service.LoopbackTraceHeader, token)
+			router.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+			out, ok := registry.Await(token, time.Second)
+			require.True(t, ok && out.Done && out.AccountSelected)
+			if !tc.want {
+				require.Nil(t, out.Chat)
+				return
+			}
+			require.Equal(t, &service.LoopbackChatReceipt{GroupID: group, AccountID: final.ID, AccountName: final.Name}, out.Chat)
+			encoded, err := json.Marshal(out)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), final.Name)
+			require.NotContains(t, string(encoded), "AccountID")
+		})
 	}
 }

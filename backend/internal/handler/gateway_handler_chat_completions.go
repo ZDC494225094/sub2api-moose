@@ -237,7 +237,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				selectCtx = maskedCtx
 			}
 		}
-		selection, err := h.gatewayService.SelectAccountWithLoadAwareness(selectCtx, schedAPIKey.GroupID, selectionSessionHash, schedReqModel, fs.FailedAccountIDs, "", int64(0))
+		excluded := service.ChatProbeExclusions(selectCtx, fs.FailedAccountIDs)
+		selection, err := h.gatewayService.SelectAccountWithLoadAwareness(selectCtx, schedAPIKey.GroupID, selectionSessionHash, schedReqModel, excluded, "", int64(0))
 		if err != nil {
 			if failoverClientGone(c) {
 				reqLog.Info("gateway.cc.account_select_aborted_client_disconnected", zap.Error(err))
@@ -626,6 +627,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			cancelBind()
 		}
 
+		if result != nil || delegatedResult != nil {
+			recordChatProbeSuccess(c, schedAPIKey, account)
+		}
 		// 6. Record usage
 		if delegatedResult != nil {
 			submitDelegatedUsage()

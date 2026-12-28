@@ -1,8 +1,11 @@
 package service
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,8 +24,10 @@ const (
 )
 
 // LoopbackTraceOutcome is what the gateway observed for one traced request.
-// It only holds coarse, user-safe facts: no account, proxy or credential data.
+// Only coarse, user-safe facts are serialized. The private receipt is filled
+// exclusively for a registered chat probe after a successful forward.
 type LoopbackTraceOutcome struct {
+	Chat *LoopbackChatReceipt `json:"-"`
 	// Observed is set when the request passed API key authentication and
 	// entered the capture middleware. Rejections before that point (invalid
 	// key, disabled user, IP rules) never set it.
@@ -51,6 +56,56 @@ type loopbackTraceEntry struct {
 	created time.Time
 	outcome LoopbackTraceOutcome
 	done    chan struct{}
+	probe   *LoopbackChatProbe
+}
+
+// LoopbackChatProbe is registered in-process. The HTTP header carries only
+// the ordinary single-use trace token, never routing parameters or IDs.
+type LoopbackChatProbe struct {
+	APIKeyID int64
+	GroupID  int64
+	Exclude  []int64
+}
+
+type LoopbackChatReceipt struct {
+	GroupID     int64
+	AccountID   int64
+	AccountName string
+}
+
+type chatProbeKey struct{}
+
+func ChatProbeFromContext(ctx context.Context) *LoopbackChatProbe {
+	if ctx == nil {
+		return nil
+	}
+	p, _ := ctx.Value(chatProbeKey{}).(*LoopbackChatProbe)
+	return p
+}
+
+// Drawing targets require actual membership even in a shared simple-mode
+// pool. A vision review (group zero) uses its key's normal group selection.
+func (p *LoopbackChatProbe) AllowsAccount(account *Account) bool {
+	if p == nil {
+		return true
+	}
+	return account != nil && !slices.Contains(p.Exclude, account.ID) &&
+		(p.GroupID == 0 || account.matchesSchedulingGroup(&p.GroupID))
+}
+
+// Keep permanent exclusions separate from the failover budget and any
+// temporary exclusions the gateway may clear on a 503 retry.
+func ChatProbeExclusions(ctx context.Context, failed map[int64]struct{}) map[int64]struct{} {
+	p := ChatProbeFromContext(ctx)
+	if p == nil || len(p.Exclude) == 0 {
+		return failed
+	}
+	excluded := make(map[int64]struct{}, len(failed)+len(p.Exclude))
+	maps.Copy(excluded, failed)
+	for _, id := range p.Exclude {
+		excluded[id] = struct{}{}
+	}
+	return excluded
 }
 
 // LoopbackTraceRegistry correlates loopback requests with the gateway's view
@@ -73,6 +128,18 @@ func NewLoopbackTraceRegistry() *LoopbackTraceRegistry {
 // Begin registers a new token. The caller must eventually Await or Discard it;
 // abandoned entries expire after loopbackTraceEntryTTL.
 func (r *LoopbackTraceRegistry) Begin() string {
+	return r.begin(nil)
+}
+
+func (r *LoopbackTraceRegistry) BeginChatProbe(probe LoopbackChatProbe) string {
+	if probe.APIKeyID <= 0 || probe.GroupID < 0 {
+		return ""
+	}
+	probe.Exclude = slices.Clone(probe.Exclude)
+	return r.begin(&probe)
+}
+
+func (r *LoopbackTraceRegistry) begin(probe *LoopbackChatProbe) string {
 	if r == nil {
 		return ""
 	}
@@ -87,8 +154,25 @@ func (r *LoopbackTraceRegistry) Begin() string {
 	if len(r.entries) >= loopbackTraceMaxEntries {
 		return ""
 	}
-	r.entries[token] = &loopbackTraceEntry{created: r.now(), done: make(chan struct{})}
+	r.entries[token] = &loopbackTraceEntry{created: r.now(), done: make(chan struct{}), probe: probe}
 	return token
+}
+
+// BindChatProbe consumes the routing hint before normal group selection.
+// Anonymous tokens and ordinary playground traces have no routing authority.
+func (r *LoopbackTraceRegistry) BindChatProbe(ctx context.Context, token string, keyID int64) (context.Context, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry := r.entries[strings.TrimSpace(token)]
+	if entry == nil || entry.probe == nil || entry.outcome.Observed {
+		return ctx, nil
+	}
+	if entry.probe.APIKeyID != keyID {
+		return ctx, ErrNoUsableAPIKeyGroup
+	}
+	probe := entry.probe
+	entry.probe = nil
+	return context.WithValue(ctx, chatProbeKey{}, probe), nil
 }
 
 // Observe marks a registered token as seen by the gateway. Unknown tokens

@@ -108,6 +108,7 @@ func cloneAccountJSONMap(value map[string]any) (map[string]any, error) {
 }
 
 var duplicateAccountDiscardedExtraKeys = map[string]struct{}{
+	AccountGroupPausesKey: {},
 	// A retry identity belongs to the operation that created one copy, not to later copies.
 	duplicateAccountOperationIDExtraKey: {},
 	// Keep the copy's local name until its administrator opts into group sync.
@@ -520,6 +521,7 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 			return nil, err
 		}
 	}
+	delete(accountExtra, AccountGroupPausesKey)
 	delete(accountExtra, UpstreamBillingProbeEnabledExtraKey)
 	delete(accountExtra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(accountExtra, UpstreamBillingGroupSyncEnabledExtraKey)
@@ -1254,8 +1256,17 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	if len(updates) == 0 {
 		return nil
 	}
+	_, groupPausesChanged := updates[AccountGroupPausesKey]
+	if groupPausesChanged {
+		if _, err := loadAccount(); err != nil {
+			return err
+		}
+	}
 	if err := s.accountRepo.UpdateExtra(ctx, id, updates); err != nil {
 		return err
+	}
+	if groupPausesChanged && loadedAccount != nil && loadedAccount.IsOpenAI() {
+		s.refreshOpenAIPoolsAfterCommit(ctx, appendOpenAIPoolIDs(nil, loadedAccount.GroupIDs))
 	}
 	AfterAccountCommit(ctx, func(context.Context) {
 		s.invalidateOpenAIVideoOptInCache()
@@ -1274,6 +1285,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	// Managed probe/session state may only enter through dedicated typed endpoints.
 	input.Extra = sanitizedCodexFingerprintExtraUpdates(input.Extra)
 	input.Extra = stripOpenAIAutoResetCreditManagedExtra(input.Extra, true)
+	delete(input.Extra, AccountGroupPausesKey)
 	delete(input.Extra, UpstreamBillingProbeEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingGroupSyncEnabledExtraKey)

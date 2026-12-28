@@ -72,14 +72,21 @@ func (r *Runtime) previewKey(ctx context.Context) ([]byte, error) {
 	return key, nil
 }
 
-func previewSig(key []byte, id, exp int64) string {
+func previewSig(key []byte, id, exp int64, attempt int) string {
 	m := hmac.New(sha256.New, key)
 	_, _ = fmt.Fprintf(m, "iq-preview:%d:%d", id, exp)
+	if attempt > 0 {
+		_, _ = fmt.Fprintf(m, ":%d", attempt)
+	}
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
 // PreviewURL signs a preview link valid until the end of the next window.
 func (r *Runtime) PreviewURL(ctx context.Context, resultID int64) string {
+	return r.attemptPreviewURL(ctx, resultID, 0)
+}
+
+func (r *Runtime) attemptPreviewURL(ctx context.Context, resultID int64, attempt int) string {
 	key, err := r.previewKey(ctx)
 	if err != nil {
 		r.report(err)
@@ -87,10 +94,14 @@ func (r *Runtime) PreviewURL(ctx context.Context, resultID int64) string {
 	}
 	now := r.Store.now()
 	exp := now.Truncate(previewWindow).Add(2 * previewWindow).Unix()
-	return fmt.Sprintf("/api/v1/iq-monitor/preview/%d?exp=%d&sig=%s", resultID, exp, previewSig(key, resultID, exp))
+	url := fmt.Sprintf("/api/v1/iq-monitor/preview/%d?exp=%d&sig=%s", resultID, exp, previewSig(key, resultID, exp, attempt))
+	if attempt > 0 {
+		url += "&attempt=" + strconv.Itoa(attempt)
+	}
+	return url
 }
 
-func (r *Runtime) verifyPreview(ctx context.Context, id int64, expRaw, sig string) bool {
+func (r *Runtime) verifyPreview(ctx context.Context, id int64, expRaw, sig string, attempt int) bool {
 	exp, err := strconv.ParseInt(expRaw, 10, 64)
 	if err != nil || r.Store.now().Unix() > exp {
 		return false
@@ -99,7 +110,7 @@ func (r *Runtime) verifyPreview(ctx context.Context, id int64, expRaw, sig strin
 	if err != nil {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(previewSig(key, id, exp)), []byte(sig)) == 1
+	return subtle.ConstantTimeCompare([]byte(previewSig(key, id, exp, attempt)), []byte(sig)) == 1
 }
 
 const previewFallback = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;display:grid;place-items:center;height:100vh;font:14px sans-serif;color:#888">没有可预览的 SVG</body></html>`
@@ -107,18 +118,25 @@ const previewFallback = `<!DOCTYPE html><html><head><meta charset="utf-8"></head
 // ServePreview is mounted without login: the signature is the credential.
 func (h *Handler) ServePreview(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || id <= 0 || !h.Runtime.verifyPreview(c.Request.Context(), id, c.Query("exp"), c.Query("sig")) {
+	attempt, parseErr := strconv.Atoi(c.DefaultQuery("attempt", "0"))
+	if err != nil || id <= 0 || parseErr != nil || attempt < 0 || !h.Runtime.verifyPreview(c.Request.Context(), id, c.Query("exp"), c.Query("sig"), attempt) {
 		c.Header("Cache-Control", "no-store")
 		c.String(http.StatusForbidden, "预览链接无效或已过期")
 		return
 	}
-	d, err := h.Runtime.Detail(c.Request.Context(), id)
-	if err != nil || d.Result.Kind != KindDrawing {
+	// A wall preview shows the final response. A detail preview is pinned to
+	// its signed attempt so the browser can cache each version independently.
+	var content string
+	err = h.Runtime.Store.DB.QueryRowContext(c.Request.Context(), `SELECT a.content FROM iq_monitor_responses a
+JOIN iq_monitor_results r ON r.id = a.result_id
+WHERE r.id = $1 AND r.kind = 'drawing' AND ($2 = 0 OR a.attempt = $2)
+ORDER BY a.attempt DESC, a.id DESC LIMIT 1`, id, attempt).Scan(&content)
+	if err != nil {
 		c.Header("Cache-Control", "no-store")
 		c.String(http.StatusNotFound, "记录不存在或已被清理")
 		return
 	}
-	doc := d.PreviewHTML
+	doc := PreviewHTML(content)
 	if doc == "" {
 		doc = previewFallback
 	}

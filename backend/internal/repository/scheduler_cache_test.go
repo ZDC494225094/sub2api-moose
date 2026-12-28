@@ -138,6 +138,22 @@ func TestSchedulerMetadataAccountKeepsOpenAIVideoReadBridgeProjection(t *testing
 	require.False(t, apiKeyEmbeddingsOnlyMeta.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityCodexVideoRead))
 }
 
+func TestSchedulerMetadataAccountKeepsGroupPauses(t *testing.T) {
+	account := service.Account{
+		ID: 73, GroupIDs: []int64{10, 20},
+		Extra: map[string]any{service.AccountGroupPausesKey: map[string]any{"10": "paused"}},
+	}
+	full, meta, err := marshalSchedulerCacheAccount(account)
+	require.NoError(t, err)
+	for _, payload := range []string{string(full), string(meta)} {
+		var cached service.Account
+		require.NoError(t, json.Unmarshal([]byte(payload), &cached))
+		require.True(t, service.GroupSchedulingPaused(cached.Extra, 10))
+		require.False(t, service.GroupSchedulingPaused(cached.Extra, 20))
+		require.Equal(t, account.GroupIDs, cached.GroupIDs)
+	}
+}
+
 func TestSchedulerMetadataAccountKeepsProArgonQuotaIsolation(t *testing.T) {
 	account := service.Account{
 		ID: 25, Platform: service.PlatformAntigravity, Type: service.AccountTypeOAuth,

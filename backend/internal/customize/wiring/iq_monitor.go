@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/botnotify"
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/iqmonitor"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -21,10 +22,14 @@ import (
 // server's own /v1 relay on loopback with the probe account's keys, so
 // routing, reasoning-effort policy, billing and usage logs are exactly
 // those of a normal user request. Wire's cleanup stops the runtime.
-func ProvideIQMonitor(db *sql.DB, settingService *service.SettingService, bot *botnotify.Handler) *iqmonitor.Handler {
+func ProvideIQMonitor(db *sql.DB, settingService *service.SettingService, bot *botnotify.Handler, client *ent.Client, admin service.AdminService) *iqmonitor.Handler {
 	extensions := settingService.CustomExtensions()
 	base := func() string { return "http://" + gatewayLoopbackAddr() }
 	host := iqMonitorHost(db, base)
+	accounts := iqMonitorAccounts{client: client, admin: admin}
+	host.DisableAccount = accounts.disable
+	host.GroupPauses = accounts.groupPauses
+	host.ResumeGroup = accounts.resumeGroup
 	if bot != nil && bot.Runtime != nil {
 		host.Bots = iqMonitorBots(bot.Runtime)
 		host.Notify = func(ctx context.Context, botIDs []int64, text string) error {
@@ -35,10 +40,33 @@ func ProvideIQMonitor(db *sql.DB, settingService *service.SettingService, bot *b
 			return iqMonitorNotify(ctx, bot.Runtime, botIDs, text)
 		}
 	}
-	caller := &iqmonitor.GatewayCaller{BaseURL: base, Client: &http.Client{}, Headers: setLoopbackHeaders}
+	caller := &iqmonitor.GatewayCaller{BaseURL: base, Client: &http.Client{}, Headers: setLoopbackHeaders, Trace: traceIQMonitorChat}
 	r := iqmonitor.NewRuntime(&iqmonitor.Store{DB: db}, extensions, host, caller)
 	r.Start()
 	return &iqmonitor.Handler{Runtime: r}
+}
+
+func traceIQMonitorChat(headers http.Header, req iqmonitor.CallRequest) (func() iqmonitor.CallRoute, error) {
+	traces := service.DefaultLoopbackTraces
+	token := traces.BeginChatProbe(service.LoopbackChatProbe{APIKeyID: req.APIKeyID, GroupID: req.GroupID, Exclude: req.Exclude})
+	if token == "" {
+		return nil, errors.New("无法建立画图请求追踪")
+	}
+	headers.Set(service.LoopbackTraceHeader, token)
+	return func() iqmonitor.CallRoute {
+		out, ok := traces.Await(token, 1500*time.Millisecond)
+		if !ok || !out.Done || !out.Observed {
+			return iqmonitor.CallRoute{}
+		}
+		route := iqmonitor.CallRoute{
+			RoutingLimited:   out.RoutingLimited,
+			ModelUnavailable: out.Status == http.StatusNotFound && !out.AccountSelected && out.UpstreamStatus == 0,
+		}
+		if out.Chat != nil && out.Status == http.StatusOK {
+			route.AccountID, route.AccountName, route.GroupID = out.Chat.AccountID, out.Chat.AccountName, out.Chat.GroupID
+		}
+		return route
+	}, nil
 }
 
 func iqMonitorHost(db *sql.DB, base func() string) iqmonitor.Host {

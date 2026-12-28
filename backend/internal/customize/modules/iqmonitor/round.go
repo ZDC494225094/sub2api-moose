@@ -80,11 +80,24 @@ func (r *Runtime) runRound(ctx context.Context, cfg Config, round Round, targets
 				_ = r.Store.SaveResult(bg, res)
 				return
 			}
+			// Keep the slot through the verdict and any same-target redraw.
+			// Otherwise a finished drawing can wait behind every queued target
+			// while its failing account keeps receiving new work.
+			if !r.acquire(ctx) {
+				return
+			}
+			defer r.release()
 			switch res.Kind {
 			case KindLogic:
 				r.runLogic(ctx, cfg, round, j.target, &res)
 			case KindDrawing:
-				r.runDrawing(ctx, cfg, round, j.target, &res)
+				// Drawing attempts persist the result and evidence together.
+				err := r.runDrawing(ctx, cfg, round, j.target, &res)
+				if err == nil || errors.Is(err, errDrawingClosed) {
+					return
+				}
+				r.report(err)
+				res.Status, res.Reason = StatusError, "画图检测记录保存失败"
 			}
 			if ctx.Err() != nil {
 				// Shutdown: the round is marked interrupted below.
@@ -154,19 +167,22 @@ func (r *Runtime) release() { <-r.sem }
 
 // call sends one prompt with request-error retries, recording every
 // request's tokens on the result. It returns the last outcome.
-func (r *Runtime) call(ctx context.Context, cfg Config, key string, t Target, prompt string, res *Result) (CallResult, error) {
+func (r *Runtime) call(ctx context.Context, cfg Config, key string, t Target, prompt string, res *Result, exclude []int64) (CallResult, error) {
+	req := CallRequest{APIKey: key, Model: t.Model, Prompt: prompt, ReasoningEffort: t.ReasoningEffort,
+		MaxOutputTokens: cfg.MaxOutputTokens, Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second}
+	if res.Kind == KindDrawing {
+		req.APIKeyID, req.GroupID, req.Exclude = t.APIKeyID, t.GroupID, exclude
+	}
 	var last CallResult
 	var lastErr error
 	for attempt := 0; attempt <= cfg.RequestRetries; attempt++ {
 		if attempt > 0 && !r.sleep(ctx, time.Duration(attempt)*3*time.Second) {
 			return last, ctx.Err()
 		}
-		if !r.acquire(ctx) {
+		if ctx.Err() != nil {
 			return last, ctx.Err()
 		}
-		out, err := r.Caller.Call(ctx, CallRequest{APIKey: key, Model: t.Model, Prompt: prompt, ReasoningEffort: t.ReasoningEffort,
-			MaxOutputTokens: cfg.MaxOutputTokens, Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second})
-		r.release()
+		out, err := r.Caller.Call(ctx, req)
 		var callErr *CallError
 		if errors.As(err, &callErr) {
 			out = callErr.Result
@@ -210,7 +226,7 @@ func (r *Runtime) runLogic(ctx context.Context, cfg Config, round Round, t Targe
 	prompt := renderPrompt(cfg.Logic.PromptTemplate, "{question}", round.Question)
 	for attempt := 1; attempt <= 1+cfg.Logic.RetryWrong; attempt++ {
 		res.Attempts = attempt
-		out, err := r.call(ctx, cfg, key, t, prompt, res)
+		out, err := r.call(ctx, cfg, key, t, prompt, res, nil)
 		if ctx.Err() != nil {
 			return
 		}
@@ -242,37 +258,6 @@ func (r *Runtime) runLogic(ctx context.Context, cfg Config, round Round, t Targe
 		default:
 			res.Reason = "答案错误：" + truncateRunes(extracted, 100)
 		}
-	}
-}
-
-func (r *Runtime) runDrawing(ctx context.Context, cfg Config, round Round, t Target, res *Result) {
-	_ = r.Store.StartResult(ctx, res.ID)
-	key, err := r.probeKey(ctx, cfg, t)
-	if err != nil {
-		res.Status, res.Reason = StatusSkipped, err.Error()
-		return
-	}
-	res.Attempts = 1
-	out, err := r.call(ctx, cfg, key, t, renderPrompt(cfg.Drawing.PromptTemplate, "{topic}", round.Topic), res)
-	if ctx.Err() != nil {
-		return
-	}
-	setTiming(res, out)
-	resp := Response{ResultID: res.ID, Attempt: 1, Content: out.Content, FinishReason: out.FinishReason, Truncated: out.Truncated,
-		InputTokens: out.InputTokens, OutputTokens: out.OutputTokens, FirstTokenMS: out.FirstTokenMS, TotalMS: &out.TotalMS}
-	if err != nil {
-		resp.Error = err.Error()
-		_ = r.Store.AddResponse(ctx, resp)
-		res.Status, res.Reason = StatusError, err.Error()
-		return
-	}
-	ok, reason := JudgeDrawing(out.Content, out.Truncated)
-	resp.Correct = ok
-	_ = r.Store.AddResponse(ctx, resp)
-	if ok {
-		res.Status, res.Reason = StatusPass, ""
-	} else {
-		res.Status, res.Reason = StatusFail, reason
 	}
 }
 

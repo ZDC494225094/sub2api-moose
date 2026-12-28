@@ -132,17 +132,18 @@ func (r *Runtime) EstimateDaily(ctx context.Context) (Estimate, error) {
 }
 
 type RuntimeStatus struct {
-	NodeID       string     `json:"node_id"`
-	LocalRunning bool       `json:"local_running"`
-	LastError    string     `json:"last_error"`
-	Running      *Round     `json:"running"`
-	Latest       *Round     `json:"latest"`
-	PendingTopic int        `json:"pending_topics"`
-	QueuedTopic  int        `json:"queued_topics"`
-	Now          time.Time  `json:"now"`
-	NextRoundAt  *time.Time `json:"next_round_at"`
-	NextLogic    bool       `json:"next_logic"`
-	NextDrawing  bool       `json:"next_drawing"`
+	NodeID         string     `json:"node_id"`
+	LocalRunning   bool       `json:"local_running"`
+	LastError      string     `json:"last_error"`
+	Running        *Round     `json:"running"`
+	Latest         *Round     `json:"latest"`
+	PendingTopic   int        `json:"pending_topics"`
+	QueuedTopic    int        `json:"queued_topics"`
+	Now            time.Time  `json:"now"`
+	NextRoundAt    *time.Time `json:"next_round_at"`
+	NextLogic      bool       `json:"next_logic"`
+	NextDrawing    bool       `json:"next_drawing"`
+	RecentDegraded []Record   `json:"recent_degraded"`
 }
 
 func (r *Runtime) Status(ctx context.Context) (RuntimeStatus, error) {
@@ -154,6 +155,9 @@ func (r *Runtime) Status(ctx context.Context) (RuntimeStatus, error) {
 		return st, err
 	}
 	if st.Latest, err = r.Store.LatestRound(ctx); err != nil {
+		return st, err
+	}
+	if st.RecentDegraded, err = r.Store.RecentDegraded(ctx, 10); err != nil {
 		return st, err
 	}
 	cfg, _, err := r.Store.Config(ctx)

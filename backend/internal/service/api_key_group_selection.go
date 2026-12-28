@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/Wei-Shaw/sub2api/internal/customize/modules/multigroupbilling"
 )
@@ -48,6 +49,9 @@ func (s *APIKeyService) SelectUsableGroupForAPIKey(ctx context.Context, apiKey *
 		return nil, err
 	}
 	if policy == multigroupbilling.NativeRouting {
+		if p := ChatProbeFromContext(ctx); p != nil && p.GroupID > 0 && (apiKey.GroupID == nil || *apiKey.GroupID != p.GroupID) {
+			return nil, ErrNoUsableAPIKeyGroup
+		}
 		// A nil selection means leave the host-loaded single Group/GroupID intact.
 		// Both middleware paths continue native group/auth/subscription preflight.
 		return nil, nil
@@ -55,6 +59,14 @@ func (s *APIKeyService) SelectUsableGroupForAPIKey(ctx context.Context, apiKey *
 	key := multigroupbilling.Key{
 		UserID: apiKey.UserID, Primary: apiKey.GroupID, GroupIDs: apiKey.GroupIDs,
 		Platform: NormalizeAPIKeyPlatform(apiKey.Platform), Priority: apiKey.BillingPriority,
+	}
+	// A probe narrows the candidates to one binding. All normal platform,
+	// subscription, status and balance checks still run on that binding.
+	if p := ChatProbeFromContext(ctx); p != nil && p.GroupID > 0 {
+		if !slices.Contains(NormalizeAPIKeyGroupIDs(apiKey.GroupID, apiKey.GroupIDs), p.GroupID) {
+			return nil, ErrNoUsableAPIKeyGroup
+		}
+		key.Primary, key.GroupIDs = &p.GroupID, nil
 	}
 	if apiKey.User != nil {
 		balance := apiKey.User.Balance

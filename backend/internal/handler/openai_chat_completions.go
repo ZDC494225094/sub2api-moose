@@ -197,7 +197,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			"",
 			sessionHash,
 			forwardModel,
-			failedAccountIDs,
+			service.ChatProbeExclusions(selectionCtx, failedAccountIDs),
 			service.OpenAIUpstreamTransportAny,
 			service.OpenAIEndpointCapabilityChatCompletions,
 			false,
@@ -513,6 +513,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, reqModel, false, result), true, nil)
 		}
 
+		if err == nil && result != nil {
+			recordChatProbeSuccess(c, apiKey, account)
+		}
 		submitChatUsage(result)
 		reqLog.Debug("openai_chat_completions.request_completed",
 			zap.Int64("account_id", account.ID),

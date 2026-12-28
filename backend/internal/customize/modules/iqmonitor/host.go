@@ -2,6 +2,7 @@ package iqmonitor
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
@@ -34,6 +35,16 @@ type UserOption struct {
 	Username string `json:"username"`
 }
 
+// GroupPause is a shared account's current block in a single group. PausedAt
+// identifies the event so a stale admin page cannot undo a more recent block.
+type GroupPause struct {
+	AccountID   int64  `json:"account_id"`
+	AccountName string `json:"account_name"`
+	GroupID     int64  `json:"group_id"`
+	GroupName   string `json:"group_name"`
+	PausedAt    string `json:"paused_at"`
+}
+
 type BotOption struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
@@ -56,13 +67,22 @@ type UnitCost struct {
 	Samples        int64
 }
 
+// SQLExecutor lets an account scheduling change and its drawing evidence
+// share the host transaction, including its scheduler outbox event.
+type SQLExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
 // Host are the ports the wiring layer implements on the host database and
 // services. Every function is required unless noted.
 type Host struct {
 	// APIKey returns the key material of an active key owned by userID.
-	APIKey func(ctx context.Context, keyID, userID int64) (string, error)
-	Groups func(ctx context.Context) ([]GroupOption, error)
-	Keys   func(ctx context.Context, userID int64) ([]KeyOption, error)
+	APIKey         func(ctx context.Context, keyID, userID int64) (string, error)
+	DisableAccount func(ctx context.Context, route CallRoute, record func(SQLExecutor, string) error) error
+	GroupPauses    func(context.Context) ([]GroupPause, error)
+	ResumeGroup    func(context.Context, GroupPause) (bool, error)
+	Groups         func(ctx context.Context) ([]GroupOption, error)
+	Keys           func(ctx context.Context, userID int64) ([]KeyOption, error)
 	// Models lists the models a key can call (GET /v1/models through the
 	// gateway); optional, the editor then takes free text only.
 	Models func(ctx context.Context, keyID, userID int64) ([]string, error)

@@ -150,9 +150,46 @@ type TempUnschedulableRule struct {
 	Scope string `json:"scope,omitempty"`
 }
 
+// A shared account can be paused in one pool without changing its bindings
+// or the account-wide switch. Values identify the individual pause events.
+const AccountGroupPausesKey = "scheduling_paused_groups"
+
+func GroupSchedulingPaused(extra map[string]any, groupID int64) bool {
+	pauses, _ := extra[AccountGroupPausesKey].(map[string]any)
+	if len(pauses) == 0 || groupID <= 0 {
+		return false
+	}
+	value, _ := pauses[strconv.FormatInt(groupID, 10)].(string)
+	return value != ""
+}
+
+func (a *Account) pausedInGroup(groupID *int64) bool {
+	return a != nil && groupID != nil && GroupSchedulingPaused(a.Extra, *groupID)
+}
+
+// The caller owns this slice. Shared simple-mode pools must apply the
+// pause for the requested group even when their bucket key is zero.
+func excludeGroupPauses(accounts []Account, groupID *int64) []Account {
+	if groupID == nil {
+		return accounts
+	}
+	kept := 0
+	for i := range accounts {
+		if accounts[i].pausedInGroup(groupID) {
+			continue
+		}
+		if i != kept {
+			accounts[kept] = accounts[i]
+		}
+		kept++
+	}
+	clear(accounts[kept:])
+	return accounts[:kept]
+}
+
 // matchesSchedulingGroup accepts both the full account and the scheduler projection.
 func (a *Account) matchesSchedulingGroup(groupID *int64) bool {
-	if a == nil {
+	if a == nil || a.pausedInGroup(groupID) {
 		return false
 	}
 	if groupID == nil {

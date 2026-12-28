@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,18 +14,32 @@ import (
 	"time"
 )
 
-// CallRequest is one probe: a single user message, optionally with a
-// reasoning effort and output cap. Nothing else is injected.
+// Only vision reviews supply a system message and a PNG. Routing hints are
+// carried by a private loopback trace, never by the provider payload.
 type CallRequest struct {
 	APIKey          string
+	APIKeyID        int64
+	GroupID         int64
+	Exclude         []int64
 	Model           string
 	Prompt          string
+	System          string
+	ImagePNG        []byte
 	ReasoningEffort string
 	MaxOutputTokens int
 	Timeout         time.Duration
 }
 
+type CallRoute struct {
+	GroupID          int64
+	AccountID        int64
+	AccountName      string
+	RoutingLimited   bool
+	ModelUnavailable bool
+}
+
 type CallResult struct {
+	Route        CallRoute
 	Content      string
 	FinishReason string
 	Truncated    bool
@@ -60,15 +75,28 @@ type GatewayCaller struct {
 	// Headers adds host-required headers to every loopback request, such as
 	// the CDN origin secret; without it the host may refuse the request.
 	Headers func(http.Header)
+	Trace   func(http.Header, CallRequest) (func() CallRoute, error)
 }
 
 const maxResponseBytes = 4 << 20
 
-func (g *GatewayCaller) Call(ctx context.Context, req CallRequest) (CallResult, error) {
-	var result CallResult
+func (g *GatewayCaller) Call(ctx context.Context, req CallRequest) (result CallResult, err error) {
+	messages := []map[string]any{}
+	if req.System != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": req.System})
+	}
+	var userContent any = req.Prompt
+	if len(req.ImagePNG) > 0 {
+		imageURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(req.ImagePNG)
+		userContent = []map[string]any{
+			{"type": "text", "text": req.Prompt},
+			{"type": "image_url", "image_url": map[string]string{"url": imageURL}},
+		}
+	}
+	messages = append(messages, map[string]any{"role": "user", "content": userContent})
 	payload := map[string]any{
 		"model":          req.Model,
-		"messages":       []map[string]any{{"role": "user", "content": req.Prompt}},
+		"messages":       messages,
 		"stream":         true,
 		"stream_options": map[string]any{"include_usage": true},
 	}
@@ -94,6 +122,21 @@ func (g *GatewayCaller) Call(ctx context.Context, req CallRequest) (CallResult, 
 	httpReq.Header.Set("User-Agent", "sub2api-iq-monitor")
 	if g.Headers != nil {
 		g.Headers(httpReq.Header)
+	}
+	if req.APIKeyID > 0 && g.Trace != nil {
+		finish, traceErr := g.Trace(httpReq.Header, req)
+		if traceErr != nil {
+			return result, traceErr
+		}
+		defer func() {
+			result.Route = finish()
+			if ce, ok := err.(*CallError); ok {
+				ce.Result.Route = result.Route
+				if result.Route.RoutingLimited && len(req.Exclude) > 0 {
+					ce.Retryable = false
+				}
+			}
+		}()
 	}
 	client := g.Client
 	if client == nil {
@@ -168,7 +211,7 @@ func (g *GatewayCaller) Call(ctx context.Context, req CallRequest) (CallResult, 
 		// incomplete document, so keep it for inspection and mark it truncated.
 		result.Truncated = true
 	}
-	if streamErr != "" && strings.TrimSpace(result.Content) == "" {
+	if streamErr != "" && (req.APIKeyID > 0 || strings.TrimSpace(result.Content) == "") {
 		return result, &CallError{Message: streamErr, Retryable: true, Result: result}
 	}
 	if strings.TrimSpace(result.Content) == "" && !result.Truncated {
@@ -199,7 +242,7 @@ type streamChunk struct {
 func applyChunk(data string, content *strings.Builder, result *CallResult) string {
 	var chunk streamChunk
 	if json.Unmarshal([]byte(data), &chunk) != nil {
-		return ""
+		return "流式响应格式异常"
 	}
 	if chunk.Error != nil && chunk.Error.Message != "" {
 		return "流式错误：" + truncateRunes(chunk.Error.Message, 200)

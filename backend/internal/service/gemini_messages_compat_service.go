@@ -158,6 +158,7 @@ func (s *GeminiMessagesCompatService) SelectAccountForModelWithExclusions(ctx co
 		if err != nil {
 			return nil, fmt.Errorf("query accounts failed: %w", err)
 		}
+		accounts = excludeGroupPauses(accounts, groupID)
 	}
 
 	// 4. 按优先级 + LRU 选择最佳账号
@@ -244,7 +245,7 @@ func (s *GeminiMessagesCompatService) tryStickySessionHit(
 
 	// 检查账号是否需要清理粘性会话
 	// Check if sticky session should be cleared
-	if shouldClearStickySession(account, requestedModel) || (s.cfg.SimpleModeGroupIsolationEnabled() && !account.matchesSchedulingGroup(groupID)) {
+	if shouldClearStickySession(account, requestedModel) || account.pausedInGroup(groupID) || (s.cfg.SimpleModeGroupIsolationEnabled() && !account.matchesSchedulingGroup(groupID)) {
 		_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), cacheKey)
 		return nil
 	}

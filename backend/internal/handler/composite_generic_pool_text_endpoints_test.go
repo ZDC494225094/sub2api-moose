@@ -353,6 +353,41 @@ func TestCompositePoolChatCompletionsDelegationFailoverSwitchesAccount(t *testin
 	require.EqualValues(t, 42602, logs[0].AccountID)
 }
 
+func TestChatProbeFailoverReceiptsMatchBilledAccountsAcrossRedraw(t *testing.T) {
+	const groupID = 41011
+	h := newCompositePoolMessagesHarness(t, []*service.Account{
+		poolKimiAccount(42601, groupID, 0), // returns 500 before the successful forward
+		poolAnthropicAccount(42602, groupID, 5),
+		poolAnthropicAccount(42603, groupID, 10),
+	})
+	h.gwUpstream.respond = func(compositePoolUpstreamCall, int) *http.Response {
+		return anthropicMessagesSSEStreamResponse()
+	}
+	registry := service.NewLoopbackTraceRegistry()
+	var excluded []int64
+	for _, expected := range []int64{42602, 42603} {
+		token := registry.BeginChatProbe(service.LoopbackChatProbe{APIKeyID: 41012, GroupID: groupID, Exclude: excluded})
+		c, rec := h.newRequest(t, "/v1/chat/completions", poolChatCompletionsBody(), service.PlatformAnthropic, service.PlatformKimi)
+		ctx, err := registry.BindChatProbe(c.Request.Context(), token, 41012)
+		require.NoError(t, err)
+		c.Request = c.Request.WithContext(ctx)
+		c.Request.Header.Set(service.LoopbackTraceHeader, token)
+		finish := beginLoopbackTraceCapture(c, registry)
+		require.NotNil(t, finish)
+		h.handler.ChatCompletions(c)
+		finish()
+		outcome, ok := registry.Await(token, 0)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.True(t, ok && outcome.Done)
+		require.NotNil(t, outcome.Chat)
+		require.Equal(t, expected, outcome.Chat.AccountID)
+		logs := h.usageRepo.snapshot()
+		require.Equal(t, outcome.Chat.AccountID, logs[len(logs)-1].AccountID)
+		excluded = append(excluded, outcome.Chat.AccountID)
+	}
+	require.Len(t, h.gwUpstream.snapshot(), 2)
+}
+
 // B2 端点委派分发谓词与结果适配器（图片计费字段）的纯函数契约。
 func TestCompositePoolTextEndpointDelegationPredicates(t *testing.T) {
 	// Responses 入站：纯 OpenAI 族与原生 Responses 账号 → 委派。

@@ -357,7 +357,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	userguideHandler := wiring.ProvideUserGuide(db)
 	gatewaylogarchiveHandler := wiring.ProvideGatewayLogArchive(db, secretEncryptor, settingService)
 	invoicesHandler := wiring.ProvideInvoices(db)
-	iqmonitorHandler := wiring.ProvideIQMonitor(db, settingService, botnotifyHandler)
+	iqmonitorHandler := wiring.ProvideIQMonitor(db, settingService, botnotifyHandler, client, adminService)
 	requesttraceHandler := wiring.ProvideRequestTrace(db, secretEncryptor, settingService)
 	extensionHandlers := handler.NewExtensionHandlers(operationsHandler, playgroundHandler, rechargecampaignsHandler, marketingHandler, wechatHandler, botnotifyHandler, userguideHandler, gatewaylogarchiveHandler, invoicesHandler, iqmonitorHandler, requesttraceHandler)
 	modelPlazaHandler := handler.NewModelPlazaHandler(modelPlazaService, apiKeyService, settingService)

@@ -12,7 +12,7 @@ function plain(view: ConfigView): Config {
     max_output_tokens: view.max_output_tokens,
     retention_days: view.retention_days,
     logic: { ...view.logic },
-    drawing: { ...view.drawing },
+    drawing: { judge_api_key_id: 0, judge_model: '', redraw_limit: 1, ...view.drawing },
     thresholds: { ...view.thresholds },
     notify: { ...view.notify, bot_ids: [...(view.notify.bot_ids ?? [])] },
     submissions: { ...view.submissions },

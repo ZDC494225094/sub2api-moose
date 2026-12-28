@@ -13,6 +13,47 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type groupPauseCache struct {
+	service.SchedulerCache
+	last *service.Account
+}
+
+func (c *groupPauseCache) SetAccount(_ context.Context, a *service.Account) error {
+	c.last = a
+	return nil
+}
+
+func TestGroupPauseRefreshesSchedulerOnlyAfterEvidenceCommit(t *testing.T) {
+	db, mock := newSQLMock(t)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	cache := &groupPauseCache{}
+	repo := newAccountRepositoryWithSQL(client, db, cache)
+	for _, commit := range []bool{false, true} {
+		mock.ExpectBegin()
+		mock.ExpectExec("UPDATE accounts SET extra").WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec("INSERT INTO scheduler_outbox").WillReturnResult(sqlmock.NewResult(1, 1))
+		tx, err := client.Tx(t.Context())
+		require.NoError(t, err)
+		ctx := dbent.NewTxContext(t.Context(), tx)
+		require.NoError(t, repo.UpdateExtra(ctx, 42, map[string]any{service.AccountGroupPausesKey: map[string]any{"20": "paused"}}))
+		require.Nil(t, cache.last)
+		if !commit {
+			mock.ExpectRollback()
+			require.NoError(t, tx.Rollback())
+			require.Nil(t, cache.last)
+			continue
+		}
+		mock.ExpectCommit()
+		mock.ExpectQuery(`SELECT .* FROM "accounts"`).WillReturnRows(sqlmock.NewRows([]string{"id", "extra"}).
+			AddRow(42, []byte(`{"scheduling_paused_groups":{"20":"paused"}}`)))
+		mock.ExpectQuery(`SELECT .* FROM "account_groups"`).WillReturnRows(sqlmock.NewRows([]string{"account_id", "group_id"}))
+		require.NoError(t, tx.Commit())
+		require.NotNil(t, cache.last)
+		require.True(t, service.GroupSchedulingPaused(cache.last.Extra, 20))
+	}
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestSetSchedulableRollsBackWhenOutboxFails(t *testing.T) {
 	db, mock := newSQLMock(t)
 	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))

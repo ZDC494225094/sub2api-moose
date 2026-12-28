@@ -9,7 +9,8 @@ import (
 
 // Record filters for the admin record list.
 const (
-	RecordPassed      = "passed" // pass and retry_pass
+	RecordPassed      = "passed"   // pass and retry_pass
+	RecordDegraded    = "degraded" // any attempt, including a successful redraw
 	RecordFail        = StatusFail
 	RecordError       = StatusError
 	RecordInterrupted = StatusInterrupted
@@ -34,7 +35,8 @@ type Record struct {
 	Result
 	Trigger string `json:"trigger"`
 	// Material is the round's question (logic) or topic (drawing).
-	Material string `json:"material"`
+	Material      string         `json:"material"`
+	DrawingChecks []DrawingCheck `json:"drawing_checks,omitempty"`
 }
 
 // RecordModel is one group+model that has history, for the list filter.
@@ -81,7 +83,9 @@ func recordWhere(f RecordFilter) (string, []any) {
 		conds = append(conds, "r.status IN ("+param(StatusPass)+", "+param(StatusRetryPass)+")")
 	case RecordRunning:
 		conds = append(conds, "r.status IN ("+param(StatusPending)+", "+param(StatusRunning)+")")
-	case RecordFail, RecordError, RecordInterrupted, RecordSkipped:
+	case RecordDegraded:
+		conds = append(conds, "r.degraded_count > 0")
+	case RecordFail, RecordError, RecordInterrupted, RecordSkipped, StatusUnverified:
 		conds = append(conds, "r.status = "+param(f.Status))
 	}
 	if f.GroupID > 0 && f.Model != "" {
@@ -131,8 +135,59 @@ FROM iq_monitor_results r JOIN iq_monitor_rounds o ON o.id = r.round_id` + where
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
+	if err := s.loadDrawingChecks(ctx, out.Items); err != nil {
+		return out, err
+	}
 	out.Models, err = s.recordModels(ctx)
 	return out, err
+}
+
+// Load only the audit columns in a single query for the admin page. Drawing
+// documents can be large and are only fetched when opening an individual result.
+func (s *Store) loadDrawingChecks(ctx context.Context, items []Record) error {
+	byID := make(map[int64]*Record)
+	var args []any
+	var params []string
+	for i := range items {
+		if items[i].Kind != KindDrawing {
+			continue
+		}
+		byID[items[i].ID] = &items[i]
+		args = append(args, items[i].ID)
+		params = append(params, fmt.Sprintf("$%d", len(args)))
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT result_id, attempt, `+checkColumns+` FROM iq_monitor_responses
+WHERE result_id IN (`+strings.Join(params, ",")+`) AND verdict <> '' ORDER BY result_id, attempt`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var c DrawingCheck
+		if err := rows.Scan(&id, &c.Attempt, &c.AccountID, &c.AccountName, &c.ActualGroupID, &c.Verdict, &c.Reason, &c.JudgeModel, &c.Action); err != nil {
+			return err
+		}
+		byID[id].DrawingChecks = append(byID[id].DrawingChecks, c)
+	}
+	return rows.Err()
+}
+
+// RecentDegraded includes recovered targets, which intentionally don't occur
+// in the ordinary list of final failures.
+func (s *Store) RecentDegraded(ctx context.Context, limit int) ([]Record, error) {
+	results, err := s.queryResults(ctx, `SELECT `+resultColumns+` FROM iq_monitor_results WHERE degraded_count > 0 ORDER BY id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Record, len(results))
+	for i := range results {
+		items[i].Result = results[i]
+	}
+	return items, s.loadDrawingChecks(ctx, items)
 }
 
 // recordModels lists every group+model with stored results, newest names.

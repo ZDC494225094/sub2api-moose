@@ -249,6 +249,8 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 			// operator enabled isolation. Snapshot rows retain group membership.
 			if s.cfg.SimpleModeGroupIsolationEnabled() {
 				cached = slices.DeleteFunc(cached, func(a Account) bool { return !a.matchesSchedulingGroup(groupID) })
+			} else {
+				cached = excludeGroupPauses(cached, groupID)
 			}
 			return cached, useMixed, nil
 		}
@@ -258,7 +260,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 	if err != nil {
 		return nil, useMixed, err
 	}
-	return accounts, useMixed, nil
+	return excludeGroupPauses(accounts, groupID), useMixed, nil
 }
 
 // readSnapshotAccounts 读取 bucket 快照，只返回当前可调度的账号；缓存实现能直接返回值切片时直接使用该切片。
@@ -388,7 +390,7 @@ func (s *SchedulerSnapshotService) hydrateSelectedAccount(ctx context.Context, g
 	if hydrated == nil {
 		return nil, fmt.Errorf("selected account %d not found during hydration", account.ID)
 	}
-	if s.cfg.SimpleModeGroupIsolationEnabled() && !hydrated.matchesSchedulingGroup(groupID) {
+	if hydrated.pausedInGroup(groupID) || (s.cfg.SimpleModeGroupIsolationEnabled() && !hydrated.matchesSchedulingGroup(groupID)) {
 		return nil, ErrNoAvailableAccounts
 	}
 	return hydrated, nil

@@ -5,8 +5,59 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/customize/modules/multigroupbilling"
 	"github.com/stretchr/testify/require"
 )
+
+func TestChatProbeOnlyNarrowsAuthorizedBindings(t *testing.T) {
+	groups := map[int64]*Group{
+		10: {ID: 10, Platform: PlatformOpenAI, Status: StatusActive},
+		20: {ID: 20, Platform: PlatformOpenAI, Status: StatusActive},
+	}
+	svc := NewAPIKeyService(nil, nil, &apiKeySelectionGroupRepo{groups: groups}, nil, nil, nil, nil)
+	registry := NewLoopbackTraceRegistry()
+	probe := LoopbackChatProbe{APIKeyID: 5, GroupID: 20, Exclude: []int64{73}}
+	token := registry.BeginChatProbe(probe)
+	probe.Exclude[0] = 99
+	ctx, err := registry.BindChatProbe(context.Background(), token, 5)
+	require.NoError(t, err)
+	failed := map[int64]struct{}{71: {}}
+	excluded := ChatProbeExclusions(ctx, failed)
+	require.Equal(t, map[int64]struct{}{71: {}, 73: {}}, excluded)
+	delete(excluded, 71)
+	require.Equal(t, map[int64]struct{}{71: {}}, failed)
+	require.Equal(t, map[int64]struct{}{73: {}}, ChatProbeExclusions(ctx, nil))
+	key := APIKey{ID: 5, GroupID: &groups[10].ID, Group: groups[10], GroupIDs: []int64{10, 20}, Platform: PlatformOpenAI}
+	for _, policy := range []string{multigroupbilling.LegacyRouting, multigroupbilling.NativeRouting} {
+		bound := key
+		bound.RoutingPolicy = policy
+		selection, err := svc.SelectUsableGroupForAPIKey(ctx, &bound, nil)
+		if policy == multigroupbilling.NativeRouting {
+			require.ErrorIs(t, err, ErrNoUsableAPIKeyGroup)
+			require.Nil(t, selection)
+			bound.GroupID, bound.Group = &groups[20].ID, groups[20]
+			selection, err = svc.SelectUsableGroupForAPIKey(ctx, &bound, nil)
+			require.Nil(t, selection)
+		} else {
+			require.NoError(t, err)
+			require.EqualValues(t, 20, selection.Group.ID)
+		}
+		require.NoError(t, err)
+		require.EqualValues(t, 20, *bound.GroupID)
+		require.Equal(t, []int64{10, 20}, bound.GroupIDs)
+	}
+	key.GroupIDs = []int64{10}
+	_, err = svc.SelectUsableGroupForAPIKey(ctx, &key, nil)
+	require.ErrorIs(t, err, ErrNoUsableAPIKeyGroup)
+	groups[10].ClaudeCodeOnly = true
+	groups[10].FallbackGroupID = &groups[20].ID
+	gw := &GatewayService{groupRepo: &apiKeySelectionGroupRepo{groups: groups}}
+	_, group, err := gw.resolveGatewayGroup(context.Background(), key.GroupID)
+	require.NoError(t, err)
+	require.EqualValues(t, 20, *group)
+	_, _, err = gw.resolveGatewayGroup(ctx, key.GroupID)
+	require.ErrorIs(t, err, ErrClaudeCodeOnly)
+}
 
 func TestAPIKeyGroupPolicyBridgePreservesHostErrorsAndEmptyKeys(t *testing.T) {
 	svc := NewAPIKeyService(nil, nil, &apiKeySelectionGroupRepo{groups: map[int64]*Group{}}, nil, nil, nil, nil)

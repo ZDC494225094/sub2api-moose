@@ -14,7 +14,7 @@ import (
 // runs so it never reaches an upstream provider.
 //
 // The returned finish function must run after the rest of the handler chain;
-// it reads only coarse facts from the gin context (see LoopbackTraceOutcome).
+// successful chat probes also receive a private, non-serialized receipt.
 func BeginLoopbackTraceCapture(c *gin.Context) func() {
 	return beginLoopbackTraceCapture(c, service.DefaultLoopbackTraces)
 }
@@ -36,6 +36,25 @@ func beginLoopbackTraceCapture(c *gin.Context, registry *service.LoopbackTraceRe
 	}
 }
 
+const chatReceiptKey = "loopback_chat_receipt"
+
+// Only the account which actually finished forwarding can be attributed.
+// A selection, failed attempt or partially written stream is insufficient.
+func recordChatProbeSuccess(c *gin.Context, key *service.APIKey, account *service.Account) {
+	probe := service.ChatProbeFromContext(c.Request.Context())
+	if probe == nil || key == nil || key.ID != probe.APIKeyID || !probe.AllowsAccount(account) {
+		return
+	}
+	var groupID int64
+	if key.GroupID != nil {
+		groupID = *key.GroupID
+	}
+	if probe.GroupID > 0 && probe.GroupID != groupID {
+		return
+	}
+	c.Set(chatReceiptKey, &service.LoopbackChatReceipt{GroupID: groupID, AccountID: account.ID, AccountName: account.Name})
+}
+
 func loopbackTraceOutcomeFromContext(c *gin.Context) service.LoopbackTraceOutcome {
 	outcome := service.LoopbackTraceOutcome{Observed: true}
 	if c == nil {
@@ -43,6 +62,9 @@ func loopbackTraceOutcomeFromContext(c *gin.Context) service.LoopbackTraceOutcom
 	}
 	if c.Writer != nil {
 		outcome.Status = c.Writer.Status()
+	}
+	if v, ok := c.Get(chatReceiptKey); ok && outcome.Status == 200 {
+		outcome.Chat, _ = v.(*service.LoopbackChatReceipt)
 	}
 	if v, ok := c.Get(opsAccountIDKey); ok {
 		if id, ok := v.(int64); ok && id > 0 {

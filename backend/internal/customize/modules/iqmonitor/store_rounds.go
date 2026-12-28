@@ -267,14 +267,14 @@ func (s *Store) InterruptRound(ctx context.Context, roundID int64, reason string
 	return err
 }
 
-const resultColumns = `id, round_id, target_id, kind, group_id, group_name, model, display_name, reasoning_effort, sent_effort, status, reason, attempts, request_count, input_tokens, output_tokens, first_token_ms, total_ms, truncated, started_at, finished_at, created_at`
+const resultColumns = `id, round_id, target_id, kind, group_id, group_name, model, display_name, reasoning_effort, sent_effort, status, reason, attempts, request_count, input_tokens, output_tokens, first_token_ms, total_ms, truncated, started_at, finished_at, created_at, degraded_count, disabled_count`
 
 func scanResult(row interface{ Scan(...any) error }) (Result, error) {
 	var r Result
 	var ttft, total sql.NullInt64
 	var started, finished sql.NullTime
 	err := row.Scan(&r.ID, &r.RoundID, &r.TargetID, &r.Kind, &r.GroupID, &r.GroupName, &r.Model, &r.DisplayName, &r.ReasoningEffort, &r.SentEffort, &r.Status, &r.Reason,
-		&r.Attempts, &r.RequestCount, &r.InputTokens, &r.OutputTokens, &ttft, &total, &r.Truncated, &started, &finished, &r.CreatedAt)
+		&r.Attempts, &r.RequestCount, &r.InputTokens, &r.OutputTokens, &ttft, &total, &r.Truncated, &started, &finished, &r.CreatedAt, &r.DegradedCount, &r.DisabledCount)
 	if err != nil {
 		return r, err
 	}
@@ -310,10 +310,18 @@ first_token_ms = $7, total_ms = $8, truncated = $9, finished_at = $10 WHERE id =
 }
 
 func (s *Store) AddResponse(ctx context.Context, resp Response) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO iq_monitor_responses (result_id, attempt, content, extracted, correct, finish_reason, truncated, error, input_tokens, output_tokens, first_token_ms, total_ms, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+	return s.addResponse(ctx, s.DB, resp)
+}
+
+const checkColumns = `account_id, account_name, actual_group_id, verdict, judge_reason, judge_model, account_action`
+
+func (s *Store) addResponse(ctx context.Context, db SQLExecutor, resp Response) error {
+	c := resp.Check
+	_, err := db.ExecContext(ctx, `INSERT INTO iq_monitor_responses (result_id, attempt, content, extracted, correct, finish_reason, truncated, error, input_tokens, output_tokens, first_token_ms, total_ms, created_at, `+checkColumns+`)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
 		resp.ResultID, resp.Attempt, resp.Content, truncateRunes(resp.Extracted, 480), resp.Correct, truncateRunes(resp.FinishReason, 30), resp.Truncated, truncateRunes(resp.Error, 480),
-		resp.InputTokens, resp.OutputTokens, intArg(resp.FirstTokenMS), intArg(resp.TotalMS), s.now())
+		resp.InputTokens, resp.OutputTokens, intArg(resp.FirstTokenMS), intArg(resp.TotalMS), s.now(),
+		c.AccountID, c.AccountName, c.ActualGroupID, c.Verdict, truncateRunes(c.Reason, 480), c.JudgeModel, c.Action)
 	return err
 }
 
@@ -329,7 +337,7 @@ func (s *Store) Result(ctx context.Context, id int64) (Result, error) {
 }
 
 func (s *Store) Responses(ctx context.Context, resultID int64) ([]Response, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, result_id, attempt, content, extracted, correct, finish_reason, truncated, error, input_tokens, output_tokens, first_token_ms, total_ms, created_at
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, result_id, attempt, content, extracted, correct, finish_reason, truncated, error, input_tokens, output_tokens, first_token_ms, total_ms, created_at, `+checkColumns+`
 FROM iq_monitor_responses WHERE result_id = $1 ORDER BY attempt, id`, resultID)
 	if err != nil {
 		return nil, err
@@ -339,9 +347,12 @@ FROM iq_monitor_responses WHERE result_id = $1 ORDER BY attempt, id`, resultID)
 	for rows.Next() {
 		var r Response
 		var ttft, total sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.ResultID, &r.Attempt, &r.Content, &r.Extracted, &r.Correct, &r.FinishReason, &r.Truncated, &r.Error, &r.InputTokens, &r.OutputTokens, &ttft, &total, &r.CreatedAt); err != nil {
+		c := &r.Check
+		if err := rows.Scan(&r.ID, &r.ResultID, &r.Attempt, &r.Content, &r.Extracted, &r.Correct, &r.FinishReason, &r.Truncated, &r.Error, &r.InputTokens, &r.OutputTokens, &ttft, &total, &r.CreatedAt,
+			&c.AccountID, &c.AccountName, &c.ActualGroupID, &c.Verdict, &c.Reason, &c.JudgeModel, &c.Action); err != nil {
 			return nil, err
 		}
+		c.Attempt = r.Attempt
 		r.FirstTokenMS, r.TotalMS = nullIntPtr(ttft), nullIntPtr(total)
 		out = append(out, r)
 	}
@@ -391,8 +402,8 @@ SELECT r.*, ROW_NUMBER() OVER (PARTITION BY group_id, model, reasoning_effort, k
 // RecentProblems lists the newest results that did not pass, so admins can
 // read gateway errors that never reached the usage log.
 func (s *Store) RecentProblems(ctx context.Context, limit int) ([]Result, error) {
-	return s.queryResults(ctx, `SELECT `+resultColumns+` FROM iq_monitor_results WHERE status IN ($1, $2, $3, $4) ORDER BY id DESC LIMIT $5`,
-		StatusError, StatusFail, StatusSkipped, StatusInterrupted, limit)
+	return s.queryResults(ctx, `SELECT `+resultColumns+` FROM iq_monitor_results WHERE status IN ($1, $2, $3, $4, $5) ORDER BY id DESC LIMIT $6`,
+		StatusError, StatusFail, StatusSkipped, StatusInterrupted, StatusUnverified, limit)
 }
 
 // ResultsSince lists results created at or after since (statistics).

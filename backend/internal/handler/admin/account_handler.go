@@ -1776,6 +1776,8 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 	// max_sessions / quota_* / privacy_mode 等持久化键）。
 	// best-effort：失败仅记日志；下方 ClearAccountError 会从 DB 重新读取最新 account，
 	// 因此响应里的 extra 始终以 DB 为准——这里不需要手动维护内存快照。
+	// 重新授权可能带回旧的账号快照，分组停用状态由调度操作单独维护。
+	delete(req.Extra, service.AccountGroupPausesKey)
 	if len(req.Extra) > 0 {
 		if extraErr := h.adminService.UpdateAccountExtra(ctx, accountID, req.Extra); extraErr != nil {
 			extraKeys := make([]string, 0, len(req.Extra))

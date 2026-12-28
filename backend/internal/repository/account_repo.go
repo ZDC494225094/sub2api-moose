@@ -711,7 +711,8 @@ func lockAndMergeAccountProbeExtra(
 			extra -> 'opencode_go_usage_snapshot',
 			extra -> 'grok_observed_models',
 			extra -> 'upstream_model_metadata',
-			extra -> 'upstream_billing_group_sync_enabled'
+			extra -> 'upstream_billing_group_sync_enabled',
+			extra -> 'scheduling_paused_groups'
 		FROM accounts
 		WHERE id = $1 AND deleted_at IS NULL
 		FOR NO KEY UPDATE
@@ -745,6 +746,7 @@ func lockAndMergeAccountProbeExtra(
 		currentAutoSync                []byte
 		currentGrokObservedModels      []byte
 		currentUpstreamModelMetadata   []byte
+		currentGroupPauses             []byte
 	)
 	if err := rows.Scan(
 		&identityUnchanged,
@@ -764,6 +766,7 @@ func lockAndMergeAccountProbeExtra(
 		&currentGrokObservedModels,
 		&currentUpstreamModelMetadata,
 		&currentGroupSyncEnabled,
+		&currentGroupPauses,
 	); err != nil {
 		return nil, err
 	}
@@ -772,6 +775,14 @@ func lockAndMergeAccountProbeExtra(
 	}
 
 	extra := copyJSONMap(normalizeJSONMap(account.Extra))
+	// A full account edit can have started before a group was paused or
+	// resumed. Only the explicit scheduling update owns this value.
+	delete(extra, service.AccountGroupPausesKey)
+	if pauses, ok, err := decodeAccountExtraJSON(currentGroupPauses); err != nil {
+		return nil, err
+	} else if ok {
+		extra[service.AccountGroupPausesKey] = pauses
+	}
 	for _, key := range []string{
 		service.UpstreamBillingProbeEnabledExtraKey,
 		service.UpstreamBillingRateSyncEnabledExtraKey,
@@ -2607,6 +2618,9 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 			}
 			row.Extra = extra
 		}
+		if service.GroupSchedulingPaused(row.Extra, row.GroupID) {
+			continue
+		}
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
@@ -3268,9 +3282,9 @@ func (r *accountRepository) AutoPauseExpiredAccounts(ctx context.Context, now ti
 }
 
 func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates map[string]any) error {
-	if scoped := r.accountTransactionScope(ctx); scoped != r {
-		return scoped.UpdateExtra(ctx, id, updates)
-	}
+	// All writes below use clientFromContext. Keep the original repository
+	// for post-commit reads: a transaction-scoped clone has no cache and its
+	// ent client cannot be used once the outer transaction has committed.
 	updates = stripCodexFingerprintSeedFromExtraUpdate(updates)
 	if len(updates) == 0 {
 		return nil
@@ -3335,6 +3349,10 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		}
 		if contextTx == nil {
 			r.syncSchedulerAccountSnapshot(baseCtx, id)
+		} else if _, changed := updates[service.AccountGroupPausesKey]; changed {
+			service.AfterAccountCommit(ctx, func(committed context.Context) {
+				r.syncSchedulerAccountSnapshotDetached(committed, id)
+			})
 		}
 	} else {
 		// 观测型 extra 字段不需要触发 bucket 重建，但仍同步单账号快照，
@@ -4060,6 +4078,11 @@ func (r *accountRepository) queryAccountsByGroup(ctx context.Context, groupID in
 	accountMap := make(map[int64]*dbent.Account, len(groups))
 	for _, ag := range groups {
 		if ag.Edges.Account == nil {
+			continue
+		}
+		// Snapshot rebuilds retain the binding. Readers apply the pause to
+		// the latest account payload, so resume also works without a rebuild.
+		if opts.schedulable && !opts.ignoreTransientState && service.GroupSchedulingPaused(ag.Edges.Account.Extra, groupID) {
 			continue
 		}
 		if _, exists := accountMap[ag.AccountID]; exists {

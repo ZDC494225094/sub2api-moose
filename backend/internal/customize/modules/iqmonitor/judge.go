@@ -219,107 +219,11 @@ func JudgeLogic(reply string, accepted []string) (string, bool) {
 }
 
 var (
-	svgBlock   = regexp.MustCompile(`(?is)<svg\b[^>]*>(.*?)</svg\s*>`)
 	svgOpen    = regexp.MustCompile(`(?i)<svg\b`)
+	docStart   = regexp.MustCompile(`(?i)<!doctype\b|<html\b|<svg\b`)
+	docEnd     = regexp.MustCompile(`(?i)</(?:html|svg)\s*>`)
 	fenceBlock = regexp.MustCompile("(?s)```[a-zA-Z0-9_-]*\\s*\\n(.*?)```")
-	shapeTag   = regexp.MustCompile(`(?is)<(path|rect|circle|ellipse|line|polyline|polygon|text|use|image|g)\b([^>]*)>`)
-	attrValue  = regexp.MustCompile(`(?is)\b([a-z:-]+)\s*=\s*("([^"]*)"|'([^']*)')`)
-	textBody   = regexp.MustCompile(`(?is)<text\b[^>]*>(.*?)</text>`)
-	tagStrip   = regexp.MustCompile(`(?s)<[^>]*>`)
 )
-
-func attrs(raw string) map[string]string {
-	out := map[string]string{}
-	for _, m := range attrValue.FindAllStringSubmatch(raw, -1) {
-		v := m[3]
-		if v == "" {
-			v = m[4]
-		}
-		out[strings.ToLower(m[1])] = strings.TrimSpace(v)
-	}
-	return out
-}
-
-func nonZero(v string) bool {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return false
-	}
-	if r, ok := parseRat(strings.TrimSuffix(strings.TrimSuffix(v, "px"), "%")); ok {
-		return r.Sign() != 0
-	}
-	return true
-}
-
-// svgDraws reports whether an SVG body contains at least one element that
-// paints something.
-func svgDraws(body string) bool {
-	for _, m := range shapeTag.FindAllStringSubmatch(body, -1) {
-		a := attrs(m[2])
-		switch strings.ToLower(m[1]) {
-		case "path":
-			if strings.TrimSpace(a["d"]) != "" {
-				return true
-			}
-		case "rect":
-			if nonZero(a["width"]) && nonZero(a["height"]) {
-				return true
-			}
-		case "circle":
-			if nonZero(a["r"]) {
-				return true
-			}
-		case "ellipse":
-			if nonZero(a["rx"]) || nonZero(a["ry"]) {
-				return true
-			}
-		case "line":
-			if a["x1"] != a["x2"] || a["y1"] != a["y2"] {
-				return true
-			}
-		case "polyline", "polygon":
-			if strings.TrimSpace(a["points"]) != "" {
-				return true
-			}
-		case "use", "image":
-			if a["href"] != "" || a["xlink:href"] != "" {
-				return true
-			}
-		}
-	}
-	for _, m := range textBody.FindAllStringSubmatch(body, -1) {
-		if strings.TrimSpace(tagStrip.ReplaceAllString(m[1], "")) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// JudgeDrawing passes a reply that contains one complete SVG that draws
-// something, wherever it sits (code fences and surrounding prose allowed).
-// Truncated replies fail even when an earlier SVG closed.
-func JudgeDrawing(reply string, truncated bool) (bool, string) {
-	text := strings.TrimSpace(stripThinking(reply))
-	if text == "" {
-		return false, "空回复"
-	}
-	if truncated {
-		return false, "回复达到输出上限被截断"
-	}
-	blocks := svgBlock.FindAllStringSubmatch(text, -1)
-	if len(blocks) == 0 {
-		if svgOpen.MatchString(text) {
-			return false, "SVG 不完整（缺少 </svg>）"
-		}
-		return false, "回复中没有 SVG（可能拒答）"
-	}
-	for _, b := range blocks {
-		if svgDraws(b[1]) {
-			return true, ""
-		}
-	}
-	return false, "SVG 中没有画出任何图形"
-}
 
 // PreviewHTML extracts the renderable document from a drawing reply: the
 // first fenced block that holds an SVG, else the span from the first
@@ -331,25 +235,13 @@ func PreviewHTML(reply string) string {
 			return strings.TrimSpace(m[1])
 		}
 	}
-	lower := strings.ToLower(text)
-	start := -1
-	for _, tag := range []string{"<!doctype", "<html", "<svg"} {
-		if i := strings.Index(lower, tag); i >= 0 && (start < 0 || i < start) {
-			start = i
-		}
-	}
-	if start < 0 || !strings.Contains(lower, "<svg") {
+	start := docStart.FindStringIndex(text)
+	if start == nil || !svgOpen.MatchString(text) {
 		return ""
 	}
 	end := len(text)
-	for _, tag := range []string{"</html>", "</svg>"} {
-		if i := strings.LastIndex(lower, tag); i >= 0 {
-			end = i + len(tag)
-			break
-		}
+	if tags := docEnd.FindAllStringIndex(text[start[0]:], -1); len(tags) > 0 {
+		end = start[0] + tags[len(tags)-1][1]
 	}
-	if end <= start {
-		return ""
-	}
-	return strings.TrimSpace(text[start:end])
+	return strings.TrimSpace(text[start[0]:end])
 }

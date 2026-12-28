@@ -476,6 +476,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 	if account == nil {
 		return "account_nil"
 	}
+	if !ChatProbeFromContext(ctx).AllowsAccount(account) {
+		return "probe_account_excluded"
+	}
 	if source, ok := CompositeRouteSourceFromContext(ctx); ok && source == CompositeRouteSourceAccount {
 		if publicModel, modelOK := RequestedPublicModelFromContext(ctx); modelOK && !CompositeAccountMeetsClaimTier(ctx, account, publicModel) {
 			return "account_model_not_owned"
@@ -1695,6 +1698,7 @@ func (s *OpenAIGatewayService) listSchedulableAccountsSinglePlatform(ctx context
 	var err error
 	if s.cfg.UsesSharedSimpleModePool() {
 		accounts, err = s.accountRepo.ListSchedulableByPlatform(ctx, platform)
+		accounts = excludeGroupPauses(accounts, groupID)
 	} else if groupID != nil {
 		accounts, err = s.accountRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
 	} else {
@@ -1856,7 +1860,7 @@ func (s *OpenAIGatewayService) RecheckOpenAIAccountAfterWait(ctx context.Context
 
 func (s *OpenAIGatewayService) openAIAccountMatchesSchedulingGroup(account *Account, groupID *int64) bool {
 	if s != nil && s.cfg.UsesSharedSimpleModePool() {
-		return account != nil
+		return account != nil && !account.pausedInGroup(groupID)
 	}
 	return account.matchesSchedulingGroup(groupID)
 }

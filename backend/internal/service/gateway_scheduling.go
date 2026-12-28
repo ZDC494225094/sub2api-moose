@@ -1007,7 +1007,8 @@ func (s *GatewayService) resolveGatewayGroup(ctx context.Context, groupID *int64
 			return group, &currentID, nil
 		}
 
-		if group.FallbackGroupID == nil {
+		probe := ChatProbeFromContext(ctx)
+		if group.FallbackGroupID == nil || (probe != nil && probe.GroupID > 0) {
 			return nil, nil, ErrClaudeCodeOnly
 		}
 		currentID = *group.FallbackGroupID
@@ -1249,6 +1250,7 @@ func (s *GatewayService) listSchedulableAccountsSinglePlatform(ctx context.Conte
 	var err error
 	if s.cfg.UsesSharedSimpleModePool() {
 		accounts, err = s.accountRepo.ListSchedulableByPlatform(ctx, platform)
+		accounts = excludeGroupPauses(accounts, groupID)
 	} else if groupID != nil {
 		accounts, err = s.accountRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
 		// 分组内无账号则返回空列表，由上层处理错误，不再回退到全平台查询
@@ -1365,7 +1367,7 @@ func (s *GatewayService) isAccountSchedulableForSelection(account *Account) bool
 }
 
 func (s *GatewayService) isAccountSchedulableForModelSelection(ctx context.Context, account *Account, requestedModel string) bool {
-	if account == nil {
+	if account == nil || !ChatProbeFromContext(ctx).AllowsAccount(account) {
 		return false
 	}
 	return account.IsSchedulableForModelWithContext(ctx, requestedModel)

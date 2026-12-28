@@ -61,6 +61,8 @@ func (h *Handler) RegisterAdmin(group *gin.RouterGroup, manager *customize.Manag
 	g.GET("/config", h.getConfig)
 	g.PUT("/config", h.saveConfig)
 	g.GET("/status", h.status)
+	g.GET("/group-pauses", h.groupPauses)
+	g.POST("/group-pauses/resume", h.resumeGroup)
 	g.GET("/problems", h.problems)
 	g.POST("/trigger", h.trigger)
 	g.GET("/estimate", h.estimate)
@@ -83,7 +85,7 @@ func (h *Handler) RegisterAdmin(group *gin.RouterGroup, manager *customize.Manag
 	g.GET("/viewers", h.listViewers)
 	g.POST("/viewers", h.addViewer)
 	g.DELETE("/viewers/:user_id", h.removeViewer)
-	g.GET("/results/:id", h.detail)
+	g.GET("/results/:id", h.adminDetail)
 	g.GET("/records", h.listRecords)
 	g.POST("/records/delete", h.deleteRecords)
 }
@@ -165,6 +167,14 @@ func (h *Handler) roundWall(c *gin.Context) {
 }
 
 func (h *Handler) detail(c *gin.Context) {
+	h.resultDetail(c, false)
+}
+
+func (h *Handler) adminDetail(c *gin.Context) {
+	h.resultDetail(c, true)
+}
+
+func (h *Handler) resultDetail(c *gin.Context, admin bool) {
 	id, ok := paramID(c, "id")
 	if !ok {
 		return
@@ -173,9 +183,25 @@ func (h *Handler) detail(c *gin.Context) {
 	if response.ErrorFrom(c, mapErr(err)) {
 		return
 	}
-	if d.Result.Kind == KindDrawing && len(d.Responses) > 0 {
-		d.PreviewURL = h.Runtime.PreviewURL(c.Request.Context(), id)
+	if d.Result.Kind == KindDrawing {
+		if !admin {
+			d.Result.Reason = d.Result.publicReason()
+		}
+		for i := range d.Responses {
+			resp := &d.Responses[i]
+			if !admin && resp.Error != "" {
+				resp.Error = d.Result.Reason
+			}
+			if admin && resp.Check.Verdict != "" {
+				d.DrawingChecks = append(d.DrawingChecks, resp.Check)
+			}
+			if PreviewHTML(resp.Content) != "" {
+				resp.PreviewURL = h.Runtime.attemptPreviewURL(c.Request.Context(), id, resp.Attempt)
+				d.PreviewURL = resp.PreviewURL
+			}
+		}
 	}
+	c.Header("Cache-Control", "no-store")
 	response.Success(c, d)
 }
 
@@ -266,6 +292,17 @@ func (h *Handler) saveConfig(c *gin.Context) {
 		}
 	}
 	cfg.Submissions.ReviewModel = strings.TrimSpace(cfg.Submissions.ReviewModel)
+	if cfg.Drawing.JudgeAPIKeyID != 0 {
+		if cfg.ProbeUserID == 0 {
+			response.ErrorFrom(c, badRequest("请先选择探测账号"))
+			return
+		}
+		if _, err := h.Runtime.Host.APIKey(ctx, cfg.Drawing.JudgeAPIKeyID, cfg.ProbeUserID); err != nil {
+			response.ErrorFrom(c, badRequest("判图令牌不属于探测账号或未启用"))
+			return
+		}
+	}
+	cfg.Drawing.JudgeModel = strings.TrimSpace(cfg.Drawing.JudgeModel)
 	if response.ErrorFrom(c, h.Runtime.Store.SaveConfig(ctx, cfg)) {
 		return
 	}
@@ -277,6 +314,28 @@ func (h *Handler) status(c *gin.Context) {
 	st, err := h.Runtime.Status(c.Request.Context())
 	if !response.ErrorFrom(c, err) {
 		response.Success(c, st)
+	}
+}
+
+func (h *Handler) groupPauses(c *gin.Context) {
+	items, err := h.Runtime.Host.GroupPauses(c.Request.Context())
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, gin.H{"items": items})
+	}
+}
+
+func (h *Handler) resumeGroup(c *gin.Context) {
+	var pause GroupPause
+	if err := c.ShouldBindJSON(&pause); err != nil || pause.AccountID <= 0 || pause.GroupID <= 0 || pause.PausedAt == "" {
+		response.ErrorFrom(c, badRequest("请选择需要恢复调度的账号和分组"))
+		return
+	}
+	changed, err := h.Runtime.Host.ResumeGroup(c.Request.Context(), pause)
+	if err == nil && !changed {
+		err = infraerrors.Conflict("IQ_MONITOR_PAUSE_CHANGED", "该账号的暂停状态已变化，请刷新后重试")
+	}
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, gin.H{"resumed": true})
 	}
 }
 

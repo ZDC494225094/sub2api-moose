@@ -9,6 +9,22 @@ import (
 
 const timelineLength = 48
 
+// Gateway failures can include account diagnostics, including on older runs.
+// Only the admin detail and record APIs return those messages verbatim.
+func (r Result) publicReason() string {
+	if r.Kind == KindDrawing {
+		switch r.Status {
+		case StatusSkipped:
+			return "本次画图检测已跳过"
+		case StatusError:
+			if r.Reason != noRedrawAccount {
+				return "画图检测请求失败"
+			}
+		}
+	}
+	return r.Reason
+}
+
 // Cell is one round in a model's timeline.
 type Cell struct {
 	ResultID  int64     `json:"result_id"`
@@ -57,20 +73,25 @@ type WallCard struct {
 	StartedAt       *time.Time `json:"started_at"`
 	TotalMS         *int       `json:"total_ms"`
 	OutputTokens    int64      `json:"output_tokens"`
+	Attempts        int        `json:"attempts"`
+	DegradedCount   int        `json:"degraded_count,omitempty"`
+	DisabledCount   int        `json:"disabled_count,omitempty"`
 	PreviewURL      string     `json:"preview_url,omitempty"`
 }
 
 type WallView struct {
-	RoundID     int64      `json:"round_id"`
-	Topic       string     `json:"topic"`
-	TopicSource string     `json:"topic_source"`
-	Submitter   string     `json:"submitter,omitempty"`
-	Status      string     `json:"status"`
-	StartedAt   time.Time  `json:"started_at"`
-	FinishedAt  *time.Time `json:"finished_at"`
-	PrevRoundID *int64     `json:"prev_round_id"`
-	NextRoundID *int64     `json:"next_round_id"`
-	Cards       []WallCard `json:"cards"`
+	RoundID       int64      `json:"round_id"`
+	Topic         string     `json:"topic"`
+	TopicSource   string     `json:"topic_source"`
+	Submitter     string     `json:"submitter,omitempty"`
+	Status        string     `json:"status"`
+	StartedAt     time.Time  `json:"started_at"`
+	FinishedAt    *time.Time `json:"finished_at"`
+	PrevRoundID   *int64     `json:"prev_round_id"`
+	NextRoundID   *int64     `json:"next_round_id"`
+	Cards         []WallCard `json:"cards"`
+	DegradedCount int        `json:"degraded_count,omitempty"`
+	DisabledCount int        `json:"disabled_count,omitempty"`
 }
 
 type Summary struct {
@@ -176,7 +197,7 @@ func (r *Runtime) Overview(ctx context.Context) (Overview, error) {
 			}
 			view := &KindView{Stat: stats[k].get(kind), Timeline: make([]Cell, 0, len(list))}
 			for _, res := range list {
-				view.Timeline = append(view.Timeline, Cell{ResultID: res.ID, RoundID: res.RoundID, Status: res.Status, Reason: res.Reason,
+				view.Timeline = append(view.Timeline, Cell{ResultID: res.ID, RoundID: res.RoundID, Status: res.Status, Reason: res.publicReason(),
 					Truncated: res.Truncated, TotalMS: res.TotalMS, CreatedAt: res.CreatedAt})
 				if res.CreatedAt.Before(since) || !counted(res.Status) {
 					continue
@@ -307,16 +328,29 @@ func (r *Runtime) buildWall(ctx context.Context, round Round, targets []Target, 
 		if g.Name != "" {
 			name = g.Name
 		}
+		view.DegradedCount += res.DegradedCount
+		view.DisabledCount += res.DisabledCount
 		view.Cards = append(view.Cards, WallCard{ResultID: res.ID, TargetID: res.TargetID, DisplayName: res.DisplayName, Model: res.Model, GroupName: name,
-			Platform: g.Platform, RateMultiplier: g.RateMultiplier, ReasoningEffort: res.ReasoningEffort, Status: res.Status, Reason: res.Reason,
+			Attempts: res.Attempts, DegradedCount: res.DegradedCount, DisabledCount: res.DisabledCount,
+			Platform: g.Platform, RateMultiplier: g.RateMultiplier, ReasoningEffort: res.ReasoningEffort, Status: res.Status, Reason: res.publicReason(),
 			StartedAt: res.StartedAt, TotalMS: res.TotalMS, OutputTokens: res.OutputTokens, PreviewURL: previewFor(ctx, r, res)})
+	}
+	// Concurrent probes of different models can hit the same account.
+	if view.DegradedCount > 1 {
+		err := r.Store.DB.QueryRowContext(ctx, `SELECT COUNT(DISTINCT a.account_id),
+COUNT(DISTINCT CASE WHEN a.account_action IN ('disabled', 'group_disabled', 'already_disabled') THEN a.account_id END)
+FROM iq_monitor_responses a JOIN iq_monitor_results r ON r.id = a.result_id
+WHERE r.round_id = $1 AND a.verdict = 'degraded'`, round.ID).Scan(&view.DegradedCount, &view.DisabledCount)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return view, nil
 }
 
 // previewFor signs a preview only for finished drawings with a reply.
 func previewFor(ctx context.Context, r *Runtime, res Result) string {
-	if res.Status != StatusPass && res.Status != StatusFail {
+	if !passed(res.Status) && res.Status != StatusFail && res.Status != StatusUnverified {
 		return ""
 	}
 	return r.PreviewURL(ctx, res.ID)
@@ -340,15 +374,13 @@ func sortByTarget(results []Result, order map[int64]int) {
 
 // ResultDetail is a result with the shared round material and every reply.
 type ResultDetail struct {
-	Result    Result     `json:"result"`
-	Question  string     `json:"question,omitempty"`
-	Answers   []string   `json:"answers,omitempty"`
-	Topic     string     `json:"topic,omitempty"`
-	Responses []Response `json:"responses"`
-	// PreviewHTML is the renderable drawing document; it is only served by
-	// the signed preview URL, never inside API JSON.
-	PreviewHTML string `json:"-"`
-	PreviewURL  string `json:"preview_url,omitempty"`
+	Result        Result         `json:"result"`
+	Question      string         `json:"question,omitempty"`
+	Answers       []string       `json:"answers,omitempty"`
+	Topic         string         `json:"topic,omitempty"`
+	Responses     []Response     `json:"responses"`
+	DrawingChecks []DrawingCheck `json:"drawing_checks,omitempty"`
+	PreviewURL    string         `json:"preview_url,omitempty"`
 }
 
 func (r *Runtime) Detail(ctx context.Context, id int64) (ResultDetail, error) {
@@ -369,9 +401,6 @@ func (r *Runtime) Detail(ctx context.Context, id int64) (ResultDetail, error) {
 		d.Question, d.Answers = round.Question, round.Answers
 	} else {
 		d.Topic = round.Topic
-		if len(responses) > 0 {
-			d.PreviewHTML = PreviewHTML(responses[len(responses)-1].Content)
-		}
 	}
 	return d, nil
 }

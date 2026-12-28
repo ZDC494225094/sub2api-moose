@@ -5,7 +5,7 @@ import Pagination from '@/components/common/Pagination.vue'
 import { useAppStore } from '@/stores/app'
 import ResultDialog from './ResultDialog.vue'
 import { iqMonitorAdminAPI, type Kind, type RecordItem, type RecordModel, type RecordStatusFilter } from './api'
-import { errorMessage, formatMs, formatTime, formatTokens, statusLabels } from './format'
+import { accountLabel, actionLabels, errorMessage, formatMs, formatTime, formatTokens, resultLabel, statusLabels } from './format'
 
 const appStore = useAppStore()
 
@@ -18,7 +18,7 @@ const models = ref<RecordModel[]>([])
 const loading = ref(false)
 const error = ref('')
 const selected = ref<Set<number>>(new Set())
-const openId = ref<number | null>(null)
+const opened = ref<{ id: number; attempt?: number } | null>(null)
 // Rows to delete: one row, or the selection.
 const pendingDelete = ref<number[] | null>(null)
 const deleting = ref(false)
@@ -30,7 +30,9 @@ const kindTabs: Array<{ value: '' | Kind; label: string }> = [
 ]
 const statusOptions: Array<{ value: RecordStatusFilter; label: string }> = [
   { value: '', label: '全部结果' },
-  { value: 'passed', label: '通过（含重试后正确）' },
+  { value: 'degraded', label: '降智账号（含重测通过）' },
+  { value: 'passed', label: '通过（含重测通过）' },
+  { value: 'unverified', label: statusLabels.unverified },
   { value: 'fail', label: statusLabels.fail },
   { value: 'error', label: statusLabels.error },
   { value: 'interrupted', label: statusLabels.interrupted },
@@ -51,6 +53,7 @@ const statusTone: Record<string, string> = {
   retry_pass: 'bg-lime-50 text-lime-700 dark:bg-lime-900/30 dark:text-lime-300',
   fail: 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300',
   error: 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
+  unverified: 'bg-violet-50 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300',
   pending: 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300',
   running: 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300',
 }
@@ -155,7 +158,7 @@ onMounted(load)
           {{ t.label }}
         </button>
       </div>
-      <label class="w-44">
+      <label class="w-56">
         <span class="sr-only">结果</span>
         <select v-model="filter.status" class="input" aria-label="按结果筛选">
           <option v-for="o in statusOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
@@ -209,14 +212,21 @@ onMounted(load)
               <p class="line-clamp-2 break-words" :title="r.material">{{ r.material || '—' }}</p>
             </td>
             <td class="max-w-[260px] px-3 py-3">
-              <span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs" :class="statusTone[r.status] ?? 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300'">{{ statusLabels[r.status] }}</span>
+              <span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs" :class="statusTone[r.status] ?? 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300'">{{ resultLabel(r.kind, r.status) }}</span>
               <p v-if="r.reason" class="mt-1 line-clamp-2 break-words text-xs text-gray-500 dark:text-dark-400" :title="r.reason">{{ r.reason }}</p>
+              <div v-for="check in r.drawing_checks?.filter(c => c.verdict === 'degraded' || c.verdict === 'unverified')" :key="check.attempt" class="mt-1 text-xs">
+                <button v-if="check.verdict === 'degraded'" type="button" class="break-all text-left font-medium text-rose-700 hover:underline dark:text-rose-300"
+                  @click="opened = { id: r.id, attempt: check.attempt }">
+                  降智 · {{ accountLabel(check) }}<template v-if="check.action"> · {{ actionLabels[check.action] }}</template>
+                </button>
+                <p class="line-clamp-2 break-words text-gray-500 dark:text-dark-400" :title="check.reason">{{ check.reason }}</p>
+              </div>
             </td>
-            <td class="whitespace-nowrap px-3 py-3 text-right text-xs tabular-nums text-gray-600 dark:text-dark-300">{{ r.request_count }}<template v-if="r.attempts > 1"> · 答 {{ r.attempts }} 次</template></td>
+            <td class="whitespace-nowrap px-3 py-3 text-right text-xs tabular-nums text-gray-600 dark:text-dark-300">{{ r.request_count }}<template v-if="r.attempts > 1"> · {{ r.kind === 'drawing' ? '画' : '答' }} {{ r.attempts }} 次</template></td>
             <td class="whitespace-nowrap px-3 py-3 text-right text-xs tabular-nums text-gray-600 dark:text-dark-300">{{ formatMs(r.total_ms) }}</td>
             <td class="whitespace-nowrap px-3 py-3 text-right text-xs tabular-nums text-gray-600 dark:text-dark-300">{{ formatTokens(r.output_tokens) }}</td>
             <td class="whitespace-nowrap py-3 pl-3 pr-5 text-right">
-              <button type="button" class="btn btn-secondary btn-sm" @click="openId = r.id">详情</button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="opened = { id: r.id, attempt: filter.status === 'degraded' ? 1 : undefined }">详情</button>
               <button type="button" class="btn btn-secondary btn-sm ml-1.5 text-rose-600" :disabled="!deletable(r)" @click="pendingDelete = [r.id]">删除</button>
             </td>
           </tr>
@@ -238,6 +248,6 @@ onMounted(load)
       @confirm="confirmDelete"
       @cancel="pendingDelete = null"
     />
-    <ResultDialog :result-id="openId" admin @close="openId = null" />
+    <ResultDialog :result-id="opened?.id ?? null" :initial-attempt="opened?.attempt" admin @close="opened = null" />
   </section>
 </template>

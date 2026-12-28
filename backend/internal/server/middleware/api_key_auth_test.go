@@ -334,6 +334,49 @@ func TestSimpleModeBypassesQuotaCheck(t *testing.T) {
 	})
 }
 
+func TestAPIKeyAuthChatProbeRequiresMatchingKeyAndSingleUseToken(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	group := &service.Group{ID: 20, Status: service.StatusActive, Platform: service.PlatformOpenAI, Hydrated: true}
+	user := &service.User{ID: 7, Role: service.RoleUser, Status: service.StatusActive, Balance: 10}
+	repo := &stubApiKeyRepo{getByKey: func(ctx context.Context, key string) (*service.APIKey, error) {
+		return &service.APIKey{ID: 5, Key: key, UserID: user.ID, User: user, GroupID: &group.ID, Group: group, Status: service.StatusActive}, nil
+	}}
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	svc := service.NewAPIKeyService(repo, nil, nil, nil, nil, nil, cfg)
+	router := gin.New()
+	router.Use(gin.HandlerFunc(NewAPIKeyAuthMiddleware(svc, nil, cfg)))
+	router.POST("/v1/chat/completions", func(c *gin.Context) {
+		if probe := service.ChatProbeFromContext(c.Request.Context()); probe != nil {
+			require.Equal(t, []int64{71}, probe.Exclude)
+			c.Status(http.StatusAccepted)
+			return
+		}
+		c.Status(http.StatusOK)
+	})
+	send := func(token string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		req.Header.Set("Authorization", "Bearer test-key")
+		req.Header.Set(service.LoopbackTraceHeader, token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+	registry := service.DefaultLoopbackTraces
+	probe := service.LoopbackChatProbe{APIKeyID: 5, GroupID: group.ID, Exclude: []int64{71}}
+	token := registry.BeginChatProbe(probe)
+	defer registry.Discard(token)
+	require.Equal(t, http.StatusAccepted, send(token))
+	require.Equal(t, http.StatusOK, send(token))
+	require.Equal(t, http.StatusOK, send("unregistered"))
+	ordinary := registry.Begin()
+	defer registry.Discard(ordinary)
+	require.Equal(t, http.StatusOK, send(ordinary))
+	probe.APIKeyID = 6
+	wrong := registry.BeginChatProbe(probe)
+	defer registry.Discard(wrong)
+	require.Equal(t, http.StatusForbidden, send(wrong))
+}
+
 func TestAPIKeyAuthSetsGroupContext(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

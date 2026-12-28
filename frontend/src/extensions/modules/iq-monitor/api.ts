@@ -1,6 +1,6 @@
 import { apiClient } from '@/api/client'
 
-export type ResultStatus = 'pending' | 'running' | 'pass' | 'retry_pass' | 'fail' | 'error' | 'interrupted' | 'skipped'
+export type ResultStatus = 'pending' | 'running' | 'pass' | 'retry_pass' | 'fail' | 'error' | 'interrupted' | 'skipped' | 'unverified'
 export type Health = 'normal' | 'unstable' | 'degraded' | 'no_data'
 export type TopicStatus = 'pending' | 'reviewing' | 'approved' | 'rejected' | 'failed' | 'used'
 export type Kind = 'logic' | 'drawing'
@@ -33,8 +33,13 @@ export interface ModelCard {
   avg_first_token_ms: number | null
   avg_total_ms: number | null
 }
-export interface WallCard {
+interface DrawingCounts {
+  degraded_count?: number
+  disabled_count?: number
+}
+export interface WallCard extends DrawingCounts {
   result_id: number
+  attempts?: number
   target_id: number
   display_name: string
   model: string
@@ -49,7 +54,7 @@ export interface WallCard {
   output_tokens: number
   preview_url?: string
 }
-export interface WallView {
+export interface WallView extends DrawingCounts {
   round_id: number
   topic: string
   topic_source: 'user' | 'admin' | ''
@@ -100,7 +105,7 @@ export interface Overview {
   timezone: string
   now: string
 }
-export interface Result {
+export interface Result extends DrawingCounts {
   id: number
   round_id: number
   kind: Kind
@@ -125,6 +130,7 @@ export interface Result {
 export interface ResponseRow {
   id: number
   attempt: number
+  preview_url?: string
   content: string
   extracted: string
   correct: boolean
@@ -137,12 +143,30 @@ export interface ResponseRow {
   total_ms: number | null
   created_at: string
 }
+export interface DrawingCheck {
+  attempt: number
+  account_id?: number
+  account_name?: string
+  actual_group_id?: number
+  verdict: 'pass' | 'degraded' | 'unverified' | 'error' | 'fail'
+  reason: string
+  judge_model?: string
+  action?: 'disabled' | 'group_disabled' | 'already_disabled' | 'group_changed' | 'disable_failed' | 'canceled'
+}
+export interface GroupPause {
+  account_id: number
+  account_name: string
+  group_id: number
+  group_name: string
+  paused_at: string
+}
 export interface ResultDetail {
   result: Result
   question?: string
   answers?: string[]
   topic?: string
   responses: ResponseRow[]
+  drawing_checks?: DrawingCheck[]
   preview_url?: string
 }
 export interface Topic {
@@ -173,7 +197,7 @@ export interface MySubmissions {
 /** scheduled: logic in its own rounds; supplement: also inside drawing rounds. */
 export type LogicMode = 'scheduled' | 'supplement'
 export type TriggerScope = 'all' | 'logic' | 'drawing'
-export type RecordStatusFilter = '' | 'passed' | 'fail' | 'error' | 'interrupted' | 'skipped' | 'running'
+export type RecordStatusFilter = '' | 'passed' | 'fail' | 'error' | 'interrupted' | 'skipped' | 'running' | 'degraded' | 'unverified'
 export interface RecordFilter {
   kind?: '' | Kind
   status?: RecordStatusFilter
@@ -184,6 +208,7 @@ export interface RecordFilter {
 }
 export interface RecordItem extends Result {
   trigger: string
+  drawing_checks?: DrawingCheck[]
   /** The round's question (logic) or topic (drawing). */
   material: string
 }
@@ -204,7 +229,14 @@ export interface Config {
   max_output_tokens: number
   retention_days: number
   logic: { enabled: boolean; prompt_template: string; retry_wrong: number; mode: LogicMode; interval_minutes: number }
-  drawing: { enabled: boolean; prompt_template: string; topics: string }
+  drawing: {
+    enabled: boolean
+    prompt_template: string
+    topics: string
+    judge_api_key_id?: number
+    judge_model?: string
+    redraw_limit?: number
+  }
   thresholds: { normal: number; unstable: number }
   notify: { enabled: boolean; bot_ids: number[] }
   submissions: {
@@ -269,6 +301,7 @@ export interface Round {
 }
 export interface RuntimeStatus {
   node_id: string
+  recent_degraded?: RecordItem[]
   local_running: boolean
   last_error: string
   running: Round | null
@@ -348,6 +381,13 @@ export const iqMonitorAdminAPI = {
   async status(): Promise<RuntimeStatus> {
     const { data } = await apiClient.get(`${A}/status`)
     return data
+  },
+  async groupPauses(): Promise<GroupPause[]> {
+    const { data } = await apiClient.get(`${A}/group-pauses`)
+    return data.items ?? []
+  },
+  async resumeGroup({ account_id, group_id, paused_at }: GroupPause): Promise<void> {
+    await apiClient.post(`${A}/group-pauses/resume`, { account_id, group_id, paused_at })
   },
   async problems(): Promise<Result[]> {
     const { data } = await apiClient.get(`${A}/problems`)

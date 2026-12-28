@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,11 +47,15 @@ func newTestStore(t *testing.T) (*Store, *clock) {
 CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', deleted_at TEXT);
 INSERT INTO users (id, email, username) VALUES (1, 'probe@example.com', 'probe'), (7, 'alice@example.com', 'alice'), (8, 'bob@example.com', '');`)
 	require.NoError(t, err)
-	raw, err := os.ReadFile("../../migrations/sql/iq-monitor/202611240001_iq_monitor.sql")
+	migrations, err := filepath.Glob("../../migrations/sql/iq-monitor/*.sql")
 	require.NoError(t, err)
-	ddl := strings.NewReplacer("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY", "TIMESTAMPTZ", "TIMESTAMP").Replace(string(raw))
-	_, err = db.Exec(ddl)
-	require.NoError(t, err)
+	for _, path := range migrations {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		ddl := strings.NewReplacer("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY", "TIMESTAMPTZ", "TIMESTAMP").Replace(string(raw))
+		_, err = db.Exec(ddl)
+		require.NoError(t, err)
+	}
 	var flag string
 	require.NoError(t, db.QueryRow(`SELECT value FROM settings WHERE key = 'custom_extensions.iq-monitor.enabled'`).Scan(&flag))
 	require.Equal(t, "false", flag, "new modules start switched off")
@@ -70,7 +75,10 @@ type fakeCaller struct {
 	total atomic.Int64
 }
 
-const goodSVG = "```html\n<svg viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"3\"/></svg>\n```"
+const goodSVG = "```html\n" + `<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#9df"/>
+<path d="M0 90L60 25L110 80L135 30L160 70V100H0Z" fill="#483"/><circle cx="100" cy="20" r="12" fill="#fe3"/></svg>` + "\n```"
+
+const goodVerdict = `{"subjects":"ok","structure":"ok","relation":"ok","scene":"ok","confidence":96,"evidence":"主体部件完整，动作和远景与题目吻合"}`
 
 func (f *fakeCaller) Call(_ context.Context, req CallRequest) (CallResult, error) {
 	f.total.Add(1)
@@ -85,8 +93,11 @@ func (f *fakeCaller) Call(_ context.Context, req CallRequest) (CallResult, error
 	n := f.calls[counter]
 	f.mu.Unlock()
 	ms := 10
-	res := CallResult{InputTokens: 100, OutputTokens: 50, FirstTokenMS: &ms, TotalMS: 20}
+	res := CallResult{InputTokens: 100, OutputTokens: 50, FirstTokenMS: &ms, TotalMS: 20, FinishReason: "stop", Route: CallRoute{AccountID: 101, GroupID: 10, AccountName: "画图账号"}}
 	switch {
+	case len(req.ImagePNG) > 0:
+		res.Content = goodVerdict
+		res.Route.AccountID = 202
 	case strings.HasPrefix(req.Model, "review"):
 		// Judge only the submission, not the rules text of the prompt.
 		_, topic, _ := strings.Cut(req.Prompt, "<<<")

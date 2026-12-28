@@ -1,5 +1,5 @@
 import { extractApiErrorMessage } from '@/utils/apiError'
-import type { Health, ResultStatus, TopicStatus } from './api'
+import type { DrawingCheck, Health, Kind, ResultStatus, TopicStatus } from './api'
 
 export function errorMessage(e: unknown, fallback: string): string {
   return extractApiErrorMessage(e, fallback)
@@ -28,6 +28,25 @@ export const statusLabels: Record<ResultStatus, string> = {
   error: '请求出错',
   interrupted: '中断',
   skipped: '未执行',
+  unverified: '未判定',
+}
+
+export function resultLabel(kind: Kind, status: ResultStatus): string {
+  return kind === 'drawing' && status === 'retry_pass' ? '重画通过' : statusLabels[status]
+}
+
+export const actionLabels: Record<NonNullable<DrawingCheck['action']>, string> = {
+  disabled: '已停用',
+  group_disabled: '已在本组停用',
+  already_disabled: '账号已处于停用状态',
+  group_changed: '分组归属已变更，未停用',
+  disable_failed: '停用失败',
+  canceled: '检测配置已变更，未停用',
+}
+
+export function accountLabel(check: Pick<DrawingCheck, 'account_name' | 'account_id'>): string {
+  if (!check.account_id) return '未定位账号'
+  return [check.account_name, '#' + check.account_id].filter(Boolean).join(' ')
 }
 
 /** Timeline cell colors. */
@@ -40,6 +59,7 @@ export const cellClasses: Record<ResultStatus, string> = {
   error: 'bg-amber-400',
   interrupted: 'bg-gray-300 dark:bg-dark-600',
   skipped: 'bg-gray-200 dark:bg-dark-700',
+  unverified: 'bg-violet-300 dark:bg-violet-600',
 }
 
 /** Small status dots next to health labels. */

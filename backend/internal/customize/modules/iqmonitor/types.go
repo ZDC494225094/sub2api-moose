@@ -24,6 +24,8 @@ const (
 	StatusFail        = "fail"
 	StatusError       = "error"
 	StatusInterrupted = "interrupted"
+	// A drawing that could not be evaluated is visible, but has no score.
+	StatusUnverified = "unverified"
 	// StatusSkipped marks a probe that never reached the model because of
 	// site configuration (missing key, no probe account); not counted.
 	StatusSkipped = "skipped"
@@ -114,6 +116,8 @@ type Result struct {
 	Status          string     `json:"status"`
 	Reason          string     `json:"reason"`
 	Attempts        int        `json:"attempts"`
+	DegradedCount   int        `json:"degraded_count,omitempty"`
+	DisabledCount   int        `json:"disabled_count,omitempty"`
 	RequestCount    int        `json:"request_count"`
 	InputTokens     int64      `json:"input_tokens"`
 	OutputTokens    int64      `json:"output_tokens"`
@@ -140,6 +144,22 @@ type Response struct {
 	FirstTokenMS *int      `json:"first_token_ms"`
 	TotalMS      *int      `json:"total_ms"`
 	CreatedAt    time.Time `json:"created_at"`
+	PreviewURL   string    `json:"preview_url,omitempty"`
+	// Only the admin endpoints may project these fields into JSON.
+	Check DrawingCheck `json:"-"`
+}
+
+// DrawingCheck is the evidence for one attempt. The account comes from the
+// successful gateway forward, never from the model or a time-based log lookup.
+type DrawingCheck struct {
+	Attempt       int    `json:"attempt"`
+	AccountID     int64  `json:"account_id,omitempty"`
+	AccountName   string `json:"account_name,omitempty"`
+	ActualGroupID int64  `json:"actual_group_id,omitempty"`
+	Verdict       string `json:"verdict"`
+	Reason        string `json:"reason"`
+	JudgeModel    string `json:"judge_model,omitempty"`
+	Action        string `json:"action,omitempty"`
 }
 
 type Topic struct {

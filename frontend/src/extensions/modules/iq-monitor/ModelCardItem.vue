@@ -5,7 +5,7 @@ import ModelIcon from '@/components/common/ModelIcon.vue'
 import type { Cell, KindView, ModelCard } from './api'
 import {
   cellClasses, formatClock, formatMs, formatMultiplier, formatRate, formatTime,
-  healthDots, healthLabels, healthOfRate, healthText, statusLabels,
+  healthDots, healthLabels, healthOfRate, healthText, resultLabel,
 } from './format'
 
 const props = defineProps<{
@@ -35,7 +35,7 @@ const rows = computed(() => {
     out.push({ key, label, unit, view, cells: padded(view), errors })
   }
   if (props.logicEnabled) add('logic', '逻辑题测试', '答对', props.card.logic)
-  if (props.drawingEnabled) add('drawing', '绘图测试', '画出', props.card.drawing)
+  if (props.drawingEnabled) add('drawing', '绘图测试', '通过', props.card.drawing)
   return out
 })
 
@@ -60,8 +60,8 @@ function clickable(cell: Cell) {
   return cell.result_id > 0 && cell.status !== 'pending' && cell.status !== 'running' && cell.status !== 'skipped'
 }
 
-function cellLabel(cell: Cell) {
-  const parts = [formatTime(cell.created_at), statusLabels[cell.status]]
+function cellLabel(cell: Cell, kind: 'logic' | 'drawing') {
+  const parts = [formatTime(cell.created_at), resultLabel(kind, cell.status)]
   if (cell.reason) parts.push(cell.reason)
   if (cell.total_ms) parts.push(formatMs(cell.total_ms))
   return parts.join(' · ')
@@ -115,7 +115,7 @@ function tooltipStyle(index: number) {
                 role="listitem"
                 class="min-w-0 flex-1 rounded-[3px] transition hover:scale-y-110 hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1"
                 :class="cellClasses[cell.status]"
-                :aria-label="cellLabel(cell)"
+                :aria-label="cellLabel(cell, row.key)"
                 @mouseenter="hover = { row: row.key, index: i, cell }"
                 @focus="hover = { row: row.key, index: i, cell }"
                 @blur="hover = null"
@@ -126,7 +126,7 @@ function tooltipStyle(index: number) {
                 role="listitem"
                 class="min-w-0 flex-1 rounded-[3px]"
                 :class="cell.result_id > 0 ? cellClasses[cell.status] : 'bg-gray-200/70 dark:bg-dark-700/70'"
-                :aria-label="cell.result_id > 0 ? cellLabel(cell) : '暂无数据'"
+                :aria-label="cell.result_id > 0 ? cellLabel(cell, row.key) : '暂无数据'"
                 @mouseenter="cell.result_id > 0 ? (hover = { row: row.key, index: i, cell }) : (hover = null)"
               ></span>
             </template>
@@ -137,7 +137,7 @@ function tooltipStyle(index: number) {
             :style="tooltipStyle(hover.index)"
           >
             <p class="font-mono tabular-nums text-gray-300">{{ formatTime(hover.cell.created_at) }}</p>
-            <p class="mt-0.5 font-medium">{{ statusLabels[hover.cell.status] }}<template v-if="hover.cell.total_ms"> · {{ formatMs(hover.cell.total_ms) }}</template></p>
+            <p class="mt-0.5 font-medium">{{ resultLabel(row.key, hover.cell.status) }}<template v-if="hover.cell.total_ms"> · {{ formatMs(hover.cell.total_ms) }}</template></p>
             <p v-if="hover.cell.reason" class="mt-0.5 break-words text-gray-300">{{ hover.cell.reason }}</p>
           </div>
         </div>

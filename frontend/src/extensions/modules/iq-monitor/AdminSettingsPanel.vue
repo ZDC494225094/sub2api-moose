@@ -22,6 +22,11 @@ const bots = computed(() => props.options?.bots ?? [])
 function pickProbe(u: UserOption) {
   probe.value = u
   form.value.probe_user_id = u.id
+  const sameUser = u.id === props.config.probe_user_id
+  form.value.drawing.judge_api_key_id = sameUser ? props.config.drawing.judge_api_key_id ?? 0 : 0
+  form.value.drawing.judge_model = sameUser ? props.config.drawing.judge_model ?? '' : ''
+  form.value.submissions.review_api_key_id = sameUser ? props.config.submissions.review_api_key_id : 0
+  form.value.submissions.review_model = sameUser ? props.config.submissions.review_model : ''
 }
 
 function toggleBot(id: number, on: boolean) {
@@ -89,7 +94,7 @@ onMounted(loadViewers)
             </div>
             <div class="sm:w-72"><UserPicker placeholder="搜索并更换探测账号" @pick="pickProbe" /></div>
           </div>
-          <p class="input-hint">建议使用一个专用账号。所有测试请求用它的令牌经本站网关发出，费用和使用记录都计在它名下，请保证余额充足。更换账号后需要重新选择各目标的令牌。</p>
+          <p class="input-hint">所有测试费用和使用记录都计入探测账号。更换账号后，请重新选择监测目标、画作判定和投稿审核的令牌。</p>
         </div>
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <label>

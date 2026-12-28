@@ -91,9 +91,10 @@ const recent = computed(() => {
 
 const legend = [
   { status: 'pass', label: statusLabels.pass },
-  { status: 'retry_pass', label: statusLabels.retry_pass },
+  { status: 'retry_pass', label: '重测通过' },
   { status: 'fail', label: statusLabels.fail },
   { status: 'error', label: '请求失败' },
+  { status: 'unverified', label: statusLabels.unverified },
   { status: 'running', label: '检测中' },
   { status: 'interrupted', label: statusLabels.interrupted },
 ] as const
@@ -217,7 +218,9 @@ onBeforeUnmount(() => {
       <template v-else-if="overview && summary">
         <div v-if="showRules" class="card space-y-1.5 p-4 text-sm leading-6 text-gray-600 dark:text-dark-300">
           <p>按{{ overview.primary_kind === 'logic' ? '逻辑题' : '画图' }}测试最近 24 小时的通过率判定：≥ {{ overview.thresholds.normal }}% 为「{{ healthLabels.normal }}」，≥ {{ overview.thresholds.unstable }}% 为「{{ healthLabels.unstable }}」，更低为「{{ healthLabels.degraded }}」。</p>
-          <p>逻辑题看模型最后给出的答案是否正确；画图看回复中是否包含可渲染的 SVG。请求失败（超时、上游报错）计入通过率，中断的轮次不计入。</p>
+          <p v-if="overview.logic_enabled">逻辑题按模型给出的最终答案判定。</p>
+          <p v-if="overview.drawing_enabled">画图检查主体、结构、动作关系和场景。确认降智后，系统会停用出图账号，在同组换号重画。通过率按每个目标本轮的最终结果统计，点击画作可对比历次结果。</p>
+          <p>超时、上游报错等请求失败计入通过率。未判定、中断和未执行的结果不参与统计。</p>
           <p>所有请求都经本站网关转发，与普通用户走同一条线路。点击时间线色块或画作可查看完整回复。</p>
         </div>
 

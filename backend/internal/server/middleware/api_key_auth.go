@@ -174,6 +174,14 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			return
 		}
 		c.Request = c.Request.WithContext(chargeCtx)
+		if token := c.GetHeader(service.LoopbackTraceHeader); token != "" && c.Request.URL.Path == "/v1/chat/completions" {
+			probeCtx, bindErr := service.DefaultLoopbackTraces.BindChatProbe(chargeCtx, token, apiKey.ID)
+			if bindErr != nil {
+				AbortWithError(c, 403, "NO_USABLE_API_KEY_GROUP", bindErr.Error())
+				return
+			}
+			c.Request = c.Request.WithContext(probeCtx)
+		}
 		prepaid := service.CanvasChargeFromContext(chargeCtx) != nil
 		billingInfoRequest := c.Request.URL.Path == "/v1/sub2api/billing"
 		var selection *service.APIKeyGroupSelection

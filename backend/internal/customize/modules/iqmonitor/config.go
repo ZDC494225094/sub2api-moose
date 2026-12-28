@@ -9,7 +9,7 @@ import (
 
 const (
 	DefaultLogicPrompt = "请回答下面这道题。可以先简要推理，最后单独一行只写\"答案：\"加最终答案。\n\n{question}"
-	DefaultDrawPrompt  = "请直接返回完整的单文件HTML代码：使用内联SVG绘制{topic}的2D动画。SVG必须设置viewBox，并用SVG或CSS实现动画；不要使用canvas、JavaScript、外部资源或Markdown代码块。你不需要任何测试"
+	DefaultDrawPrompt  = "请直接返回完整的单文件HTML代码，使用一个内联SVG绘制「{topic}」的2D动画。请按题目原意表现主体、动作关系和场景，确保首帧就能看清主体的完整结构与关键部件。SVG必须设置viewBox，并用SVG或CSS实现动画。不要使用canvas、JavaScript、外部资源或Markdown代码块。"
 	// DefaultReviewPrompt is sent as the only message; {topic} is the
 	// submission. The reply must be one JSON object.
 	DefaultReviewPrompt = `你是内容审核员。下面是一位用户投稿的绘画主题，会被用作"让 AI 模型用 SVG 绘制动画"的题目，并公开展示给站内用户。
@@ -84,6 +84,17 @@ type DrawingConfig struct {
 	PromptTemplate string `json:"prompt_template"`
 	// Topics is the admin list, one complete topic per line.
 	Topics string `json:"topics"`
+	// An empty pair uses the existing submission review key and model.
+	JudgeAPIKeyID int64  `json:"judge_api_key_id"`
+	JudgeModel    string `json:"judge_model"`
+	RedrawLimit   int    `json:"redraw_limit"`
+}
+
+func (c Config) drawingJudge() (int64, string) {
+	if c.Drawing.JudgeAPIKeyID == 0 && strings.TrimSpace(c.Drawing.JudgeModel) == "" {
+		return c.Submissions.ReviewAPIKeyID, strings.TrimSpace(c.Submissions.ReviewModel)
+	}
+	return c.Drawing.JudgeAPIKeyID, strings.TrimSpace(c.Drawing.JudgeModel)
 }
 
 type ThresholdConfig struct {
@@ -132,7 +143,7 @@ func DefaultConfig() Config {
 		RequestRetries:  2,
 		RetentionDays:   30,
 		Logic:           LogicConfig{Enabled: true, PromptTemplate: DefaultLogicPrompt, RetryWrong: 1, Mode: LogicSupplement},
-		Drawing:         DrawingConfig{Enabled: true, PromptTemplate: DefaultDrawPrompt, Topics: strings.Join(DefaultTopics, "\n")},
+		Drawing:         DrawingConfig{Enabled: true, PromptTemplate: DefaultDrawPrompt, Topics: strings.Join(DefaultTopics, "\n"), RedrawLimit: 1},
 		Thresholds:      ThresholdConfig{Normal: 95, Unstable: 80},
 		Submissions:     SubmissionConfig{Enabled: true, DailyQuota: 2, MaxLength: 60, ReviewPrompt: DefaultReviewPrompt},
 		Visibility:      VisibilityAll,
@@ -184,6 +195,8 @@ func (c Config) normalize() Config {
 	if strings.TrimSpace(c.Drawing.PromptTemplate) == "" {
 		c.Drawing.PromptTemplate = d.Drawing.PromptTemplate
 	}
+	c.Drawing.JudgeModel = strings.TrimSpace(c.Drawing.JudgeModel)
+	c.Drawing.RedrawLimit = clampInt(c.Drawing.RedrawLimit, 1, 3, d.Drawing.RedrawLimit)
 	if c.Thresholds.Normal <= 0 && c.Thresholds.Unstable <= 0 {
 		c.Thresholds = d.Thresholds
 	}
@@ -234,6 +247,12 @@ func (c Config) Validate() error {
 	}
 	if !strings.Contains(c.Drawing.PromptTemplate, "{topic}") {
 		return errors.New("画图测试提示词模板必须包含 {topic}")
+	}
+	if c.Drawing.RedrawLimit < 0 || c.Drawing.RedrawLimit > 3 {
+		return errors.New("降智后最多可换号重画 1 到 3 次")
+	}
+	if c.Drawing.JudgeAPIKeyID < 0 || (c.Drawing.JudgeAPIKeyID == 0) != (strings.TrimSpace(c.Drawing.JudgeModel) == "") || utf8.RuneCountInString(c.Drawing.JudgeModel) > 200 {
+		return errors.New("请同时选择判图令牌并填写视觉模型（最多 200 字），或留空沿用投稿审核配置")
 	}
 	for name, tpl := range map[string]string{"逻辑测试提示词": c.Logic.PromptTemplate, "画图测试提示词": c.Drawing.PromptTemplate, "审核提示词": c.Submissions.ReviewPrompt} {
 		if utf8.RuneCountInString(tpl) > 8000 {

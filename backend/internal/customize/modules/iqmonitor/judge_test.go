@@ -46,7 +46,7 @@ func TestJudgeLogicExtractionAndNormalization(t *testing.T) {
 }
 
 func TestJudgeDrawing(t *testing.T) {
-	good := `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="10"><animate attributeName="r" values="10;20;10" dur="2s" repeatCount="indefinite"/></circle></svg>`
+	good := PreviewHTML(goodSVG)
 	cases := []struct {
 		name      string
 		reply     string
@@ -55,11 +55,21 @@ func TestJudgeDrawing(t *testing.T) {
 	}{
 		{"bare svg", good, false, true},
 		{"in fenced html with prose", "这是代码：\n```html\n<!DOCTYPE html><html><body>" + good + "</body></html>\n```\n说明文字", false, true},
-		{"path", `<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>`, false, true},
-		{"text only", `<svg viewBox="0 0 10 10"><text x="1" y="5">Hi</text></svg>`, false, true},
+		{"path", `<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>`, false, false},
+		{"text only", `<svg viewBox="0 0 10 10"><text x="1" y="5">Hi</text></svg>`, false, false},
+		{"one animated circle", `<svg viewBox="0 0 10 10"><circle r="4"><animate attributeName="r" values="3;4;3" dur="2s"/></circle></svg>`, false, false},
+		{"unused definitions", `<svg><defs><path d="M0 0L10 10"/><circle r="5"/></defs><rect width="100%" height="100%"/></svg>`, false, false},
+		{"comments", `<svg><!-- <circle r="2"/><path d="M0 0L5 5"/> --></svg>`, false, false},
 		{"empty reply", "  ", false, false},
 		{"refusal", "抱歉，我无法完成这个请求。", false, false},
 		{"unclosed svg", `<svg viewBox="0 0 10 10"><circle r="3"/>`, false, false},
+		{"closing tag in comment", `<svg><rect width="8" height="5"/><circle r="3"/><!-- </svg> -->`, false, false},
+		{"only inner svg closed", `<svg><svg><circle r="3"/><rect width="8" height="5"/></svg>`, false, false},
+		{"unclosed group", `<svg><g><rect width="8" height="5"/><circle r="3"/></svg>`, false, false},
+		{"rounded corner zero is visible", `<svg><rect rx="0" width="8" height="5"/><circle r="3"/></svg>`, false, true},
+		{"multiple frames", good + good, false, false},
+		{"one detailed silhouette", `<svg><path d="M1 5C4 3 5 4 6 1L9 5L7 6L6 9L4 7L1 8Z"/></svg>`, false, true},
+		{"reused scene", `<svg><defs><g id="scene"><circle r="2"/><rect width="2" height="2"/></g></defs><use href="#scene"/></svg>`, false, true},
 		{"empty svg", `<svg viewBox="0 0 10 10"></svg>`, false, false},
 		{"zero size shapes", `<svg viewBox="0 0 10 10"><rect width="0" height="5"/><circle r="0"/></svg>`, false, false},
 		{"truncated", good, true, false},
@@ -81,6 +91,7 @@ func TestPreviewHTML(t *testing.T) {
 		PreviewHTML("看这里\n```svg\n<svg viewBox=\"0 0 1 1\"><rect width=\"1\" height=\"1\"/></svg>\n```"))
 	require.Equal(t, `<!DOCTYPE html><html><svg></svg></html>`, PreviewHTML("前言 <!DOCTYPE html><html><svg></svg></html> 后记"))
 	require.Empty(t, PreviewHTML("没有图"))
+	require.Equal(t, `<SVG>İ</SVG >`, PreviewHTML("İ 汉字 <SVG>İ</SVG > 结束"))
 }
 
 func TestMaskNameAndParseReview(t *testing.T) {

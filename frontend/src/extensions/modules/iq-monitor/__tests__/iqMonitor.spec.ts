@@ -6,7 +6,7 @@ import DrawingWall from '../DrawingWall.vue'
 import SubmitBox from '../SubmitBox.vue'
 import ResultDialog from '../ResultDialog.vue'
 import TargetDialog from '../TargetDialog.vue'
-import { iqMonitorAPI, iqMonitorAdminAPI, type ModelCard, type Options, type WallView } from '../api'
+import { iqMonitorAPI, iqMonitorAdminAPI, type ModelCard, type Options, type ResultDetail, type WallView } from '../api'
 import { formatElapsed, formatMs, formatRate } from '../format'
 
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
@@ -79,6 +79,35 @@ describe('model card', () => {
 })
 
 describe('drawing wall', () => {
+  it('keeps the account incident visible throughout the redraw and on the final passing card', async () => {
+    const wall: WallView = {
+      round_id: 9, topic: '一辆自行车骑着鹈鹕，在沙漠', topic_source: 'admin', status: 'running', started_at: '2026-12-27T01:00:00Z', finished_at: null,
+      prev_round_id: null, next_round_id: null, degraded_count: 1, disabled_count: 1,
+      cards: [{
+        result_id: 35, target_id: 1, display_name: 'A', model: 'gpt-5', group_name: 'OpenAI', platform: 'openai', rate_multiplier: 1,
+        reasoning_effort: '', status: 'running', started_at: '2026-12-27T01:00:00Z', total_ms: 5000, output_tokens: 900, degraded_count: 1, disabled_count: 1,
+      }],
+    }
+    const wrapper = mount(DrawingWall, { props: { wall, now: Date.parse('2026-12-27T01:00:12Z'), latest: true, switching: false }, global: { stubs } })
+    expect(wrapper.get('[role="status"]').text()).toContain('本轮检测到 1 个降智账号，已停用 1 个')
+    expect(wrapper.text()).toContain('正在换号重画')
+    expect(wrapper.find('[data-pass-badge]').exists()).toBe(false)
+    await wrapper.setProps({ wall: { ...wall, status: 'done', cards: [{ ...wall.cards[0], status: 'retry_pass', preview_url: '/preview/35' }] } })
+    expect(wrapper.get('[role="status"]').text()).toContain('换号重测通过')
+    expect(wrapper.get('[data-pass-badge]').text()).toContain('重画通过')
+    expect(wrapper.get('button.group').text()).toContain('已停用 1 个')
+    await wrapper.get('[data-pass-badge]').trigger('click')
+    expect(wrapper.emitted('open')).toEqual([[35]])
+    await wrapper.setProps({ wall: { ...wall, status: 'done', cards: [{ ...wall.cards[0], status: 'unverified', preview_url: '/preview/35' }] } })
+    expect(wrapper.get('[role="status"]').text()).toContain('重测未判定')
+    expect(wrapper.find('[data-pass-badge]').exists()).toBe(false)
+    const failed = { ...wall.cards[0], attempts: 2, status: 'fail' as const, preview_url: '/preview/35' }
+    await wrapper.setProps({ wall: { ...wall, status: 'done', cards: [failed] } })
+    expect(wrapper.get('button.group .relative').text()).toBe('失败')
+    await wrapper.setProps({ wall: { ...wall, status: 'done', degraded_count: 2, disabled_count: 2, cards: [{ ...failed, degraded_count: 2, disabled_count: 2 }] } })
+    expect(wrapper.get('button.group .relative').text()).toBe('降智')
+  })
+
   it('shows elapsed time for drawings in progress and previews for finished ones', () => {
     const wall: WallView = {
       round_id: 3, topic: '一只猫追蝴蝶', topic_source: 'user', submitter: 'h**g', status: 'running', started_at: '2026-11-24T00:00:00Z', finished_at: null,
@@ -151,6 +180,48 @@ describe('submission box', () => {
 
 describe('result dialog', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('compares signed attempts and limits account names and judge evidence to the admin dialog', async () => {
+    const detail: ResultDetail = {
+      result: {
+        id: 35, round_id: 9, kind: 'drawing', group_name: 'G', model: 'm', display_name: 'M', reasoning_effort: '', sent_effort: '',
+        status: 'retry_pass', reason: '同组换号重画通过', attempts: 2, request_count: 2, degraded_count: 1, disabled_count: 1,
+        input_tokens: 20, output_tokens: 100, first_token_ms: null, total_ms: 3000, truncated: false, started_at: null, finished_at: null, created_at: '',
+      },
+      topic: '一辆自行车骑着鹈鹕，在沙漠',
+      responses: [1, 2].map(attempt => ({
+        id: attempt, attempt, preview_url: '/preview/' + attempt, content: 'SVG ' + attempt, extracted: '', correct: attempt === 2, finish_reason: 'stop',
+        truncated: false, error: '', input_tokens: 10, output_tokens: 50, first_token_ms: 50, total_ms: 1500, created_at: '',
+      })),
+      drawing_checks: [
+        { attempt: 1, account_id: 71, account_name: 'artist-A', actual_group_id: 10, verdict: 'degraded', action: 'group_disabled', reason: '画作结构残缺、动作关系与题意不符：题目要求自行车骑鹈鹕，画中却是鹈鹕骑自行车，车架断裂' },
+        { attempt: 2, account_id: 72, account_name: 'artist-B', actual_group_id: 10, verdict: 'pass', reason: '自行车在鹈鹕背上，部件完整' },
+      ],
+    }
+    vi.mocked(iqMonitorAPI.result).mockResolvedValue(detail)
+    vi.mocked(iqMonitorAdminAPI.result).mockResolvedValue(detail)
+    const wrapper = mount(ResultDialog, { props: { resultId: 35 }, global: { stubs } })
+    await flushPromises()
+    expect(wrapper.get('[data-frame]').attributes('src')).toBe('/preview/2')
+    await wrapper.get('[aria-label="切换画作"] button').trigger('click')
+    expect(wrapper.get('[data-frame]').attributes('src')).toBe('/preview/1')
+    expect(wrapper.get('[aria-pressed="true"]').text()).toMatch(/首次画作\s+· 降智/)
+    expect(wrapper.text()).not.toContain('artist-A')
+    expect(wrapper.text()).not.toContain('车架断裂')
+    await wrapper.setProps({ admin: true, initialAttempt: 1 })
+    await flushPromises()
+    expect(iqMonitorAdminAPI.result).toHaveBeenCalledWith(35)
+    expect(wrapper.text()).toContain('artist-A #71')
+    expect(wrapper.text()).toContain('已在本组停用')
+    expect(wrapper.text()).toContain('题目要求自行车骑鹈鹕，画中却是鹈鹕骑自行车，车架断裂')
+    expect(wrapper.get('a').attributes('href')).toBe('/preview/1')
+    await wrapper.findAll('[aria-label="切换画作"] button')[1].trigger('click')
+    expect(wrapper.get('[data-frame]').attributes('src')).toBe('/preview/2')
+    expect(wrapper.text()).toContain('artist-B #72')
+    expect(wrapper.text()).toContain('自行车在鹈鹕背上，部件完整')
+    expect(wrapper.text()).not.toContain('动作关系与题意不符')
+    expect(wrapper.text()).not.toContain('artist-A')
+  })
 
   it('shows the question, accepted answers and every attempt for a logic result', async () => {
     vi.mocked(iqMonitorAPI.result).mockResolvedValue({

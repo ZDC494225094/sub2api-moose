@@ -15,20 +15,37 @@ const { form, saving, error, save } = useConfigForm(toRef(props, 'config'), cfg 
 
 const topicCount = computed(() => form.value.drawing.topics.split('\n').filter(l => l.trim()).length)
 const reviewModels = ref<string[]>([])
+const judgeModels = ref<string[]>([])
+const fallbackJudge = computed(() => {
+  const review = form.value.submissions
+  return review.review_api_key_id ? review.review_model.trim() : ''
+})
+
+watch(() => form.value.drawing.judge_api_key_id, async (id) => {
+  judgeModels.value = []
+  if (!id) return
+  try {
+    const { models } = await iqMonitorAdminAPI.models(id)
+    if (id === form.value.drawing.judge_api_key_id) judgeModels.value = models
+  } catch { /* manual entry remains available */ }
+}, { immediate: true })
 
 watch(() => form.value.submissions.review_api_key_id, async (id) => {
   reviewModels.value = []
   if (!id) return
   try {
-    reviewModels.value = (await iqMonitorAdminAPI.models(id)).models
+    const { models } = await iqMonitorAdminAPI.models(id)
+    if (id === form.value.submissions.review_api_key_id) reviewModels.value = models
   } catch { /* free text still works */ }
 }, { immediate: true })
 
 function submit() {
   void save((cfg) => {
     if (!cfg.drawing.prompt_template.includes('{topic}')) return '画图提示词模板必须包含 {topic}'
+    if (!!cfg.drawing.judge_api_key_id !== !!cfg.drawing.judge_model?.trim()) return '请选择判图令牌并填写视觉模型，或同时留空沿用投稿审核配置'
+    if (cfg.drawing.enabled && !cfg.drawing.judge_api_key_id && !fallbackJudge.value) return '画图测试需要支持图片输入的判图模型，请在「画作判定」中选择令牌并填写模型'
     if (!cfg.submissions.review_prompt.includes('{topic}')) return '审核提示词必须包含 {topic}'
-    if (cfg.submissions.enabled && (!cfg.submissions.review_api_key_id || !cfg.submissions.review_model.trim())) return '开放投稿前请选择审核令牌并填写审核模型'
+    if (cfg.submissions.enabled && (!cfg.submissions.review_api_key_id || !cfg.submissions.review_model.trim())) return '请选择投稿审核令牌并填写审核模型，或关闭用户投稿'
     return ''
   })
 }
@@ -86,7 +103,7 @@ onMounted(loadTopics)
           <div>
             <h2 class="text-base font-semibold text-gray-900 dark:text-white">画图测试</h2>
             <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
-              让模型用内联 SVG 画同一个主题的动画。只判断有没有画出东西：空回复、被截断、没有 SVG 或拒绝作答记为失败，不做评分。
+              各目标使用同一主题。先检查 SVG 结构，再由视觉模型核对主体、关键部件、动作关系和场景。
             </p>
           </div>
           <Toggle v-model="form.drawing.enabled" aria-label="启用画图测试" />
@@ -107,6 +124,40 @@ onMounted(loadTopics)
             <button type="button" class="text-primary-600 hover:underline dark:text-primary-400" @click="form.drawing.topics = config.default_topics">填入默认主题</button>
           </span>
         </label>
+      </section>
+
+      <section class="card space-y-5 p-6">
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 dark:text-white">画作判定</h2>
+          <p class="mt-1 text-sm leading-6 text-gray-500 dark:text-dark-400">
+            检出结构残缺、占位画作或与题目明显不符时，系统会立即停用出图账号，在同组换号重画并重新判定。
+            单组账号在「账号管理」恢复调度。共享账号只在本组停用，可从「运行概览」恢复。
+          </p>
+        </div>
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <label>
+            <span class="input-label">判图令牌</span>
+            <select v-model.number="form.drawing.judge_api_key_id" class="input" aria-label="判图令牌" @change="form.drawing.judge_model = ''">
+              <option :value="0">沿用投稿审核配置</option>
+              <option v-for="k in options?.keys ?? []" :key="k.id" :value="k.id" :disabled="k.status !== 'active'">{{ k.name || '#' + k.id }}</option>
+            </select>
+          </label>
+          <label>
+            <span class="input-label">视觉模型</span>
+            <input v-model="form.drawing.judge_model" class="input font-mono" list="iq-judge-models" maxlength="200"
+              :disabled="!form.drawing.judge_api_key_id" :placeholder="form.drawing.judge_api_key_id ? '选择或填写模型名' : fallbackJudge || '尚未配置投稿审核模型'" />
+            <datalist id="iq-judge-models"><option v-for="m in judgeModels" :key="m" :value="m" /></datalist>
+          </label>
+          <label>
+            <span class="input-label">每个目标最多重画</span>
+            <select v-model.number="form.drawing.redraw_limit" class="input" aria-label="每个目标最多重画">
+              <option v-for="n in 3" :key="n" :value="n">{{ n }} 次</option>
+            </select>
+          </label>
+        </div>
+        <p class="text-xs leading-5 text-gray-500 dark:text-dark-400">
+          判图使用原题和画面静帧，需要支持图片输入的模型和独立的上游账号，费用计入探测账号。判图异常、结论存疑或置信度低于 90% 时记为「未判定」，不计入通过率。请求错误和输出截断不会触发停用。
+        </p>
       </section>
 
       <section class="card space-y-5 p-6">

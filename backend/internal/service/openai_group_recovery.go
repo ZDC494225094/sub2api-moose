@@ -74,7 +74,7 @@ func (s *OpenAIGatewayService) recheckExhaustedOpenAIGroup(ctx context.Context, 
 	if fresh == nil {
 		fresh = []Account{}
 	}
-	return context.WithValue(ctx, openAIRecoveryKey{}, openAIRecoveryPass{fresh: fresh}), true
+	return context.WithValue(ctx, openAIRecoveryKey{}, openAIRecoveryPass{fresh: excludeGroupPauses(fresh, groupID)}), true
 }
 
 func (s *OpenAIGatewayService) selectWithOpenAIRecovery(
