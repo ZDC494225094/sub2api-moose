@@ -207,7 +207,7 @@ API 密钥让应用使用你的麋鹿云额度。**分组**决定能调用哪些
 
 Windows 点 **下载 Windows 版**，双击安装包，按提示安装并打开。macOS 用户按芯片类型选包，安装到「应用程序」。[下载 CC Switch](https://ccswitch.io/zh/download)
 
-![CC Switch 下载页中的系统选择和下载按钮](/guide-images/ccs-download.webp "CC Switch 官网 | 890x740")
+![CC Switch 下载页中的系统选择和下载按钮](/guide-images/ccs-download.webp "CC Switch 官网 | 3100x2050")
 
 #### 2. 从麋鹿云发起导入
 
@@ -266,7 +266,7 @@ Windows 点 **下载 Windows 版**，双击安装包，按提示安装并打开�
 
 保存手头的工作后从应用菜单点「退出」。Windows 还要检查系统托盘，macOS 可按 `Command + Q`。重新打开目标应用或新终端，再建一个会话。例如在 Codex 工作区点 **New chat**。
 
-![切换生效后，在 Codex 里开始新对话](/guide-images/codex-chat.webp "Codex · 官方界面示例 | 825x334")
+![重新打开桌面应用，在左上角选择 Codex，再点 New chat](/guide-images/codex-chat.webp "Codex 桌面端 · 界面示例 | 1365x923")
 
 <nav>
 
@@ -285,7 +285,7 @@ magpie 把麋鹿云模型接到指定的应用。先装好你要用的客户端�
 
 按系统和芯片下载。Windows 电脑一般选 x64，ARM 处理器选 ARM。安装后打开 magpie，保持运行。[下载 magpie](https://usemagpie.ai/zh/#get)
 
-![magpie 官网的下载按钮以及各系统选项](/guide-images/mp-download.webp "magpie 官网 | 1390x712")
+![magpie 官网的下载按钮以及各系统选项](/guide-images/mp-download.webp "magpie 官网 | 3100x2050")
 
 #### 2. 在麋鹿云点「导入到 magpie」
 
@@ -342,6 +342,8 @@ magpie 把麋鹿云模型接到指定的应用。先装好你要用的客户端�
 
 下面以 **OpenCode** 为例。使用其他应用时，找到对应的行，操作方法相同。
 
+![magpie 本机页面中的应用列表和下方的未设置区域](/guide-images/mp-client.webp "magpie Web · 本机实拍 | 3270x2304")
+
 #### 5. 选麋鹿云模型，开启应用右侧的开关
 
 点 **OpenCode** 右侧的「默认」或模型名，选择带「麋鹿云」和密钥名称的 **GPT-6.1 Sol**。图中密钥叫「我的 Codex」。
@@ -376,45 +378,58 @@ magpie 把麋鹿云模型接到指定的应用。先装好你要用的客户端�
 
 Windows 进商店点 **安装**。macOS 从 Codex 官网下载，打开安装包，把应用拖进「应用程序」。[Windows 下载](https://apps.microsoft.com/detail/9plm9xgg6vks?hl=zh-CN&gl=CN) · [Codex 官网](https://chatgpt.com/zh-Hans-CN/codex/)
 
-![Windows 商店 ChatGPT 页面上的安装按钮](/guide-images/codex-download.webp "Microsoft Store · ChatGPT 下载页 | 757x498")
+![Windows 商店 ChatGPT 页面上的安装按钮](/guide-images/codex-download.webp "Microsoft Store · ChatGPT 下载页 | 3275x1725")
 
 #### 2. 导入 GPT 密钥，切换到麋鹿云
 
-第一次接入，先安装 **CC Switch**，再到麋鹿云点「导入到 CCS」。桌面版也选 **Codex CLI (HTTP)**。在 CC Switch 的 Codex 页点「麋鹿云」右侧三角形，确认显示「使用中」。
+第一次接入，先安装 **CC Switch**，再到麋鹿云的「API 密钥」页，点 GPT 密钥右侧的「导入到 CCS」。桌面版也选 **Codex CLI (HTTP)**。
 
 > [CC Switch 下载、导入和切换](#ccswitch)
 
 ![桌面端与 CLI 都使用 Codex 的 HTTP 选项](/guide-images/ccs-codex.webp "麋鹿云 · 同版本本地演示 | 3425x2225")
 
-已用 magpie 管理 Codex 时，在 **Codex** 行选麋鹿云 GPT 模型并启用，即可跳过 CC Switch。
+在 CC Switch 左侧选 **Codex**，打开 **直连**，找到「麋鹿云」，点这一行右侧的三角形切换按钮。看到 **使用中** 后，继续第 3 步。
 
-> [使用 magpie 接入](#magpie)
+![在 CC Switch 的 Codex 直连页找到麋鹿云，点击右侧的切换按钮](/guide-images/ccs-switch.webp "CC Switch · 本机实拍 | 3240x2280")
+
+<details>
+<summary>已用 magpie 管理 Codex？在这里启用麋鹿云</summary>
+
+使用 magpie 时可跳过 CC Switch。打开 **Agent → 本机**，在 **Codex** 行选择麋鹿云密钥对应的 GPT 型号，打开最右侧的开关。保持 magpie 运行。
+
+![在 magpie 本机列表的 Codex 行选择模型并打开开关](/guide-images/mp-codex.webp "magpie Web · 本机实拍 | 3270x2304")
+
+> [查看 magpie 的下载和导入步骤](#magpie)
+
+</details>
 
 #### 3. 完全退出并重开，进入 Codex
 
-保存工作后退出应用，Windows 检查托盘，macOS 按 `Command + Q`。重开后切到 **Codex**，点 **New chat**。有些版本在「Work」下显示 **New task**。
+保存工作后退出应用，Windows 检查系统托盘，macOS 按 `Command + Q`。重开后，在左上角切到 **Codex**，点 **New chat**（新对话）。如果左上角显示 **Work**，点 **New task**（新任务）。
 
-![Codex 工作区中的 New chat 入口](/guide-images/codex-chat.webp "Codex · 官方界面示例 | 825x334")
+![在桌面应用左上角选择 Codex，再点侧栏的 New chat](/guide-images/codex-chat.webp "Codex 桌面端 · 界面示例 | 1365x923")
 
 #### 4. 选择本机项目
 
-点输入框附近的 **Choose project**。第一次尝试可以新建一个空文件夹，取名 `moose-demo`，再选中它。
+在输入框旁点 **Choose project**（选择项目）。第一次尝试可以在电脑上新建一个名为 `demo` 的空文件夹，再选中它。下图是 **Work** 布局。
 
-![输入框上方的 Choose project 按钮](/guide-images/codex-project.webp "Codex · 官方界面示例 | 733x166")
+![Work 布局中，先点左侧 New task，再点输入框上方的 Choose project](/guide-images/codex-project.webp "Microsoft Store · ChatGPT Work 界面示例 | 1599x900")
 
-选好后，输入框上方显示文件夹名，图中是 `cc-switch`。
+选好后，核对输入框旁的文件夹名。下图中，左侧项目和输入框下方都显示 `demo`。如果旁边有运行位置菜单，选 **Work locally**（在本机运行）。
 
-![已选中的本机项目名](/guide-images/codex-chosen.webp "Codex · CC Switch 官方使用示例 | 362x64")
+![Codex 左侧项目和输入框下方的文件夹名一致，运行位置为 Work locally](/guide-images/codex-chosen.webp "Codex 桌面端 · 界面示例（项目名已替换） | 2902x2010")
 
 #### 5. 检查模型，发第一条消息
 
-点输入框右下的模型名称，选择密钥分组支持的 GPT 型号。粘贴测试句，点向上箭头。
+点输入框右下角的模型名，选择你的密钥分组支持的 GPT 型号。把下面的测试句粘贴到输入框，点最右侧的向上箭头发送。
 
 ```text
 你好！这是连接测试。请直接用中文回答：1 加 1 等于几？不要调用工具。
 ```
 
-回复会显示在你发出的问题下方。你的测试对话应收到数字 **2**。
+![在 Codex 右下角选择模型，输入测试句，点向上箭头发送](/guide-images/codex-send.webp "Codex 桌面端 · 界面示例（项目名已替换） | 2902x2010")
+
+收到 **2** 后，展开下方步骤，核对刚才使用的密钥、模型和请求时间。
 
 > [核对麋鹿云使用记录](#test)
 
@@ -430,7 +445,7 @@ Windows 进商店点 **安装**。macOS 从 Codex 官网下载，打开安装包
 
 选择当前电脑的系统，下载后运行安装包。安装完成后如果应用自动启动，先退出，配好后再打开。[下载 Claude](https://claude.com/download)
 
-![Claude 下载页中的 Windows 安装包入口](/guide-images/claude-download.webp "Claude 官网 | 995x410")
+![Claude 下载页中的 Windows 安装包入口](/guide-images/claude-download.webp "Claude 官网 | 3075x2338")
 
 #### 2. 选择 Claude Desktop 并启用麋鹿云
 
@@ -444,39 +459,55 @@ Windows 进商店点 **安装**。macOS 从 Codex 官网下载，打开安装包
 
 ![CC Switch 侧栏中 Claude Desktop 的位置](/guide-images/ccs-desktop.webp "CC Switch · 官方界面示例 | 3240x2280")
 
-已选择 magpie 的用户直接在 **Claude Desktop** 行点模型菜单，勾选「麋鹿云」下、且属于当前密钥分组的 Claude 型号，再打开开关。两种工具任选一种。
+<details>
+<summary>已用 magpie 管理 Claude Desktop？在这里启用麋鹿云</summary>
 
-> [使用 magpie 接入](#magpie)
+使用 magpie 时可跳过 CC Switch。打开 **Agent → 本机**，在 **Claude Desktop** 行点模型菜单，勾选「麋鹿云」下当前密钥分组支持的 Claude 型号，打开这一行的开关。保持 magpie 运行。
+
+![在 magpie 的 Claude Desktop 行展开模型菜单，勾选麋鹿云的 Claude 型号](/guide-images/mp-desktop.webp "magpie Web · 本机实拍 | 3270x2304")
+
+> [查看 magpie 的下载和导入步骤](#magpie)
+
+</details>
 
 #### 3. 重新打开桌面端，进入 Code
 
-完全退出再打开 Claude，在侧边栏顶部选 **Code**。如遇登录或升级提示，先核对 Claude Desktop 配置是否生效。应用提示需要在线登录时，按提示完成登录，再重启。[桌面端快速入门](https://code.claude.com/docs/zh-CN/desktop-quickstart)
+完全退出再打开 Claude，在侧栏顶部选 **Code**，再点 **＋ New** 新建会话。如果顶部只显示图标，鼠标停在 **‹/›** 上，确认提示为 **Code** 后点击。
 
-![桌面端切换到 Code 的按钮](/guide-images/claude-code.webp "Claude Code · 官方桌面界面示例 | 849x248")
+![Claude 桌面端左上角的 Code 标签和下方的 New 按钮](/guide-images/claude-code.webp "Claude Code 桌面端 · macOS 界面示例 | 3040x2106")
 
-有些版本只显示图标。点 **‹/›** 进入 Code，再点 **＋ New** 创建会话。
+<details>
+<summary>侧栏里显示的是 New session？</summary>
 
-![只显示图标时的 Code 入口和 New 按钮](/guide-images/claude-new.webp "Claude Code · 官方桌面界面示例 | 1101x328")
+在 **Chat、Cowork、Code** 三个标签中选 **Code**，点下方的 **＋ New session**。
+
+![Windows 版本中，Code 位于 Cowork 右侧，New session 位于标签下方](/guide-images/claude-new.webp "Claude Code 桌面端 · Windows 界面示例 | 1903x989")
+
+</details>
+
+如遇登录或升级提示，先核对 Claude Desktop 配置是否生效。应用要求在线登录时，按提示完成登录，再重启。[桌面端快速入门](https://code.claude.com/docs/zh-CN/desktop-quickstart)
 
 #### 4. 选本机文件夹
 
-在输入框附近点环境选择器，选 **Local** 下的本机。点旁边的文件夹按钮，选 **Open folder…**，打开一个自己熟悉的文件夹，例如新建的 `moose-demo`。如果输入框在窗口中央，先从文件夹菜单选 **Open a folder**，再点 **Runs on → Local**。旧版的选择器可能在输入框上方。
+**输入框在窗口底部**　点输入框旁的环境菜单，选 **Local** 下的本机。再点旁边的文件夹按钮，选 **Open folder…**，打开自己的项目。图中选中的文件夹是 `Documents`，你会看到自己选择的文件夹名。
 
-![官方快速入门中的 Local 和 Open folder 操作](/guide-images/claude-local.webp "Claude Code · 官方快速入门 | 965x465")
+![Claude Code 窗口底部的 Local 和文件夹按钮，当前文件夹为 Documents](/guide-images/claude-project.webp "Claude Code 桌面端 · 底部输入框示例 | 3040x2106")
 
-打开项目后，核对窗口上方文件夹图标旁的项目名。
+**输入框在窗口中央**　先点输入框下方的文件夹菜单（图中是 **New folder**），选 **Open a folder** 并打开项目。再点右侧的运行位置菜单，在 **Runs on** 下勾选 **Local**。
 
-![Claude Code 桌面端已打开的项目](/guide-images/claude-project.webp "Claude Code · 官方界面示例 | 303x38")
+![Claude Code 居中输入框下方的文件夹菜单和 Runs on 菜单中勾选的 Local](/guide-images/claude-local.webp "Claude Code 桌面端 · 居中输入框示例 | 1920x1036")
 
 #### 5. 选一个可用型号，发消息
 
-点输入框右下的模型名，选自己分组支持的 Sonnet 或 Opus。粘贴测试句，按回车。等会话里出现文字回复，再去查用量。
+点输入框右下方的模型名，选择你的密钥分组支持的 Sonnet 或 Opus。粘贴下面的测试句，点向上箭头或按回车发送。
 
 ```text
 你好！这是连接测试。请直接用中文回答：1 加 1 等于几？不要调用工具。
 ```
 
-会话中出现文字回复后，到麋鹿云使用记录核对同一时段的成功请求。
+![在 Claude Code 中选择模型，输入测试句，点输入框右侧的向上箭头发送](/guide-images/claude-send.webp "Claude Code 桌面端 · 界面示例 | 1920x1036")
+
+收到 **2** 后，展开下方步骤，核对刚才使用的密钥、模型和请求时间。
 
 > [核对麋鹿云使用记录](#test)
 
@@ -972,9 +1003,13 @@ claude
 你好！这是连接测试。请直接用中文回答：1 加 1 等于几？不要调用工具。
 ```
 
+![以 OpenCode 为例，确认麋鹿云模型、粘贴测试句并发送](/guide-images/opencode-send.webp "OpenCode Web · 本机实测 | 3390x2298")
+
 #### 2. 确认收到回答
 
 看到回答里有 **2**，说明客户端收到了模型的回复。接下来还要确认用的是刚才创建的麋鹿云密钥。
+
+![OpenCode 收到“1 加 1 等于 2”的回复，底部可见所用的麋鹿云模型](/guide-images/opencode-response.webp "OpenCode Web · 本机实测 | 3390x2298")
 
 #### 3. 在麋鹿云按密钥筛选
 
