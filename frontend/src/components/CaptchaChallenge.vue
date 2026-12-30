@@ -1,8 +1,11 @@
 <template>
   <TurnstileWidget
     v-if="turnstileEnabled && turnstileSiteKey"
+    :key="appearance"
     ref="turnstileRef"
     :site-key="turnstileSiteKey"
+    :theme="turnstileTheme"
+    :language="language"
     @verify="(token) => emit('verify', token, '')"
     @expire="emit('expire')"
     @error="emit('error')"
@@ -15,6 +18,7 @@
   />
   <AliyunCaptchaWidget
     v-else-if="aliyunEnabled && aliyunSceneId && aliyunPrefix"
+    :key="appearance"
     ref="aliyunRef"
     :scene-id="aliyunSceneId"
     :prefix="aliyunPrefix"
@@ -26,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import TurnstileWidget from '@/components/TurnstileWidget.vue'
 import TencentCaptchaGate from '@/components/TencentCaptchaGate.vue'
 import AliyunCaptchaWidget from '@/components/AliyunCaptchaWidget.vue'
@@ -42,6 +46,8 @@ const props = defineProps<{
   siteKey?: string
   turnstileEnabled: boolean
   turnstileSiteKey: string
+  turnstileTheme?: 'light' | 'dark' | 'auto'
+  language?: string
   tencentEnabled: boolean
   tencentAppId: string
   tencentRegion?: string
@@ -53,6 +59,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   verify: [tokenOrTicket: string, randstr: string]
+  reset: []
   expire: []
   error: []
 }>()
@@ -60,6 +67,14 @@ const emit = defineEmits<{
 const turnstileRef = ref<InstanceType<typeof TurnstileWidget> | null>(null)
 const tencentRef = ref<InstanceType<typeof TencentCaptchaGate> | null>(null)
 const aliyunRef = ref<InstanceType<typeof AliyunCaptchaWidget> | null>(null)
+
+// Turnstile and Aliyun read display settings at creation. Replace only the
+// affected widget and clear its previous proof without reporting an expiry.
+const appearance = computed(() => {
+  if (props.turnstileEnabled) return `${props.language}-${props.turnstileTheme}`
+  return props.aliyunEnabled ? props.language : undefined
+})
+watch(appearance, () => emit('reset'))
 
 function reset(): void {
   turnstileRef.value?.reset()

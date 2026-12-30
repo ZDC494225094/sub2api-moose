@@ -1,8 +1,9 @@
 <template>
-  <div class="space-y-4">
+  <div :class="compact ? 'contents' : 'space-y-4'">
     <button type="button" :disabled="disabled" class="btn btn-secondary w-full" @click="startLogin">
       <svg
-        class="icon mr-2"
+        class="icon"
+        :class="{ 'mr-2': !compact }"
         viewBox="0 0 16 16"
         version="1.1"
         xmlns="http://www.w3.org/2000/svg"
@@ -26,7 +27,7 @@
           ></path>
         </g>
       </svg>
-      {{ t('auth.linuxdo.signIn') }}
+      {{ compact ? 'Linux.do' : t('auth.linuxdo.signIn') }}
     </button>
 
     <div v-if="showDivider" class="flex items-center gap-3">
@@ -50,6 +51,7 @@ const props = withDefaults(defineProps<{
   affCode?: string
   promoCode?: string
   showDivider?: boolean
+  compact?: boolean
 }>(), {
   showDivider: true
 })

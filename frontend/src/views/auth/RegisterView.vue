@@ -1,6 +1,6 @@
 <template>
-  <AuthLayout>
-    <div class="space-y-6">
+  <AuthLayout variant="register">
+    <div class="auth-content register-content">
       <button
         v-if="settingsFailed"
         type="button"
@@ -9,15 +9,7 @@
       >
         {{ t('auth.publicSettingsRetry') }}
       </button>
-      <!-- Title -->
-      <div class="text-center">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
-          {{ t('auth.createAccount') }}
-        </h2>
-        <p class="mt-2 text-sm text-gray-500 dark:text-dark-400">
-          {{ t('auth.signUpToStart', { siteName }) }}
-        </p>
-      </div>
+      <h1>{{ t('auth.createAccount') }}</h1>
 
       <!-- Registration Disabled Message -->
       <div
@@ -35,22 +27,22 @@
       </div>
 
       <!-- Registration Form -->
-      <form v-else @submit.prevent="handleRegister" class="space-y-5">
+      <form v-else @submit.prevent="handleRegister" class="auth-form">
         <!-- Email Input -->
         <div>
           <label for="email" class="input-label">
             {{ t('auth.emailLabel') }}
           </label>
           <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="mail" size="md" class="text-gray-400 dark:text-dark-500" />
+            <div class="auth-field-icon" aria-hidden="true">
+              <Icon name="mail" size="md" />
             </div>
             <input
               id="email"
+              :aria-invalid="!!errors.email"
               v-model="formData.email"
               type="email"
               required
-              autofocus
               autocomplete="email"
               :disabled="registrationActionDisabled"
               class="input pl-11"
@@ -62,15 +54,18 @@
 
         <!-- Password Input -->
         <div>
-          <label for="password" class="input-label">
-            {{ t('auth.passwordLabel') }}
-          </label>
+          <div class="flex flex-wrap items-baseline justify-between gap-x-2">
+            <label for="password" class="input-label">{{ t('auth.passwordLabel') }}</label>
+            <span id="password-hint" class="text-xs text-gray-500 dark:text-dark-400">{{ t('auth.passwordHint') }}</span>
+          </div>
           <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="lock" size="md" class="text-gray-400 dark:text-dark-500" />
+            <div class="auth-field-icon" aria-hidden="true">
+              <Icon name="lock" size="md" />
             </div>
             <input
               id="password"
+              :aria-invalid="!!errors.password"
+              aria-describedby="password-hint"
               v-model="formData.password"
               :type="showPassword ? 'text' : 'password'"
               required
@@ -84,15 +79,13 @@
               type="button"
               :disabled="registrationActionDisabled"
               @click="showPassword = !showPassword"
-              class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-dark-300"
+              :aria-label="t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')"
+              class="auth-eye"
             >
               <Icon v-if="showPassword" name="eyeOff" size="md" />
               <Icon v-else name="eye" size="md" />
             </button>
           </div>
-          <p class="input-hint">
-            {{ t('auth.passwordHint') }}
-          </p>
         </div>
 
         <!-- Confirm Password Input -->
@@ -101,11 +94,12 @@
             {{ t('auth.confirmPassword') }}
           </label>
           <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="lock" size="md" class="text-gray-400 dark:text-dark-500" />
+            <div class="auth-field-icon" aria-hidden="true">
+              <Icon name="lock" size="md" />
             </div>
             <input
               id="confirmPassword"
+              :aria-invalid="!!errors.confirmPassword"
               v-model="confirmPassword"
               :type="showConfirmPassword ? 'text' : 'password'"
               required
@@ -119,7 +113,8 @@
               type="button"
               :disabled="registrationActionDisabled"
               @click="showConfirmPassword = !showConfirmPassword"
-              class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-dark-300"
+              :aria-label="t(showConfirmPassword ? 'auth.hideConfirmPassword' : 'auth.showConfirmPassword')"
+              class="auth-eye"
             >
               <Icon v-if="showConfirmPassword" name="eyeOff" size="md" />
               <Icon v-else name="eye" size="md" />
@@ -133,18 +128,19 @@
             {{ t('auth.invitationCodeLabel') }}
           </label>
           <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="key" size="md" :class="invitationValidation.valid ? 'text-green-500' : 'text-gray-400 dark:text-dark-500'" />
+            <div class="auth-field-icon" aria-hidden="true">
+              <Icon name="key" size="md" :class="{ 'text-green-500': invitationValidation.valid }" />
             </div>
             <input
               id="invitation_code"
               v-model="formData.invitation_code"
+              :aria-invalid="invitationValidation.invalid || !!errors.invitation_code"
               type="text"
               :disabled="registrationActionDisabled"
               class="input pl-11 pr-10"
               :class="{
-                'border-green-500 focus:border-green-500 focus:ring-green-500': invitationValidation.valid,
-                'border-red-500 focus:border-red-500 focus:ring-red-500': invitationValidation.invalid || errors.invitation_code
+                'input-valid': invitationValidation.valid,
+                'input-error': invitationValidation.invalid || errors.invitation_code
               }"
               :placeholder="t('auth.invitationCodePlaceholder')"
               @input="handleInvitationCodeInput"
@@ -181,8 +177,8 @@
             <span class="ml-1 text-xs font-normal text-gray-400 dark:text-dark-500">({{ t('common.optional') }})</span>
           </label>
           <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="key" size="md" class="text-gray-400 dark:text-dark-500" />
+            <div class="auth-field-icon" aria-hidden="true">
+              <Icon name="key" size="md" />
             </div>
             <input
               id="affiliate_code"
@@ -202,18 +198,19 @@
             <span class="ml-1 text-xs font-normal text-gray-400 dark:text-dark-500">({{ t('common.optional') }})</span>
           </label>
           <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="gift" size="md" :class="promoValidation.valid ? 'text-green-500' : 'text-gray-400 dark:text-dark-500'" />
+            <div class="auth-field-icon" aria-hidden="true">
+              <Icon name="gift" size="md" :class="{ 'text-green-500': promoValidation.valid }" />
             </div>
             <input
               id="promo_code"
               v-model="formData.promo_code"
+              :aria-invalid="promoValidation.invalid"
               type="text"
               :disabled="registrationActionDisabled"
               class="input pl-11 pr-10"
               :class="{
-                'border-green-500 focus:border-green-500 focus:ring-green-500': promoValidation.valid,
-                'border-red-500 focus:border-red-500 focus:ring-red-500': promoValidation.invalid
+                'input-valid': promoValidation.valid,
+                'input-error': promoValidation.invalid
               }"
               :placeholder="t('auth.promoCodePlaceholder')"
               @input="handlePromoCodeInput"
@@ -245,7 +242,7 @@
 
         <div
           v-if="registrationProofEnabled"
-          class="flex min-h-12 items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-3 dark:border-dark-700 dark:bg-dark-800/60"
+          class="registration-check flex items-center justify-between gap-2"
         >
           <div class="flex min-w-0 items-center gap-2.5">
             <Icon
@@ -257,7 +254,7 @@
                   ? 'animate-pulse text-primary-500'
                   : 'text-gray-400 dark:text-dark-400'"
             />
-            <span class="truncate text-sm font-medium text-gray-700 dark:text-dark-200">
+            <span class="text-sm font-medium text-gray-700 dark:text-dark-200">
               {{ t('auth.registrationProof.label') }}
             </span>
           </div>
@@ -272,11 +269,17 @@
         </div>
 
         <!-- Turnstile Widget -->
-        <div v-if="captchaEnabled" data-testid="registration-turnstile">
+        <div
+          v-if="captchaEnabled"
+          :class="turnstileEnabled ? 'auth-challenge' : 'contents'"
+          data-testid="registration-turnstile"
+        >
           <TurnstileWidget
             ref="turnstileRef"
             :turnstile-enabled="turnstileEnabled"
             :turnstile-site-key="turnstileSiteKey"
+            :turnstile-theme="isDark ? 'dark' : 'light'"
+            :language="locale === 'zh' ? 'zh-cn' : 'en'"
             :tencent-enabled="tencentCaptchaEnabled"
             :tencent-app-id="tencentCaptchaAppId"
             :tencent-region="tencentCaptchaRegion"
@@ -285,6 +288,7 @@
             :aliyun-prefix="aliyunCaptchaPrefix"
             :aliyun-region="aliyunCaptchaRegion"
             @verify="onTurnstileVerify"
+            @reset="clearCaptchaProof"
             @expire="onTurnstileExpire"
             @error="onTurnstileError"
           />
@@ -307,11 +311,11 @@
         <button
           type="submit"
           :disabled="registrationActionDisabled || (turnstileEnabled && !turnstileToken)"
-          class="btn btn-primary w-full"
+          class="btn btn-primary auth-submit w-full"
         >
           <svg
             v-if="isLoading"
-            class="-ml-1 mr-2 h-4 w-4 animate-spin text-white"
+            class="h-4 w-4 animate-spin"
             fill="none"
             viewBox="0 0 24 24"
           >
@@ -329,7 +333,6 @@
               d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
             ></path>
           </svg>
-          <Icon v-else name="userPlus" size="md" class="mr-2" />
           {{
             isLoading
               ? t('auth.processing')
@@ -337,37 +340,33 @@
                 ? t('auth.continue')
                 : t('auth.createAccount')
           }}
+          <Icon v-if="!isLoading" name="arrowRight" size="md" aria-hidden="true" />
         </button>
-
       </form>
 
-      <div v-if="showOAuthLogin" class="space-y-3 pt-1">
-        <div class="flex items-center gap-3">
-          <div class="h-px flex-1 bg-gray-200 dark:bg-dark-700"></div>
-          <span class="text-xs text-gray-500 dark:text-dark-400">
-            {{ t('auth.oauthOrContinue') }}
-          </span>
-          <div class="h-px flex-1 bg-gray-200 dark:bg-dark-700"></div>
+      <div v-if="showOAuthLogin" class="auth-alternatives">
+        <div class="auth-divider">{{ t('auth.otherSignUpMethods') }}</div>
+        <div v-if="githubOAuthEnabled || googleOAuthEnabled || linuxdoOAuthEnabled" class="auth-social">
+          <EmailOAuthButtons
+            compact
+            :disabled="registrationActionDisabled"
+            :aff-code="formData.aff_code"
+            :promo-code="formData.promo_code"
+            :github-enabled="githubOAuthEnabled"
+            :google-enabled="googleOAuthEnabled"
+            :show-divider="false"
+            @start="handleOAuthStart"
+          />
+          <LinuxDoOAuthSection
+            v-if="linuxdoOAuthEnabled"
+            compact
+            :disabled="registrationActionDisabled"
+            :aff-code="formData.aff_code"
+            :promo-code="formData.promo_code"
+            :show-divider="false"
+            @start="handleOAuthStart"
+          />
         </div>
-
-        <EmailOAuthButtons
-          :disabled="registrationActionDisabled"
-          :aff-code="formData.aff_code"
-          :promo-code="formData.promo_code"
-          :github-enabled="githubOAuthEnabled"
-          :google-enabled="googleOAuthEnabled"
-          :show-divider="false"
-          @start="handleOAuthStart"
-        />
-
-        <LinuxDoOAuthSection
-          v-if="linuxdoOAuthEnabled"
-          :disabled="registrationActionDisabled"
-          :aff-code="formData.aff_code"
-          :promo-code="formData.promo_code"
-          :show-divider="false"
-          @start="handleOAuthStart"
-        />
         <WechatOAuthSection
           v-if="wechatOAuthEnabled"
           :disabled="registrationActionDisabled"
@@ -388,11 +387,11 @@
 
     <!-- Footer -->
     <template #footer>
-      <p class="text-gray-500 dark:text-dark-400">
+      <p class="text-gray-600 dark:text-dark-300">
         {{ t('auth.alreadyHaveAccount') }}
         <router-link
           to="/login"
-          class="font-medium text-primary-600 transition-colors hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300"
+          class="auth-link ml-1"
         >
           {{ t('auth.signIn') }}
         </router-link>
@@ -406,6 +405,7 @@ import { computed, inject, ref, reactive, onMounted, onUnmounted, watch } from '
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AuthLayout from '@/components/layout/AuthLayout.vue'
+import { useThemeMode } from '@/extensions/modules/console-theme/themeMode'
 import { initialViewSettings, initialSettingsKey } from '@/utils/initialSettings'
 import LinuxDoOAuthSection from '@/components/auth/LinuxDoOAuthSection.vue'
 import OidcOAuthSection from '@/components/auth/OidcOAuthSection.vue'
@@ -443,6 +443,7 @@ import {
 import type { LoginAgreementDocument } from '@/types'
 
 const { t, locale } = useI18n()
+const { isDark } = useThemeMode()
 const LOGIN_AGREEMENT_STORAGE_KEY = 'sub2api_login_agreement_consent'
 
 // ==================== Router & Stores ====================
@@ -955,11 +956,15 @@ function onTurnstileError(): void {
   errors.turnstile = t('auth.turnstileFailed')
 }
 
-function resetCaptchaProof(): void {
-  turnstileRef.value?.reset()
+function clearCaptchaProof(): void {
   turnstileToken.value = ''
   tencentCaptchaRandstr.value = ''
   errors.turnstile = ''
+}
+
+function resetCaptchaProof(): void {
+  turnstileRef.value?.reset()
+  clearCaptchaProof()
 }
 
 async function acquireActionProof(): Promise<boolean> {
@@ -1231,7 +1236,48 @@ function buildRegistrationErrorMessage(error: unknown, fallback: string): string
 }
 </script>
 
+<style scoped src="./auth-form.css"></style>
+
 <style scoped>
+.register-content {
+  --auth-gap: clamp(12px, 1.7vh, 20px);
+  --field-height: clamp(42px, 4.8vh, 50px);
+}
+
+.register-content h1 { margin-bottom: clamp(16px, 2.4vh, 26px); }
+.register-content .input-label { margin-bottom: 5px; }
+.register-content .auth-alternatives { margin-top: var(--auth-gap); }
+
+.auth-form .input.input-valid,
+.auth-form .input.input-valid:hover:not(:focus):not(:disabled) { border-color: #22c55e; }
+
+.registration-check {
+  min-height: var(--field-height);
+  padding: 8px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--ct-line-input, #8491a54d);
+  background: var(--ct-fill, #8491a510);
+}
+
+@media (min-width: 861px) and (max-height: 840px) {
+  .register-content { --field-height: 40px; }
+  .register-content h1 { font-size: 28px; margin-bottom: 14px; }
+}
+
+@media (max-width: 860px) {
+  .register-content { --auth-gap: 12px; --field-height: 44px; }
+  .register-content h1 { margin-bottom: 14px; }
+}
+
+@media (max-height: 840px) {
+  .register-content { --auth-gap: 10px; }
+  .register-content .input-label { font-size: 14px; margin-bottom: 4px; }
+}
+
+@media (max-height: 840px), (max-width: 860px) {
+  .registration-check { min-height: 36px; padding-block: 6px; }
+}
+
 .fade-enter-active,
 .fade-leave-active {
   transition: all 0.3s ease;

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="hasProviders" class="space-y-4">
+  <div v-if="hasProviders" :class="compact ? 'contents' : 'space-y-4'">
     <div v-if="showDivider" class="flex items-center gap-3">
       <div class="h-px flex-1 bg-gray-200 dark:bg-dark-700"></div>
       <span class="text-xs text-gray-500 dark:text-dark-400">
@@ -8,7 +8,7 @@
       <div class="h-px flex-1 bg-gray-200 dark:bg-dark-700"></div>
     </div>
 
-    <div :class="providerGridClass">
+    <div :class="compact ? 'contents' : providerGridClass">
       <button
         v-for="provider in visibleProviders"
         :key="provider"
@@ -44,6 +44,7 @@ const props = withDefaults(defineProps<{
   githubEnabled?: boolean
   googleEnabled?: boolean
   showDivider?: boolean
+  compact?: boolean
 }>(), {
   showDivider: true
 })
@@ -72,7 +73,7 @@ const providerGridClass = computed(() => [
 
 function providerLabel(provider: EmailOAuthProvider): string {
   const name = provider === 'github' ? 'GitHub' : 'Google'
-  return hasMultipleProviders.value ? name : t('auth.emailOAuth.signIn', { providerName: name })
+  return props.compact || hasMultipleProviders.value ? name : t('auth.emailOAuth.signIn', { providerName: name })
 }
 
 function startLogin(provider: EmailOAuthProvider): void {

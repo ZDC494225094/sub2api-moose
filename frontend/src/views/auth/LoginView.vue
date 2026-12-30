@@ -1,6 +1,6 @@
 <template>
-  <AuthLayout>
-    <div class="space-y-6">
+  <AuthLayout variant="login">
+    <div class="auth-content">
       <button
         v-if="settingsFailed"
         type="button"
@@ -9,33 +9,25 @@
       >
         {{ t('auth.publicSettingsRetry') }}
       </button>
-      <!-- Title -->
-      <div class="text-center">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
-          {{ t('auth.welcomeBack') }}
-        </h2>
-        <p class="mt-2 text-sm text-gray-500 dark:text-dark-400">
-          {{ t('auth.signInToAccount') }}
-        </p>
-      </div>
+      <h1>{{ t('auth.welcomeBack') }}</h1>
       <!-- Login Form -->
-      <form @submit.prevent="handleLogin" class="space-y-5">
+      <form class="auth-form" @submit.prevent="handleLogin">
         <!-- Email Input -->
         <div>
           <label for="email" class="input-label">
             {{ t('auth.emailLabel') }}
           </label>
           <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="mail" size="md" class="text-gray-400 dark:text-dark-500" />
+            <div class="auth-field-icon" aria-hidden="true">
+              <Icon name="mail" size="md" />
             </div>
             <input
               id="email"
               v-model="formData.email"
               type="email"
               required
-              autofocus
               autocomplete="email"
+              :aria-invalid="!!errors.email"
               :disabled="isLoading || passkeyLoading"
               class="input pl-11"
               :class="{ 'input-error': errors.email }"
@@ -46,12 +38,21 @@
 
         <!-- Password Input -->
         <div>
-          <label for="password" class="input-label">
-            {{ t('auth.passwordLabel') }}
-          </label>
+          <div class="flex items-baseline justify-between gap-2">
+            <label for="password" class="input-label">
+              {{ t('auth.passwordLabel') }}
+            </label>
+            <router-link
+              v-if="passwordResetEnabled && !backendModeEnabled"
+              to="/forgot-password"
+              class="auth-link text-[13px]"
+            >
+              {{ t('auth.forgotPassword') }}
+            </router-link>
+          </div>
           <div class="relative">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="lock" size="md" class="text-gray-400 dark:text-dark-500" />
+            <div class="auth-field-icon" aria-hidden="true">
+              <Icon name="lock" size="md" />
             </div>
             <input
               id="password"
@@ -59,8 +60,9 @@
               :type="showPassword ? 'text' : 'password'"
               required
               autocomplete="current-password"
+              :aria-invalid="!!errors.password"
               :disabled="isLoading || passkeyLoading"
-              class="input pl-11 pr-11"
+              class="input px-11"
               :class="{ 'input-error': errors.password }"
               :placeholder="t('auth.passwordPlaceholder')"
             />
@@ -68,30 +70,23 @@
               type="button"
               @click="showPassword = !showPassword"
               :disabled="isLoading || passkeyLoading"
-              class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-dark-300"
+              :aria-label="t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')"
+              class="auth-eye"
             >
               <Icon v-if="showPassword" name="eyeOff" size="md" />
               <Icon v-else name="eye" size="md" />
             </button>
           </div>
-          <div class="mt-1 flex items-center justify-between">
-            <span></span>
-            <router-link
-              v-if="passwordResetEnabled && !backendModeEnabled"
-              to="/forgot-password"
-              class="text-sm font-medium text-primary-600 transition-colors hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300"
-            >
-              {{ t('auth.forgotPassword') }}
-            </router-link>
-          </div>
         </div>
 
         <!-- Turnstile Widget -->
-        <div v-if="captchaEnabled">
+        <div v-if="captchaEnabled" :class="turnstileEnabled ? 'auth-challenge' : 'contents'">
           <TurnstileWidget
             ref="turnstileRef"
             :turnstile-enabled="turnstileEnabled"
             :turnstile-site-key="turnstileSiteKey"
+            :turnstile-theme="isDark ? 'dark' : 'light'"
+            :language="locale === 'zh' ? 'zh-cn' : 'en'"
             :tencent-enabled="tencentCaptchaEnabled"
             :tencent-app-id="tencentCaptchaAppId"
             :tencent-region="tencentCaptchaRegion"
@@ -100,20 +95,34 @@
             :aliyun-prefix="aliyunCaptchaPrefix"
             :aliyun-region="aliyunCaptchaRegion"
             @verify="onTurnstileVerify"
+            @reset="clearCaptchaProof"
             @expire="onTurnstileExpire"
             @error="onTurnstileError"
           />
         </div>
 
+        <LoginAgreementPrompt
+          v-if="loginAgreementEnabled"
+          ref="agreementPromptRef"
+          :accepted="agreementAccepted"
+          :documents="loginAgreementDocuments"
+          :mode="loginAgreementMode"
+          :updated-at="loginAgreementUpdatedAt"
+          :visible="showAgreementModal"
+          @accept="acceptLoginAgreement"
+          @reject="rejectLoginAgreement"
+          @open="showAgreementModal = true"
+        />
+
         <!-- Submit Button -->
         <button
           type="submit"
           :disabled="authActionDisabled || (turnstileEnabled && !turnstileToken)"
-          class="btn btn-primary w-full"
+          class="btn btn-primary auth-submit w-full"
         >
           <svg
             v-if="isLoading"
-            class="-ml-1 mr-2 h-4 w-4 animate-spin text-white"
+            class="h-4 w-4 animate-spin"
             fill="none"
             viewBox="0 0 24 24"
           >
@@ -131,31 +140,12 @@
               d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
             ></path>
           </svg>
-          <Icon v-else name="login" size="md" class="mr-2" />
           {{ isLoading ? t('auth.signingIn') : t('auth.signIn') }}
+          <Icon v-if="!isLoading" name="arrowRight" size="md" aria-hidden="true" />
         </button>
 
-        <LoginAgreementPrompt
-          v-if="loginAgreementEnabled"
-          ref="agreementPromptRef"
-          :accepted="agreementAccepted"
-          :documents="loginAgreementDocuments"
-          :mode="loginAgreementMode"
-          :updated-at="loginAgreementUpdatedAt"
-          :visible="showAgreementModal"
-          @accept="acceptLoginAgreement"
-          @reject="rejectLoginAgreement"
-          @open="showAgreementModal = true"
-        />
-
-        <div v-if="showPasskeyLogin || showOAuthLogin" class="space-y-3 pt-1">
-          <div class="flex items-center gap-3">
-            <div class="h-px flex-1 bg-gray-200 dark:bg-dark-700"></div>
-            <span class="text-xs text-gray-500 dark:text-dark-400">
-              {{ t('auth.oauthOrContinue') }}
-            </span>
-            <div class="h-px flex-1 bg-gray-200 dark:bg-dark-700"></div>
-          </div>
+        <div v-if="showPasskeyLogin || showOAuthLogin" class="auth-alternatives">
+          <div class="auth-divider">{{ t('auth.otherSignInMethods') }}</div>
 
           <button
             v-if="showPasskeyLogin"
@@ -168,20 +158,23 @@
             {{ passkeyLoading ? t('auth.passkeySigningIn') : t('auth.passkeySignIn') }}
           </button>
 
-          <EmailOAuthButtons
-            :disabled="authActionDisabled"
-            :github-enabled="githubOAuthEnabled"
-            :google-enabled="googleOAuthEnabled"
-            :show-divider="false"
-            @start="handleOAuthStart"
-          />
-
-          <LinuxDoOAuthSection
-            v-if="linuxdoOAuthEnabled"
-            :disabled="authActionDisabled"
-            :show-divider="false"
-            @start="handleOAuthStart"
-          />
+          <div v-if="githubOAuthEnabled || googleOAuthEnabled || linuxdoOAuthEnabled" class="auth-social">
+            <EmailOAuthButtons
+              compact
+              :disabled="authActionDisabled"
+              :github-enabled="githubOAuthEnabled"
+              :google-enabled="googleOAuthEnabled"
+              :show-divider="false"
+              @start="handleOAuthStart"
+            />
+            <LinuxDoOAuthSection
+              v-if="linuxdoOAuthEnabled"
+              compact
+              :disabled="authActionDisabled"
+              :show-divider="false"
+              @start="handleOAuthStart"
+            />
+          </div>
           <DingTalkOAuthSection
             v-if="dingtalkOAuthEnabled"
             :disabled="authActionDisabled"
@@ -207,11 +200,11 @@
 
     <!-- Footer -->
     <template v-if="!backendModeEnabled && publicSettingsLoaded && registrationEnabled" #footer>
-      <p class="text-gray-500 dark:text-dark-400">
+      <p class="text-gray-600 dark:text-dark-300">
         {{ t('auth.dontHaveAccount') }}
         <router-link
           to="/register"
-          class="font-medium text-primary-600 transition-colors hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300"
+          class="auth-link ml-1"
         >
           {{ t('auth.signUp') }}
         </router-link>
@@ -235,6 +228,7 @@ import { computed, inject, ref, reactive, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AuthLayout from '@/components/layout/AuthLayout.vue'
+import { useThemeMode } from '@/extensions/modules/console-theme/themeMode'
 import { initialViewSettings, initialSettingsKey } from '@/utils/initialSettings'
 import LinuxDoOAuthSection from '@/components/auth/LinuxDoOAuthSection.vue'
 import DingTalkOAuthSection from '@/components/auth/DingTalkOAuthSection.vue'
@@ -262,7 +256,8 @@ import type {
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { clearAllAffiliateReferralCodes } from '@/utils/oauthAffiliate'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const { isDark } = useThemeMode()
 const LOGIN_AGREEMENT_STORAGE_KEY = 'sub2api_login_agreement_consent'
 
 // ==================== Router & Stores ====================
@@ -522,11 +517,15 @@ function onTurnstileError(): void {
   errors.turnstile = t('auth.turnstileFailed')
 }
 
-function resetCaptchaProof(): void {
-  turnstileRef.value?.reset()
+function clearCaptchaProof(): void {
   turnstileToken.value = ''
   tencentCaptchaRandstr.value = ''
   errors.turnstile = ''
+}
+
+function resetCaptchaProof(): void {
+  turnstileRef.value?.reset()
+  clearCaptchaProof()
 }
 
 async function acquireActionProof(): Promise<boolean> {
@@ -728,7 +727,7 @@ async function handle2FAVerify(code: string): Promise<void> {
     await redirectAfterLogin()
   } catch (error: unknown) {
     const err = error as { message?: string; response?: { data?: { message?: string } } }
-    const message = err.response?.data?.message || err.message || t('profile.totp.loginFailed')
+    const message = err.response?.data?.message || err.message || t('auth.totp.loginFailed')
 
     if (totpModalRef.value) {
       totpModalRef.value.setError(message)
@@ -753,15 +752,4 @@ async function redirectAfterLogin(): Promise<void> {
 }
 </script>
 
-<style scoped>
-.fade-enter-active,
-.fade-leave-active {
-  transition: all 0.3s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-  transform: translateY(-8px);
-}
-</style>
+<style scoped src="./auth-form.css"></style>

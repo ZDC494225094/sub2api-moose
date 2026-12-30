@@ -1,6 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as i18n from '@/i18n'
 import LoginView from '@/views/auth/LoginView.vue'
+
+const locale = ref('zh')
 
 const { getPublicSettingsMock, pushMock, loginMock, showWarningMock, buildOAuthLoginStartURLMock } = vi.hoisted(() => ({
   getPublicSettingsMock: vi.fn(),
@@ -47,6 +51,7 @@ vi.mock('vue-i18n', () => ({
     }
   }),
   useI18n: () => ({
+    locale,
     t: (key: string) => key
   })
 }))
@@ -58,6 +63,7 @@ vi.mock('@/stores', () => ({
     login2FA: vi.fn()
   }),
   useAppStore: () => ({
+    fetchPublicSettings: vi.fn(),
     showError: vi.fn(),
     showSuccess: vi.fn(),
     showWarning: showWarningMock
@@ -72,11 +78,12 @@ vi.mock('@/api/auth', () => ({
   startOAuthLogin: vi.fn()
 }))
 
-function mountLogin() {
+function mountLogin(attachTo?: HTMLElement) {
   return mount(LoginView, {
+    attachTo,
     global: {
       stubs: {
-        AuthLayout: { template: '<div><slot /><slot name="footer" /></div>' },
+        ProviderGlobe: true,
         DingTalkOAuthSection: true,
         EmailOAuthButtons: true,
         Icon: true,
@@ -84,7 +91,6 @@ function mountLogin() {
         OidcOAuthSection: true,
         RouterLink: { template: '<a><slot /></a>' },
         TotpLoginModal: true,
-        TurnstileWidget: true,
         WechatOAuthSection: true,
         transition: false
       }
@@ -92,8 +98,9 @@ function mountLogin() {
   })
 }
 
-describe('LoginView registration entry', () => {
+describe('LoginView', () => {
   beforeEach(() => {
+    locale.value = 'zh'
     localStorage.removeItem('sub2api_login_agreement_consent')
     loginMock.mockReset()
     loginMock.mockResolvedValue({})
@@ -102,6 +109,118 @@ describe('LoginView registration entry', () => {
     getPublicSettingsMock.mockReset()
     pushMock.mockReset()
     getPublicSettingsMock.mockResolvedValue(publicSettings)
+  })
+
+  it.each(['visual viewport', 'window'])('keeps mobile input visible when the keyboard resizes the %s', async (target) => {
+    const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 })
+    const scrollBy = vi.fn()
+    vi.stubGlobal('innerWidth', 390)
+    vi.stubGlobal('innerHeight', 844)
+    vi.stubGlobal('visualViewport', target === 'window' ? undefined : viewport)
+    vi.stubGlobal('scrollBy', scrollBy)
+    const resize = async (height: number) => {
+      if (target === 'window') {
+        vi.stubGlobal('innerHeight', height)
+        window.dispatchEvent(new Event('resize'))
+      } else {
+        viewport.height = height
+        viewport.dispatchEvent(new Event('resize'))
+      }
+      await flushPromises()
+    }
+    const wrapper = mountLogin(document.body)
+    try {
+      await flushPromises()
+      const page = wrapper.get<HTMLElement>('.auth-page')
+      const email = wrapper.get<HTMLInputElement>('#email')
+      const password = wrapper.get<HTMLInputElement>('#password')
+      expect(document.activeElement).not.toBe(email.element)
+      email.element.focus()
+      await email.setValue('user@example.com')
+      await resize(790)
+      expect(page.classes()).not.toContain('keyboard-open')
+
+      vi.spyOn(wrapper.get('label[for="email"]').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 120, 200, 20))
+      vi.spyOn(wrapper.get('label[for="password"]').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 214, 200, 20))
+      vi.spyOn(wrapper.get('.auth-submit').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 400, 280, 48))
+      await resize(360)
+      expect(page.classes()).toContain('keyboard-open')
+      expect(page.element.style.paddingBottom).toBe(target === 'window' ? '' : '484px')
+      expect(scrollBy).toHaveBeenCalledWith({ top: 100, behavior: 'instant' })
+      scrollBy.mockClear()
+
+      viewport.offsetTop = 20
+      password.element.focus()
+      await flushPromises()
+      expect(scrollBy).toHaveBeenCalledWith({ top: target === 'window' ? 100 : 80, behavior: 'instant' })
+      await resize(844)
+      expect(page.classes()).not.toContain('keyboard-open')
+      expect(page.element.style.paddingBottom).toBe('')
+      expect(document.activeElement).toBe(password.element)
+      expect(email.element.value).toBe('user@example.com')
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the form and consent but refreshes the challenge when switching language or theme', async () => {
+    const previousTheme = localStorage.getItem('theme')
+    const wasDark = document.documentElement.classList.contains('dark')
+    localStorage.setItem('theme', 'light')
+    const render = vi.fn<NonNullable<typeof window.turnstile>['render']>(() => 'widget-id')
+    vi.stubGlobal('turnstile', { render, remove: vi.fn(), reset: vi.fn() })
+    const switchLocale = vi.spyOn(i18n, 'setLocale').mockImplementation(async (code) => {
+      locale.value = code
+    })
+    getPublicSettingsMock.mockResolvedValueOnce({
+      ...publicSettings,
+      turnstile_enabled: true,
+      turnstile_site_key: 'site-key',
+      login_agreement_enabled: true,
+      login_agreement_mode: 'checkbox',
+      login_agreement_documents: [{ id: 'terms', title: '服务条款' }, { id: 'usage-policy', title: 'Site rules' }]
+    })
+    const wrapper = mountLogin()
+    try {
+      await flushPromises()
+      expect(render.mock.calls[0]![1].language).toBe('zh-cn')
+      await wrapper.get('#email').setValue('user@example.com')
+      await wrapper.get('#password').setValue('sample-password')
+      await wrapper.get('#login-agreement-consent').setValue(true)
+      render.mock.calls[0]![1].callback('first-proof')
+      await flushPromises()
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+
+      await wrapper.get('button[aria-label="auth.switchLanguage"]').trigger('click')
+      await flushPromises()
+
+      expect(switchLocale).toHaveBeenCalledWith('en')
+      expect(render.mock.calls[1]![1].language).toBe('en')
+      expect(render.mock.calls[1]![1].theme).toBe('light')
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      render.mock.calls[1]![1].callback('translated-proof')
+      await flushPromises()
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+
+      await wrapper.get('button[aria-label="home.switchToDark"]').trigger('click')
+      await flushPromises()
+      expect(render.mock.calls[2]![1]).toMatchObject({ language: 'en', theme: 'dark' })
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('button[aria-label="home.switchToLight"]').exists()).toBe(true)
+      expect(wrapper.get<HTMLInputElement>('#email').element.value).toBe('user@example.com')
+      expect(wrapper.get<HTMLInputElement>('#password').element.value).toBe('sample-password')
+      expect(wrapper.get<HTMLInputElement>('#login-agreement-consent').element.checked).toBe(true)
+      expect(wrapper.text()).toContain('legal.documentTitles.terms')
+      expect(wrapper.text()).toContain('Site rules')
+    } finally {
+      wrapper.unmount()
+      if (previousTheme === null) localStorage.removeItem('theme')
+      else localStorage.setItem('theme', previousTheme)
+      document.documentElement.classList.toggle('dark', wasDark)
+      vi.unstubAllGlobals()
+      switchLocale.mockRestore()
+    }
   })
 
   it('allows typing while loading but requires live settings before submitting', async () => {

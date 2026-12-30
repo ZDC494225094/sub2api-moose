@@ -46,29 +46,7 @@
               <path d="M4 7h16M4 12h16M4 17h16" />
             </svg>
           </button>
-          <div class="theme-switcher">
-            <button
-              class="icon-btn theme-trigger"
-              type="button"
-              aria-label="切换主题"
-              :aria-expanded="themeMenuOpen"
-              @click="themeMenuOpen = !themeMenuOpen"
-            >
-              <Icon :name="themeIcon" size="sm" />
-            </button>
-            <div class="theme-menu" :class="{ 'is-open': themeMenuOpen }">
-              <button
-                v-for="option in themeOptions"
-                :key="option.value"
-                type="button"
-                :class="{ active: themeMode === option.value }"
-                @click="setThemeMode(option.value)"
-              >
-                <Icon :name="option.icon" size="sm" />
-                <span>{{ option.label }}</span>
-              </button>
-            </div>
-          </div>
+          <ThemeToggle class="icon-btn theme-trigger" />
           <div v-if="isAuthenticated" ref="userMenuRef" class="home-user-menu">
             <button
               class="home-user-trigger"
@@ -505,7 +483,8 @@ import { RouterLink, useRouter } from 'vue-router'
 import { useAppStore, useAuthStore } from '@/stores'
 import { parseContactLinks } from '@/extensions/modules/customer-support/contacts'
 import { useExtensionStore } from '@/extensions/store'
-import { useThemeMode, type ThemeMode } from '@/extensions/modules/console-theme/themeMode'
+import { useThemeMode } from '@/extensions/modules/console-theme/themeMode'
+import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import Icon from '@/components/icons/Icon.vue'
 import type { SubscriptionPlan } from '@/types/payment'
@@ -557,10 +536,9 @@ const router = useRouter()
 const extensions = useExtensionStore()
 const menuOpen = ref(false)
 const noticePanelOpen = ref(false)
-const themeMenuOpen = ref(false)
 const userMenuOpen = ref(false)
 const userMenuRef = ref<HTMLElement | null>(null)
-const { mode: themeMode, isDark, setMode } = useThemeMode()
+const { isDark } = useThemeMode()
 const selectedNotice = ref<UserAnnouncement | null>(null)
 const plans = ref<SubscriptionPlan[]>([])
 const announcements = ref<UserAnnouncement[]>([])
@@ -638,10 +616,6 @@ const userInitials = computed(() => {
 const displayPlans = computed(() => plans.value)
 const visibleAnnouncements = computed(() => sortAnnouncementsByPublishedAt(announcements.value.length > 0 ? announcements.value : fallbackAnnouncements))
 const sideAnnouncements = computed(() => visibleAnnouncements.value.slice(0, 2))
-const themeIcon = computed<IconName>(() => {
-  if (themeMode.value === 'system') return 'cpu'
-  return isDark.value ? 'moon' : 'sun'
-})
 const planTabs = [
   { key: 'openai', label: 'OpenAI', keywords: ['openai', 'gpt', 'chatgpt', 'o1', 'o3', 'o4'] },
   { key: 'anthropic', label: 'Anthropic', keywords: ['anthropic', 'claude', 'opus', 'sonnet', 'haiku'] },
@@ -705,17 +679,6 @@ const models = [
   { name: 'gemini 3.1 flash', vendor: 'Google', logo: 'https://www.google.com/favicon.ico', tags: ['文本', '代码', '多模态'] },
   { name: 'DeepSeek v4 pro', vendor: 'DeepSeek', logo: 'https://www.deepseek.com/favicon.ico', tags: ['推理', '代码', '数学'] },
 ]
-
-const themeOptions: Array<{ value: ThemeMode; label: string; icon: IconName }> = [
-  { value: 'light', label: '浅色', icon: 'sun' },
-  { value: 'dark', label: '深色', icon: 'moon' },
-  { value: 'system', label: '系统', icon: 'cpu' },
-]
-
-function setThemeMode(mode: ThemeMode) {
-  setMode(mode)
-  themeMenuOpen.value = false
-}
 
 function normalizePlanPlatform(value?: string) {
   const platform = (value || '').toLowerCase()
@@ -897,16 +860,12 @@ function openAnnouncement(notice?: UserAnnouncement) {
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     menuOpen.value = false
-    themeMenuOpen.value = false
     userMenuOpen.value = false
   }
 }
 
 function toggleUserMenu() {
   userMenuOpen.value = !userMenuOpen.value
-  if (userMenuOpen.value) {
-    themeMenuOpen.value = false
-  }
 }
 
 function closeUserMenu() {

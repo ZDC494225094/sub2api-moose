@@ -1,0 +1,152 @@
+.auth-content {
+  --auth-gap: clamp(16px, 2.2vh, 22px);
+  --field-height: 46px;
+  --input-border: var(--ct-line-strong, #cfd6df);
+  --control: rgba(255, 255, 255, .68);
+}
+
+.dark .auth-content {
+  --input-border: #ffffff52;
+  --control: rgba(0, 0, 0, .24);
+}
+
+.auth-content h1 {
+  margin: 0 0 clamp(22px, 3vh, 32px);
+  font-size: clamp(28px, 2.35vw, 34px);
+  line-height: 1.25;
+  font-weight: 750;
+  letter-spacing: -.035em;
+}
+
+.auth-form, .auth-alternatives {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--auth-gap);
+}
+
+.auth-form .input-label, .auth-form .input { font-size: 15px; }
+
+.auth-form .input,
+.auth-form .input:hover:not(:focus):not(:disabled) {
+  background: var(--control);
+  border-color: var(--input-border);
+  border-radius: 11px;
+  height: var(--field-height);
+}
+
+.auth-form .input:focus {
+  border-color: var(--ct-blue, #315cf4);
+  box-shadow: 0 0 0 3px var(--ct-blue-soft, #315cf41a);
+}
+
+.auth-form .input.input-error,
+.auth-form .input.input-error:hover:not(:focus):not(:disabled) { border-color: #ef4444; }
+
+.auth-field-icon, .auth-eye {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--ct-muted, #8491a5);
+}
+
+.auth-field-icon { left: 0; z-index: 1; pointer-events: none; }
+.auth-eye { right: 0; border-radius: 10px; }
+.auth-eye:hover { color: inherit; }
+.auth-link { font-weight: 500; color: var(--ct-blue, #2563eb); }
+.dark .auth-link { color: #66b0ff; }
+.auth-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Turnstile's flexible widget has a minimum width of 300px. */
+.auth-challenge { container-type: inline-size; }
+
+@container (width < 300px) {
+  .auth-challenge :deep(.turnstile-wrapper) { zoom: .9; }
+}
+
+@container (width < 270px) {
+  .auth-challenge :deep(.turnstile-wrapper) { zoom: .82; }
+}
+
+.auth-submit {
+  min-height: calc(var(--field-height) + 2px);
+  gap: 12px;
+  font-size: 16px;
+  border-radius: 999px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--ct-muted, #8491a5);
+}
+
+.auth-divider::before, .auth-divider::after {
+  content: '';
+  height: 1px;
+  background: var(--ct-line-input, #8491a538);
+  flex: 1;
+}
+
+.auth-social {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 10px;
+}
+
+.auth-content .auth-alternatives :deep(.btn-secondary) {
+  height: auto;
+  min-height: calc(var(--field-height) - 2px);
+  padding: 9px 6px;
+  border: 1px solid var(--ct-line-input, #8491a54d);
+  border-radius: 999px;
+  background: var(--control);
+  overflow-wrap: anywhere;
+}
+
+.auth-content .auth-alternatives :deep(.btn-secondary:hover:not(:disabled)) {
+  background: var(--ct-fill, #8491a517);
+  border-color: var(--input-border);
+}
+
+@media (min-width: 861px) and (min-height: 900px) {
+  .auth-content {
+    --auth-gap: clamp(24px, 2.85vh, 30px);
+    --field-height: 52px;
+  }
+  .auth-content h1 { font-size: 36px; margin-bottom: 38px; }
+  .auth-form .input-label { margin-bottom: 9px; }
+}
+
+@media (min-width: 861px) and (max-height: 760px) {
+  .auth-content { --auth-gap: 14px; }
+  .auth-content h1 { margin-bottom: 18px; }
+}
+
+@media (max-width: 860px) {
+  .auth-content { --auth-gap: 14px; }
+  .auth-content h1 { margin-bottom: 16px; font-size: 26px; }
+  .auth-form .input { font-size: 16px; }
+}
+
+@media (max-width: 860px) and (max-height: 620px) {
+  .auth-content { --auth-gap: 12px; }
+}
+
+@media (max-width: 420px) {
+  .auth-social { gap: 6px; }
+  .auth-content .auth-social :deep(.btn-secondary) { gap: 5px; font-size: 13px; padding-inline: 2px; }
+  .auth-content .auth-social :deep(svg) { width: 17px !important; height: 17px !important; }
+}
+
+.keyboard-open .auth-content { --auth-gap: 10px; --field-height: 44px; }
+.keyboard-open .auth-content h1 { font-size: 24px; margin-bottom: 12px; }
+.keyboard-open .auth-form .input-label { font-size: 14px; margin-bottom: 4px; }
+.keyboard-open .auth-form .input { font-size: 16px; }
+.keyboard-open .auth-form .input,
+.keyboard-open .auth-submit { transition-property: background-color, border-color, box-shadow, transform; }

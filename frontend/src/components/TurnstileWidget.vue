@@ -21,6 +21,7 @@ interface TurnstileRenderOptions {
   'expired-callback'?: () => void
   'error-callback'?: () => void
   theme?: 'light' | 'dark' | 'auto'
+  language?: string
   size?: 'normal' | 'compact' | 'flexible'
 }
 
@@ -41,10 +42,12 @@ const props = withDefaults(
   defineProps<{
     siteKey: string
     theme?: 'light' | 'dark' | 'auto'
+    language?: string
     size?: 'normal' | 'compact' | 'flexible'
   }>(),
   {
     theme: 'auto',
+    language: 'auto',
     size: 'flexible'
   }
 )
@@ -127,6 +130,7 @@ const renderWidget = () => {
       emit('error')
     },
     theme: props.theme,
+    language: props.language,
     size: props.size
   })
 }

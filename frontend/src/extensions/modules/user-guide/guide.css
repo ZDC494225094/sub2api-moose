@@ -212,6 +212,23 @@
   margin-top: 10px;
 }
 
+.guide-chapters .guide-toc-card a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.guide-toc-card .guide-toc-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+:root.dark[data-console-theme='glass'] .guide-toc-card :is([href='#magpie'], [href='#opencode']) img {
+  filter: invert(1);
+}
+
 .guide-chapters .guide-article .markdown-body {
   overflow-wrap: anywhere;
 }

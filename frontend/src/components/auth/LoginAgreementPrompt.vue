@@ -17,24 +17,32 @@
         @change="handleCheckboxChange"
       />
       <div class="min-w-0 flex-1">
-        <p class="text-[13px] leading-5 text-gray-600 dark:text-dark-300">
+        <p class="text-balance text-[13px] leading-5 text-gray-600 dark:text-dark-300">
           <label
             for="login-agreement-consent"
             class="cursor-pointer text-gray-700 dark:text-dark-200"
           >
             {{ t('legal.loginAgreementPrompt.checkboxPrefix') }}
           </label>
-          <template v-for="(doc, index) in documents" :key="doc.id || doc.title">
+          <span
+            v-for="(doc, index) in documents"
+            :key="doc.id || doc.title"
+            class="inline-block max-w-full break-words align-top"
+          >
             <RouterLink
               :to="documentRoute(doc)"
               target="_blank"
               rel="noopener noreferrer"
               class="font-medium text-primary-600 underline-offset-4 transition hover:text-primary-700 hover:underline dark:text-primary-300 dark:hover:text-primary-200"
             >
-              {{ doc.title }}
+              {{ documentTitle(doc) }}
             </RouterLink>
-            <span v-if="index < documents.length - 1">{{ t('legal.loginAgreementPrompt.documentSeparator') }}</span>
-          </template>
+            <span v-if="index < documents.length - 1" class="whitespace-pre">{{
+              index === documents.length - 2
+                ? t('legal.loginAgreementPrompt.lastDocumentSeparator')
+                : t('legal.loginAgreementPrompt.documentSeparator')
+            }}</span>
+          </span>
         </p>
       </div>
     </div>
@@ -114,7 +122,7 @@
                   <Icon :name="documentIcon(index, doc.title)" size="sm" />
                 </span>
                 <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm font-semibold text-gray-950 dark:text-white">{{ doc.title }}</span>
+                  <span class="block break-words text-sm font-semibold text-gray-950 dark:text-white">{{ documentTitle(doc) }}</span>
                 </span>
                 <span class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-gray-400 transition group-hover:bg-primary-50 group-hover:text-primary-600 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-300">
                   <Icon name="externalLink" size="sm" />
@@ -151,6 +159,8 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
+import en from '@/i18n/locales/en/customPublic'
+import zh from '@/i18n/locales/zh/customPublic'
 import type { LoginAgreementDocument } from '@/types'
 
 const { t } = useI18n()
@@ -202,6 +212,16 @@ watch(accepted, (value) => {
 })
 
 defineExpose({ remindRequired })
+
+// A site can rename any document. Only translate the built-in titles for display.
+function documentTitle(doc: LoginAgreementDocument): string {
+  const id = doc.id as keyof typeof zh.legal.documentTitles
+  const title = doc.title.trim()
+  if (title === zh.legal.documentTitles[id] || title === en.legal.documentTitles[id]) {
+    return t(`legal.documentTitles.${id}`)
+  }
+  return doc.title
+}
 
 function documentRoute(doc: LoginAgreementDocument) {
   return {

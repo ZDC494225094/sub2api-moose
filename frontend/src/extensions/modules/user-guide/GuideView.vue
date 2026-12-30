@@ -57,7 +57,18 @@
                 :class="{ 'is-h3': !manual.chapters && item.level === 3, 'is-active': item.id === activeId }"
                 :aria-current="item.id === activeId ? 'location' : undefined"
                 @click="onLinkClick"
-              >{{ item.text }}</a>
+              >
+                <template v-if="manual.chapters">
+                  <img
+                    v-if="chapterLogos.has(item.id)"
+                    class="guide-toc-icon"
+                    :src="'/guide-images/icon-' + chapterLogos.get(item.id) + '.webp'"
+                    alt=""
+                  />
+                  <Icon v-else class="guide-toc-icon" :name="chapterIcons.get(item.id) ?? 'document'" aria-hidden="true" />
+                </template>
+                {{ item.text }}
+              </a>
             </template>
           </nav>
         </aside>
@@ -105,6 +116,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onClickOutside } from '@vueuse/core'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import Icon from '@/components/icons/Icon.vue'
+import type { IconName } from '@/components/icons/registry'
 import { useAppStore, useAuthStore } from '@/stores'
 import { useClipboard } from '@/composables/useClipboard'
 import { guideAPI } from './api'
@@ -117,6 +130,28 @@ const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const { copyToClipboard } = useClipboard()
+
+// Chapter anchors stay stable when the guide's display names are edited.
+const chapterLogos = new Map([
+  ['ccswitch', 'ccswitch'],
+  ['magpie', 'magpie'],
+  ['codex-desktop', 'codex'],
+  ['claude-desktop', 'claude'],
+  ['antigravity', 'antigravity'],
+  ['harness', 'deepseek'],
+  ['workbuddy', 'workbuddy'],
+  ['opencode', 'opencode'],
+  ['zcode', 'zcode'],
+  ['codex-cli', 'codex'],
+  ['claude-cli', 'claudecode'],
+])
+const chapterIcons = new Map<string, IconName>([
+  ['start', 'grid'],
+  ['account', 'userPlus'],
+  ['apikey', 'key'],
+  ['test', 'checkCircle'],
+  ['troubleshooting', 'questionCircle'],
+])
 
 const siteName = computed(() => appStore.cachedPublicSettings?.site_name || appStore.siteName || 'AI Hub')
 const siteLogo = computed(() => appStore.cachedPublicSettings?.site_logo || appStore.siteLogo || '')

@@ -35,15 +35,15 @@ const globePalettes = {
   },
   glass: {
     light: {
-      shellCenter: '#ffffff', shellEdge: '#e6e6e6', dots: '#8c8c8c', dotsOpacity: 0.72, fog: '#f4f4f4',
+      shellCenter: '#ffffff', shellEdge: '#e6e6e6', dots: '#838383', dotsOpacity: 0.78, fog: '#f4f4f4',
       flow: '#a3cbf9', flowHead: '#006fee', flowOpacity: 1, flowBlend: 'normal',
       ink: '#181818', arc: '#181818', arcOpacity: 0.16,
       hub: '#006fee', node: '#a3a3a3', glow: '#006fee', ring: '#006fee', ringBlend: 'normal',
     },
     dark: {
-      shellCenter: '#262626', shellEdge: '#0b0b0b', dots: '#a3a3a3', dotsOpacity: 0.6, fog: '#090909',
+      shellCenter: '#262626', shellEdge: '#0b0b0b', dots: '#e5e5e5', dotsOpacity: 0.88, fog: '#090909',
       flow: '#2f7fe6', flowHead: '#e8f2ff', flowOpacity: 0.95, flowBlend: 'additive',
-      ink: '#fafafa', arc: '#ffffff', arcOpacity: 0.16,
+      ink: '#fafafa', arc: '#ffffff', arcOpacity: 0.24,
       hub: '#338ef7', node: '#737373', glow: '#338ef7', ring: '#66aaf9', ringBlend: 'additive',
     },
   },
