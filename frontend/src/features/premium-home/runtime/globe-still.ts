@@ -12,7 +12,7 @@ export function drawGlobeStill(canvas: HTMLCanvasElement) {
   const sinTilt = Math.sin(0.2)
   const cosTilt = Math.cos(0.2)
   context.setTransform(1, 0, 0, 1, radius, radius)
-  context.fillStyle = '#8999b0'
+  context.fillStyle = '#a6a6a6'
   context.beginPath()
   for (let i = 0; i < coordinates.length; i += 2) {
     const lat = coordinates[i] * radians

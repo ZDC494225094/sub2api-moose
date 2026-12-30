@@ -1,39 +1,27 @@
-/* A large, quiet opening; tighter controls and generous section rhythm. */
-.premium-home { --max: 1360px; overflow-x: clip; }
-.premium-home .nav-actions { gap: 10px; }
+/* Keep shared navigation and section sizing in premium-home.css. */
 .premium-home .nav-actions .primary-btn { height: 40px; min-width: 120px; padding: 0 16px; font-size: 13px; font-weight: 600; }
-.premium-home .login-btn { font-size: 13px; font-weight: 550; }
-.premium-home .nav-links { font-size: 14px; }
+.premium-home .login-btn { font-size: 13px; }
 .premium-home .gateway-hero { padding-top: clamp(52px, 7vw, 100px); gap: 0 26px; }
 .premium-home .gateway-hero .hero-copy { animation: none; padding-bottom: 40px; }
 .premium-home .gateway-hero h1 { font-size: clamp(40px, 4.15vw, 60px); line-height: 1.3; font-weight: 700; letter-spacing: -.055em; }
 .premium-home .gateway-hero .hero-copy > p { font-size: 15px; line-height: 1.95; max-width: 425px; margin-top: 25px; }
 .premium-home .gateway-hero .eyebrow { font-size: 11px; letter-spacing: .05em; margin-bottom: 24px; }
 .premium-home .gateway-hero .hero-actions { margin-top: 32px; }
-.premium-home .gateway-hero .hero-btn { height: 46px; min-width: 132px; padding: 0 21px; font-size: 13px; gap: 16px; border-radius: 11px; }
+.premium-home .gateway-hero .hero-btn { height: 46px; padding: 0 21px; font-size: 13px; gap: 16px; border-radius: 11px; }
 .premium-home .hero-notes { gap: 18px; margin-top: 22px; }
 .premium-home .provider-network { animation: none; }
 .premium-home .gateway-notice { margin-top: 38px; padding: 18px 0; }
 .premium-home .provider-band { padding: 42px 0; }
 .premium-home .provider-wordmark { font-size: 21px; }
-.premium-home .feature-strip { margin-bottom: 80px; border-radius: 18px; }
-.premium-home .feature-item { min-height: 106px; }
-.premium-home .feature-item strong { font-size: 14px; font-weight: 600; }
-.premium-home .feature-item span { font-size: 12px; line-height: 1.6; }
-.premium-home .section { margin-top: 80px; }
-.premium-home .section-head { margin-bottom: 28px; align-items: flex-end; }
-.premium-home .section-title { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; }
-.premium-home .section-title h2 { font-size: clamp(25px, 2.5vw, 32px); font-weight: 650; line-height: 1.25; }
-.premium-home .soft-badge { font-size: 13px; padding: 0; line-height: 1.7; }
-.premium-home .all-link { font-size: 12px; font-weight: 550; padding: 8px 0; }
-.premium-home .model-card { padding: 24px 20px; border-radius: 18px; }
-.premium-home .model-card h3 { font-size: 16px; font-weight: 650; line-height: 1.5; }
-.premium-home .model-card p { font-size: 12px; font-weight: 450; }
-.premium-home .support-card { position: relative; margin-top: 88px; padding: 40px; border-radius: 22px; background: radial-gradient(ellipse at 100% 0%, #7598ff1c, transparent 60%), var(--white); }
-.premium-home .support-card h2 { font-size: 25px; letter-spacing: -.03em; font-weight: 650; }
-.premium-home .support-card p { margin-top: 12px; font-size: 14px; line-height: 1.8; }
-.premium-home .enterprise-contact { height: 44px; min-width: 132px; padding: 0 19px; font-size: 13px; font-weight: 600; border-radius: 10px; }
-.premium-home .home-footer { margin-top: 80px; }
+.premium-home .feature-item span { line-height: 1.6; }
+.premium-home .section-title { flex-direction: column; }
+.premium-home .section-title h2 { line-height: 1.25; }
+.premium-home .soft-badge { line-height: 1.7; }
+.premium-home .all-link { padding: 8px 0; }
+.premium-home .model-card h3 { line-height: 1.5; }
+.premium-home .support-card { position: relative; }
+.premium-home .support-card h2 { letter-spacing: -.03em; }
+.premium-home .support-card p { font-size: 14px; line-height: 1.8; }
 .premium-home :is(.primary-btn, .secondary-btn, .plan-btn) { transition: transform .25s ease, box-shadow .25s ease, background .25s ease; }
 .premium-home :is(.primary-btn, .secondary-btn, .plan-btn):hover { transform: translateY(-3px); box-shadow: 0 9px 24px #315cf425; }
 .premium-home :is(.primary-btn, .secondary-btn, .plan-btn):active { transform: translateY(0) scale(.98); }
@@ -54,10 +42,12 @@
 }
 @keyframes home-copy-arrive { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes home-detail-arrive { from { opacity: 0; } to { opacity: 1; } }
+@media (min-width: 641px) {
+  .premium-home .enterprise-contact { padding: 0 19px; font-size: 13px; }
+}
 @media (max-width: 1100px) {
   .premium-home .gateway-hero { gap: 0 20px; }
-  .premium-home .feature-item { padding: 18px 13px; }
-  .premium-home .model-card { padding: 20px 16px; }
+  :where(.premium-home) .feature-item { padding: 18px 13px; }
 }
 @media (max-width: 760px) {
   .premium-home .gateway-hero { padding-top: 44px; }
@@ -69,18 +59,6 @@
   .premium-home .gateway-notice { margin-top: 16px; }
   .premium-home .provider-band { padding: 30px 0; }
   .premium-home .provider-wordmark { font-size: 13px; }
-  .premium-home .feature-strip { margin-bottom: 52px; }
-  .premium-home .feature-item { min-height: 90px; padding: 17px; }
-  .premium-home .section { margin-top: 52px; }
-  .premium-home .section-head { margin-bottom: 22px; }
-  .premium-home .support-card { padding: 26px 24px; margin-top: 56px; gap: 24px; }
-  .premium-home .support-card h2 { font-size: 22px; }
+  :where(.premium-home) .feature-item { padding: 17px; }
   .premium-home .support-card p { font-size: 13px; }
-  .premium-home .home-footer { margin-top: 52px; }
-}
-
-/* The rule above aligns title and link at the bottom of a row; once the head
-   stacks into a column on phones it would push both to the right edge. */
-@media (max-width: 640px) {
-  .premium-home .section-head { align-items: flex-start; }
 }

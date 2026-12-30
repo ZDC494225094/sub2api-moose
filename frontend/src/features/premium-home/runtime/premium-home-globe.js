@@ -239,7 +239,7 @@ function collectUniqueNodes() {
   return nodes
 }
 
-// Campaign globes have an animated network. The provider orbit is drawn in SVG instead.
+// Only campaign globes need the route network. ProviderGlobe draws the logo orbit in CSS.
 function createGlobeNetwork(group) {
   const animatedFlows = []
   const arcMaterials = []
@@ -373,9 +373,7 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
     new THREE.SphereGeometry(2, 64, 64),
     new THREE.ShaderMaterial({
       transparent: true,
-      defines: { ORBIT: isOrbit },
       uniforms: {
-        night: { value: Boolean(options.isDark) },
         centerColor: { value: new THREE.Color('#fdfdfe') },
         edgeColor: { value: new THREE.Color('#eaebed') },
         emergence: { value: introEnabled ? 0 : 1 },
@@ -392,7 +390,6 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
         }
       `,
       fragmentShader: `
-        uniform bool night;
         uniform vec3 centerColor;
         uniform vec3 edgeColor;
         uniform float emergence;
@@ -400,25 +397,9 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
         varying vec3 vViewPosition;
 
         void main() {
-          vec3 normal = normalize(vNormal);
-          float facing = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+          float facing = max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0);
           float centerWeight = smoothstep(0.1, 1.0, pow(facing, 0.72));
-          #ifdef ORBIT
-            // Keep the light fixed in view space while the land rotates beneath it.
-            float light = dot(normal, normalize(vec3(-0.6, 0.82, 0.38)));
-            float rim = pow(1.0 - facing, 3.25);
-            vec3 color;
-            if (night) {
-              float litSide = smoothstep(-0.5, 0.94, light);
-              color = mix(vec3(0.003, 0.004, 0.006), vec3(0.033, 0.038, 0.048), litSide * 0.86 + centerWeight * 0.14);
-              color += vec3(0.20, 0.38, 0.67) * rim * (0.14 + 0.86 * litSide);
-            } else {
-              color = mix(vec3(0.72, 0.775, 0.853), vec3(1.0), smoothstep(-0.85, 0.61, light + 0.33 * centerWeight));
-              color = mix(color, vec3(0.95, 0.977, 1.0), rim * 0.9);
-            }
-          #else
-            vec3 color = mix(edgeColor, centerColor, centerWeight);
-          #endif
+          vec3 color = mix(edgeColor, centerColor, centerWeight);
           gl_FragColor = vec4(color, emergence);
           #include <colorspace_fragment>
         }
@@ -543,16 +524,10 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
   const applyPalette = () => {
     const colors = resolvePalette(paletteName, dark)
     const { uniforms } = globeShell.material
-    if (isOrbit) {
-      uniforms.night.value = dark
-      earthDots.material.color.set(dark ? '#e6effa' : '#69798e')
-      earthDots.material.opacity = dark ? 0.8 : 0.78
-    } else {
-      uniforms.centerColor.value.set(colors.shellCenter)
-      uniforms.edgeColor.value.set(colors.shellEdge)
-      earthDots.material.color.set(colors.dots)
-      earthDots.material.opacity = colors.dotsOpacity
-    }
+    uniforms.centerColor.value.set(colors.shellCenter)
+    uniforms.edgeColor.value.set(colors.shellEdge)
+    earthDots.material.color.set(colors.dots)
+    earthDots.material.opacity = colors.dotsOpacity
     scene.fog.color.set(colors.fog)
     network?.setColors(colors)
     decals.forEach((mesh) => mesh.material.uniforms.ink.value.set(colors.ink))
