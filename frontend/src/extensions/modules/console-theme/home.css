@@ -390,11 +390,6 @@
   background: rgba(255, 255, 255, 0.04);
 }
 
-:root[data-console-theme='glass'] .premium-home .gateway-globe-aura {
-  background: radial-gradient(circle, rgba(163, 163, 163, 0.04) 55%, rgba(163, 163, 163, 0.14) 70%, transparent 73%);
-  box-shadow: 0 0 65px rgba(115, 115, 115, 0.1);
-}
-
 :root[data-console-theme='glass'] .premium-home :is(.network-provider, .network-request) {
   border: 1px solid rgba(255, 255, 255, 0.8);
   background: var(--home-frost);

@@ -3,7 +3,6 @@
     <div class="network-grid" aria-hidden="true"></div>
     <div class="gateway-globe-stage">
       <div class="network-caption"><span class="signal-dot"></span> ONE API. MORE POSSIBILITIES.</div>
-      <div class="gateway-globe-aura" aria-hidden="true"></div>
       <ProviderGlobe :is-dark="isDark" :site-logo="siteLogo" />
     </div>
     <div class="network-request" aria-hidden="true"><span class="request-method">POST</span><code>/v1/chat/completions</code><Icon name="arrowRight" size="sm" class="request-spark" /></div>

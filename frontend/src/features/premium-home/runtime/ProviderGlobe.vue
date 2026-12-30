@@ -1,6 +1,17 @@
 <template>
   <div ref="scene" class="provider-globe" :class="{ 'is-paused': !visible }" aria-hidden="true">
-    <div class="orbit orbit-back"></div>
+    <div v-for="side in ['back', 'front']" :key="side" class="orbit" :class="'orbit-' + side">
+      <svg class="orbit-track" width="100%" height="100%" fill="none">
+        <ellipse v-bind="ellipse" class="orbit-rail" />
+        <!-- The two half-dashes wrap around zero so the light stays centered on both bends. -->
+        <g class="orbit-glint" stroke-linecap="round">
+          <ellipse v-bind="ellipse" class="glint-halo" stroke-dasharray="0 1000" />
+          <ellipse v-bind="ellipse" class="glint-tail" stroke-dasharray="28 944 28 0" />
+          <ellipse v-bind="ellipse" class="glint-beam" stroke-dasharray="15 970 15 0" />
+          <ellipse v-bind="ellipse" class="glint-core" stroke-dasharray="0 1000" />
+        </g>
+      </svg>
+    </div>
     <div class="earth">
       <div v-if="!ready" class="earth-still">
         <canvas ref="stillCanvas" width="800" height="800"></canvas>
@@ -8,7 +19,7 @@
       </div>
       <canvas ref="globeCanvas" class="gateway-globe-canvas" :class="{ 'is-ready': ready }"></canvas>
     </div>
-    <div class="orbit orbit-front" :style="{ '--count': orbitLogos.length }">
+    <div class="orbit orbit-logos" :style="{ '--count': orbitLogos.length }">
       <span
         v-for="(logo, index) in orbitLogos"
         :key="logo.name"
@@ -36,6 +47,7 @@ import type { PremiumHomeGlobeController, PremiumHomeGlobePalette } from './prem
 import { orbitLogos } from './orbit-logos'
 
 const props = defineProps<{ isDark: boolean; siteLogo?: string }>()
+const ellipse = { cx: '50%', cy: '50%', rx: '50%', ry: '50%', pathLength: 1000 }
 const scene = ref<HTMLElement | null>(null)
 const stillCanvas = ref<HTMLCanvasElement | null>(null)
 const globeCanvas = ref<HTMLCanvasElement | null>(null)
@@ -57,6 +69,7 @@ async function loadGlobe() {
     const { mountPremiumHomeGlobe } = await import('./premium-home-globe')
     if (!globeCanvas.value) return
     const mounted = await mountPremiumHomeGlobe(globeCanvas.value, {
+      variant: 'orbit',
       maxSize: 900,
       maxPixelRatio: 1.75,
       isDark: props.isDark,
@@ -103,6 +116,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .provider-globe {
   --tilt: -12deg;
+  --interval: 3.6s;
+  --sphere-inset: 11.16%; /* Silhouette for the 42° camera at 3.5 globe radii. */
   position: relative;
   isolation: isolate;
   width: 100%;
@@ -128,6 +143,21 @@ onBeforeUnmount(() => {
   filter: blur(6px);
 }
 
+.earth::after {
+  content: '';
+  position: absolute;
+  inset: var(--sphere-inset);
+  border-radius: 50%;
+  pointer-events: none;
+  background: linear-gradient(142deg, #fff4, transparent 32% 64%, #93afd318 91%);
+  box-shadow: inset 1px 1px 2px #fff9, 0 0 1px #8cadda6b, 0 0 24px #8baef832, 0 0 62px #76a4f423;
+}
+
+.dark .earth::after {
+  background: linear-gradient(145deg, #9bbff41c, transparent 36% 74%, #5794e906);
+  box-shadow: inset 1px 1px 2px #bcd9ff66, 0 0 1px #c6deffb3, 0 0 18px #5c9dff54, 0 0 70px #3a7ec933;
+}
+
 .gateway-globe-canvas,
 .earth-still canvas {
   display: block;
@@ -139,9 +169,9 @@ onBeforeUnmount(() => {
 
 .earth-still {
   position: absolute;
-  inset: 11.2%;
+  inset: var(--sphere-inset);
   border-radius: 50%;
-  background: radial-gradient(circle at 49% 45%, #fff 55%, #e5e5e6 99%);
+  background: radial-gradient(circle at 32% 27%, #fff 45%, #dde6f4 92%);
 }
 
 .earth-still img {
@@ -156,7 +186,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 3px 7px #0002;
 }
 
-/* Both arcs share the same ellipse. Only the near half is drawn over the globe. */
+/* Split the same path in local coordinates before tilting it, with the globe between the halves. */
 .orbit {
   position: absolute;
   inset: 31% 3%;
@@ -164,17 +194,62 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-.orbit::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 1px solid #939aa88f;
-  box-shadow: inset 0 1px 1px #fff, inset 0 -2px 1px #fff, 0 1px 1px #fffe, 0 3px 4px #36436538;
+.orbit-back,
+.orbit-front {
+  /* Leave room for the halo outside the SVG without changing the ellipse size. */
+  margin: -28px;
+  padding: 28px;
 }
 
-.orbit-back::before { clip-path: inset(-8px -8px 50%); opacity: .8; }
-.orbit-front::before { clip-path: inset(50% -8px -8px); }
+.orbit-back {
+  z-index: -1;
+  clip-path: inset(0 0 50%);
+  mask-image: linear-gradient(#0006, #000 50%);
+}
+
+.orbit-front {
+  z-index: 1;
+  clip-path: inset(50% 0 0);
+}
+
+.orbit-logos { z-index: 2; }
+.orbit-track { display: block; overflow: visible; }
+.orbit-rail {
+  stroke: #839fc9bb;
+  stroke-width: 1.7;
+  filter: drop-shadow(0 1px 1px #fffe) drop-shadow(0 2px 3px #366da467);
+}
+
+/* One lap spans eleven logo intervals so the glint stays in a gap on the near arc. */
+.orbit-glint {
+  animation: orbit-shimmer calc(11 * var(--interval)) linear infinite;
+  animation-play-state: var(--orbit-play-state, running);
+}
+
+@keyframes orbit-shimmer {
+  from { stroke-dashoffset: -320; }
+  to { stroke-dashoffset: -1320; }
+}
+
+.glint-halo { stroke: #5695ff9c; stroke-width: 13; filter: blur(4px); }
+.glint-tail { stroke: #5796ea5e; stroke-width: 3; }
+.glint-beam { stroke: #4084e9ad; stroke-width: 2.5; }
+.glint-core {
+  stroke: white;
+  stroke-width: 4;
+  filter: drop-shadow(0 0 2px white) drop-shadow(0 0 3px #2182ff);
+}
+
+.dark .orbit-rail {
+  stroke: #b4d1f7b3;
+  filter: drop-shadow(0 0 1px #b0d6ffb8) drop-shadow(0 1px 4px #629ffcb3);
+}
+.dark .glint-halo { stroke: #539cffdc; stroke-width: 17; filter: blur(6px); }
+.dark .glint-tail { stroke: #7bb9ff7d; }
+.dark .glint-beam { stroke: #afdbff; }
+.dark .glint-core {
+  filter: drop-shadow(0 0 2px white) drop-shadow(0 0 4px #75bdff);
+}
 
 .orbit-position {
   position: absolute;
@@ -184,8 +259,8 @@ onBeforeUnmount(() => {
   offset-rotate: calc(-1 * var(--tilt));
   /* Each logo crosses the visible arc in a quarter cycle. Start between
      the third and fourth logos, with a negative delay even for the last one. */
-  --interval: 3.6s;
   animation: orbit-travel calc(var(--count) * var(--interval)) linear infinite;
+  animation-play-state: var(--orbit-play-state, running);
   animation-delay: calc((var(--index) - var(--count) * 1.125 - 2.3) * var(--interval));
 }
 
@@ -208,44 +283,46 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   border: 1px solid #fff;
   background: linear-gradient(155deg, #fff 38%, #f4f4f7);
-  box-shadow: 0 0 0 1px #141b3010, 0 3px 6px #1016290a, 0 12px 24px -6px #10162938;
+  box-shadow: 0 0 0 1px #36436512, 0 2px 5px #182d5214, 0 9px 21px -5px #18376638, 0 0 14px #9cc3e937;
   pointer-events: auto;
   transition: transform .22s ease;
 }
 
 .orbit-logo img { width: 61%; height: 61%; object-fit: contain; }
-.is-paused .orbit-position { animation-play-state: paused; }
+.is-paused { --orbit-play-state: paused; }
 
-.dark .earth-still { background: radial-gradient(circle at 46% 37%, #2d2d2e, #0b0b0b 72%); }
+.dark .earth-still { background: radial-gradient(circle at 31% 24%, #333741, #0a0d12 76%); }
 .dark .earth-still canvas { filter: brightness(1.5); }
-.dark .orbit::before {
-  border-color: #c7d5e784;
-  box-shadow: inset 0 -1px 1px #fffe, 0 0 1px #eef4ff99, 0 1px 7px #5c98fa55;
-}
 .dark .orbit-logo {
-  background: linear-gradient(150deg, #444, #1a1a1b 65%);
-  border-color: #ffffff73;
-  box-shadow: inset 0 1px 2px #ffffff52, 0 8px 22px -4px #000b;
+  background: linear-gradient(150deg, #333944, #171a20 75%);
+  border-color: #eaf4ff83;
+  box-shadow: inset 0 1px 2px #fff4, 0 3px 10px #0007, 0 0 16px #6baffb44;
 }
 .dark .orbit-logo img:not(.invert-ink) { filter: brightness(1.18); }
 .invert-ink { filter: invert(1) hue-rotate(180deg); }
 
-@media (min-width: 861px) {
-  .orbit::before { border-width: 2px; }
+@media (max-width: 860px) {
+  .orbit-rail { stroke-width: 1.1; }
+  .glint-halo, .dark .glint-halo { stroke-width: 9; filter: blur(3px); }
+  .glint-tail, .glint-beam { stroke-width: 2; }
+  .glint-core, .dark .glint-core {
+    stroke-width: 3;
+    filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 4px #3991e8a0);
+  }
 }
 
 @media (hover: hover) {
-  .orbit-front:has(.orbit-logo:hover) .orbit-position { animation-play-state: paused; }
+  .provider-globe:has(.orbit-logo:hover) { --orbit-play-state: paused; }
   .orbit-logo:hover { transform: scale(1.12); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .orbit-position { animation-play-state: paused; }
+  .provider-globe { --orbit-play-state: paused; }
   .orbit-logo { transition: none; }
 }
 
 @supports not (offset-path: ellipse(50% 50% at 50% 50%)) {
-  .orbit-front { display: flex; justify-content: space-evenly; align-items: flex-end; }
+  .orbit-logos { display: flex; justify-content: space-evenly; align-items: flex-end; }
   .orbit-position { position: relative; transform: translateY(30%) rotate(12deg); animation: none; }
   .orbit-position:nth-child(n + 7) { display: none; }
 }

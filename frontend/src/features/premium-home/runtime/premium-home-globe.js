@@ -239,6 +239,87 @@ function collectUniqueNodes() {
   return nodes
 }
 
+// Campaign globes have an animated network. The provider orbit is drawn in SVG instead.
+function createGlobeNetwork(group) {
+  const animatedFlows = []
+  const arcMaterials = []
+  globeRoutes.forEach((route) => {
+    group.add(createArcGroup(THREE, route, animatedFlows, arcMaterials))
+  })
+
+  const nodeGroup = new THREE.Group()
+  collectUniqueNodes().forEach((node) => {
+    const position = latLonToVector3(THREE, node.lat, node.lon, 2.03)
+    nodeGroup.add(createNode(THREE, position, node.scale, node.color, node.lat === globeHub.lat ? 0.032 : 0.022))
+  })
+  group.add(nodeGroup)
+
+  const pulseState = []
+  const hubPosition = latLonToVector3(THREE, globeHub.lat, globeHub.lon, 2.035)
+  const hubGlow = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 24, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  hubGlow.position.copy(hubPosition)
+  group.add(hubGlow)
+
+  const hubRingA = createPulseRing(THREE, hubPosition, 1, 0.28)
+  const hubRingB = createPulseRing(THREE, hubPosition, 1, 0.18)
+  group.add(hubRingA)
+  group.add(hubRingB)
+  pulseState.push({ mesh: hubRingA, phase: 0, baseScale: 1 })
+  pulseState.push({ mesh: hubRingB, phase: 0.45, baseScale: 0.82 })
+
+  function setColors(colors) {
+    const flowBlending = colors.flowBlend === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending
+    animatedFlows.forEach((flow) => {
+      flow.uniforms.color.value.set(colors.flow)
+      flow.uniforms.headColor.value.set(colors.flowHead)
+      flow.uniforms.intensity.value = colors.flowOpacity
+      setBlending(flow.mesh.material, flowBlending)
+    })
+    arcMaterials.forEach((material) => {
+      material.color.set(colors.arc)
+      material.opacity = colors.arcOpacity
+    })
+    nodeGroup.children.forEach((node, index) => node.material.color.set(index === 0 ? colors.hub : colors.node))
+    hubGlow.material.color.set(colors.glow)
+    const ringBlending = colors.ringBlend === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending
+    for (const ring of [hubRingA, hubRingB]) {
+      ring.material.color.set(colors.ring)
+      setBlending(ring.material, ringBlending)
+    }
+  }
+
+  function update(delta, elapsed, dark) {
+    animatedFlows.forEach((flow) => {
+      flow.uniforms.time.value -= delta * flow.speed * 2
+    })
+    pulseState.forEach((pulse) => {
+      const cycle = (elapsed * 0.55 + pulse.phase) % 1
+      const scale = pulse.baseScale * (1 + cycle * 1.25)
+      pulse.mesh.scale.setScalar(scale)
+      pulse.mesh.material.opacity = Math.max(0, 0.28 * (1 - cycle))
+    })
+
+    group.position.y = Math.sin(elapsed * 0.6) * 0.025
+    hubGlow.material.opacity = (dark ? 0.3 : 0.2) + Math.sin(elapsed * 1.8) * 0.06
+  }
+
+  function hideNode(id) {
+    const index = id === 'site' ? 0 : globeProviderMarkers.findIndex((marker) => marker.id === id) + 1
+    if (nodeGroup.children[index]) nodeGroup.children[index].visible = false
+  }
+
+  return { setColors, update, hideNode }
+}
+
 export async function mountPremiumHomeGlobe(canvas, options = {}) {
   const noop = Object.assign(() => {}, { setTheme: () => {}, setPalette: () => {}, setAnimating: () => {}, setSiteLogo: () => {} })
   if (!canvas || typeof window === 'undefined') {
@@ -283,6 +364,8 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
   group.scale.setScalar(1)
   scene.add(group)
 
+  const isOrbit = options.variant === 'orbit'
+  const rotationSpeed = isOrbit ? 0.035 : 0.05
   const introStartedAt = performance.now()
   const introEnabled = (options.animate ?? !window.matchMedia('(prefers-reduced-motion: reduce)').matches) && window.scrollY < 100
 
@@ -290,7 +373,9 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
     new THREE.SphereGeometry(2, 64, 64),
     new THREE.ShaderMaterial({
       transparent: true,
+      defines: { ORBIT: isOrbit },
       uniforms: {
+        night: { value: Boolean(options.isDark) },
         centerColor: { value: new THREE.Color('#fdfdfe') },
         edgeColor: { value: new THREE.Color('#eaebed') },
         emergence: { value: introEnabled ? 0 : 1 },
@@ -307,6 +392,7 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
         }
       `,
       fragmentShader: `
+        uniform bool night;
         uniform vec3 centerColor;
         uniform vec3 edgeColor;
         uniform float emergence;
@@ -314,9 +400,25 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
         varying vec3 vViewPosition;
 
         void main() {
-          float facing = max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0);
+          vec3 normal = normalize(vNormal);
+          float facing = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
           float centerWeight = smoothstep(0.1, 1.0, pow(facing, 0.72));
-          vec3 color = mix(edgeColor, centerColor, centerWeight);
+          #ifdef ORBIT
+            // Keep the light fixed in view space while the land rotates beneath it.
+            float light = dot(normal, normalize(vec3(-0.6, 0.82, 0.38)));
+            float rim = pow(1.0 - facing, 3.25);
+            vec3 color;
+            if (night) {
+              float litSide = smoothstep(-0.5, 0.94, light);
+              color = mix(vec3(0.003, 0.004, 0.006), vec3(0.033, 0.038, 0.048), litSide * 0.86 + centerWeight * 0.14);
+              color += vec3(0.20, 0.38, 0.67) * rim * (0.14 + 0.86 * litSide);
+            } else {
+              color = mix(vec3(0.72, 0.775, 0.853), vec3(1.0), smoothstep(-0.85, 0.61, light + 0.33 * centerWeight));
+              color = mix(color, vec3(0.95, 0.977, 1.0), rim * 0.9);
+            }
+          #else
+            vec3 color = mix(edgeColor, centerColor, centerWeight);
+          #endif
           gl_FragColor = vec4(color, emergence);
           #include <colorspace_fragment>
         }
@@ -330,40 +432,7 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
   const earthDots = createLandDots()
   group.add(earthDots)
 
-  const animatedFlows = []
-  const arcMaterials = []
-  globeRoutes.forEach((route) => {
-    group.add(createArcGroup(THREE, route, animatedFlows, arcMaterials))
-  })
-
-  const nodeGroup = new THREE.Group()
-  collectUniqueNodes().forEach((node) => {
-    const position = latLonToVector3(THREE, node.lat, node.lon, 2.03)
-    nodeGroup.add(createNode(THREE, position, node.scale, node.color, node.lat === globeHub.lat ? 0.032 : 0.022))
-  })
-  group.add(nodeGroup)
-
-  const pulseState = []
-  const hubPosition = latLonToVector3(THREE, globeHub.lat, globeHub.lon, 2.035)
-  const hubGlow = new THREE.Mesh(
-    new THREE.SphereGeometry(0.12, 24, 24),
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.22,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  )
-  hubGlow.position.copy(hubPosition)
-  group.add(hubGlow)
-
-  const hubRingA = createPulseRing(THREE, hubPosition, 1, 0.28)
-  const hubRingB = createPulseRing(THREE, hubPosition, 1, 0.18)
-  group.add(hubRingA)
-  group.add(hubRingB)
-  pulseState.push({ mesh: hubRingA, phase: 0, baseScale: 1 })
-  pulseState.push({ mesh: hubRingB, phase: 0.45, baseScale: 0.82 })
+  const network = isOrbit ? null : createGlobeNetwork(group)
 
   const render = () => {
     const progress = introEnabled ? Math.min(1, Math.max(0, (performance.now() - introStartedAt - 300) / 1500)) : 1
@@ -443,8 +512,7 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
     mesh.renderOrder = 2
     decals.set(id, mesh)
     group.add(mesh)
-    const nodeIndex = id === 'site' ? 0 : globeProviderMarkers.findIndex((marker) => marker.id === id) + 1
-    if (nodeGroup.children[nodeIndex]) nodeGroup.children[nodeIndex].visible = false
+    network?.hideNode(id)
     render()
   }
 
@@ -474,29 +542,19 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
 
   const applyPalette = () => {
     const colors = resolvePalette(paletteName, dark)
-    globeShell.material.uniforms.centerColor.value.set(colors.shellCenter)
-    globeShell.material.uniforms.edgeColor.value.set(colors.shellEdge)
-    earthDots.material.color.set(colors.dots)
-    earthDots.material.opacity = colors.dotsOpacity
-    scene.fog.color.set(colors.fog)
-    const flowBlending = colors.flowBlend === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending
-    animatedFlows.forEach((flow) => {
-      flow.uniforms.color.value.set(colors.flow)
-      flow.uniforms.headColor.value.set(colors.flowHead)
-      flow.uniforms.intensity.value = colors.flowOpacity
-      setBlending(flow.mesh.material, flowBlending)
-    })
-    arcMaterials.forEach((material) => {
-      material.color.set(colors.arc)
-      material.opacity = colors.arcOpacity
-    })
-    nodeGroup.children.forEach((node, index) => node.material.color.set(index === 0 ? colors.hub : colors.node))
-    hubGlow.material.color.set(colors.glow)
-    const ringBlending = colors.ringBlend === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending
-    for (const ring of [hubRingA, hubRingB]) {
-      ring.material.color.set(colors.ring)
-      setBlending(ring.material, ringBlending)
+    const { uniforms } = globeShell.material
+    if (isOrbit) {
+      uniforms.night.value = dark
+      earthDots.material.color.set(dark ? '#e6effa' : '#69798e')
+      earthDots.material.opacity = dark ? 0.8 : 0.78
+    } else {
+      uniforms.centerColor.value.set(colors.shellCenter)
+      uniforms.edgeColor.value.set(colors.shellEdge)
+      earthDots.material.color.set(colors.dots)
+      earthDots.material.opacity = colors.dotsOpacity
     }
+    scene.fog.color.set(colors.fog)
+    network?.setColors(colors)
     decals.forEach((mesh) => mesh.material.uniforms.ink.value.set(colors.ink))
     render()
   }
@@ -591,28 +649,16 @@ export async function mountPremiumHomeGlobe(canvas, options = {}) {
     if (disposed) return
 
     const delta = Math.min(clock.getDelta(), 0.05)
-    const elapsed = clock.elapsedTime
 
     if (!dragging) {
-      rotationY += delta * 0.05 + inertialVelocityY * delta * 60
+      rotationY += delta * rotationSpeed + inertialVelocityY * delta * 60
       rotationX = clampRotationX(rotationX + inertialVelocityX * delta * 60)
       inertialVelocityY *= Math.pow(0.94, delta * 60)
       inertialVelocityX *= Math.pow(0.9, delta * 60)
       group.rotation.x = rotationX
       group.rotation.y = rotationY
     }
-    animatedFlows.forEach((flow) => {
-      flow.uniforms.time.value -= delta * flow.speed * 2
-    })
-    pulseState.forEach((pulse) => {
-      const cycle = (elapsed * 0.55 + pulse.phase) % 1
-      const scale = pulse.baseScale * (1 + cycle * 1.25)
-      pulse.mesh.scale.setScalar(scale)
-      pulse.mesh.material.opacity = Math.max(0, 0.28 * (1 - cycle))
-    })
-
-    group.position.y = Math.sin(elapsed * 0.6) * 0.025
-    hubGlow.material.opacity = (dark ? 0.3 : 0.2) + Math.sin(elapsed * 1.8) * 0.06
+    network?.update(delta, clock.elapsedTime, dark)
 
     render()
     if (animationEnabled && !document.hidden && inView) animationFrame = window.requestAnimationFrame(tick)

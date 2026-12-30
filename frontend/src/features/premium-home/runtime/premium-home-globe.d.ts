@@ -14,6 +14,7 @@ export function mountPremiumHomeGlobe(
   options?: {
     maxSize?: number
     maxPixelRatio?: number
+    variant?: 'network' | 'orbit'
     isDark?: boolean
     palette?: PremiumHomeGlobePalette
     animate?: boolean
