@@ -26,7 +26,7 @@ func TestUsageLogCanvasFilterKeepsActualAndAccountCostsSeparate(t *testing.T) {
 					filter = "NOT " + filter
 				}
 				query := regexp.QuoteMeta("COALESCE(SUM(actual_cost), 0) as actual_cost,") +
-					`\s+` + regexp.QuoteMeta("COALESCE(SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)), 0) as account_cost") +
+					`\s+` + regexp.QuoteMeta("COALESCE(SUM(account_cost), 0) as account_cost") +
 					`.*` + regexp.QuoteMeta("AND account_id = $3 AND "+filter)
 				expect := mock.ExpectQuery(query).WithArgs(start, end, int64(42), service.CanvasManagedAPIKeyNamePrefix)
 				if dimension == "model" {

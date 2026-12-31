@@ -56,9 +56,9 @@ func (r *operationsRepository) GetOperationsFinance(ctx context.Context, start, 
 	 SELECT to_char(ul.created_at AT TIME ZONE $3, 'YYYY-MM-DD') AS day,
 	 ul.account_id::text AS account, COALESCE(a.name, 'Deleted account #' || ul.account_id::text) AS account_name,
 	 COALESCE(NULLIF(a.upstream_group, ''), '未分组') AS upstream,
-	 ul.model, ul.actual_cost AS consumption, ul.total_cost AS list_cost,
-	 ` + operationsUsageCost + ` AS cost
-	 FROM usage_logs ul LEFT JOIN accounts a ON a.id = ul.account_id
+	 ul.model, ul.request_count, ul.actual_cost AS consumption, ul.total_cost AS list_cost,
+	 ul.account_cost AS cost
+	 FROM usage_stat_rows ul LEFT JOIN accounts a ON a.id = ul.account_id
 	 WHERE ul.created_at >= $1 AND ul.created_at < $2
 	), dimensions AS (
 	 SELECT CASE WHEN GROUPING(day)=0 THEN 'day' WHEN GROUPING(account)=0 THEN 'account'
@@ -66,7 +66,7 @@ func (r *operationsRepository) GetOperationsFinance(ctx context.Context, start, 
 	 COALESCE(day,account,upstream,model) AS key,
 	 COALESCE(day,account_name,upstream,NULLIF(model,''),'未标记模型') AS label,
 	 CASE WHEN GROUPING(account)=0 THEN upstream ELSE '' END AS upstream,
-	 COUNT(*) AS requests, COALESCE(SUM(consumption),0) AS consumption,
+	 SUM(request_count) AS requests, COALESCE(SUM(consumption),0) AS consumption,
 	 COALESCE(SUM(list_cost),0) AS list_cost, COALESCE(SUM(cost),0) AS cost
 	 FROM usage
 	 GROUP BY GROUPING SETS ((day),(upstream),(account,account_name,upstream),(model))

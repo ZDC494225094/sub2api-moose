@@ -15,16 +15,13 @@ import (
 func TestOperationsRecordsReconcileWithReport(test *testing.T) {
 	ctx := context.Background()
 	transaction := testTx(test)
+	setupUsageRetentionFixture(test, transaction, false)
 	_, err := transaction.ExecContext(ctx, `
  CREATE TEMP TABLE users (id bigint, email text, username text, balance numeric, frozen_balance numeric, deleted_at timestamptz);
  CREATE TEMP TABLE accounts (id bigint, name text, upstream_group text);
  CREATE TEMP TABLE groups (id bigint, deleted_at timestamptz, daily_limit_usd numeric, weekly_limit_usd numeric, monthly_limit_usd numeric);
  CREATE TEMP TABLE user_subscriptions (user_id bigint, group_id bigint, status text, starts_at timestamptz, expires_at timestamptz, deleted_at timestamptz,
    daily_window_start timestamptz, weekly_window_start timestamptz, monthly_window_start timestamptz, daily_usage_usd numeric, weekly_usage_usd numeric, monthly_usage_usd numeric);
- CREATE TEMP TABLE usage_logs (id bigint, user_id bigint, account_id bigint, request_id text, created_at timestamptz, duration_ms int,
-   model text, requested_model text, actual_cost numeric, total_cost numeric, account_stats_cost numeric, account_rate_multiplier numeric,
-   input_tokens int DEFAULT 0, output_tokens int DEFAULT 0, cache_read_tokens int DEFAULT 0, cache_creation_tokens int DEFAULT 0,
-   image_input_tokens int DEFAULT 0, image_output_tokens int DEFAULT 0, image_count int DEFAULT 0, video_count int DEFAULT 0);
  CREATE TEMP TABLE payment_orders (id bigint, user_id bigint, status text, order_type text, created_at timestamptz, pay_amount numeric,
    amount numeric, provider_snapshot jsonb, paid_at timestamptz, payment_type text, out_trade_no text);
  INSERT INTO users VALUES (1,'one@example.test','one',9,2,NULL),(2,'two@example.test','two',3,0,NULL),(3,'three@example.test','three',0,0,NULL);

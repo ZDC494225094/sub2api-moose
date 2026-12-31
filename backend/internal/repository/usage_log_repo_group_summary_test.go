@@ -19,13 +19,14 @@ func TestUsageLogRepositoryGetAllGroupUsageSummaryUsesRollupTail(t *testing.T) {
 	yesterdayStart := time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC)
 
 	// 水位有效：closed_before = 2026-03-07（≤ today），时区与配置一致。
+	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)COUNT\(\*\).*usage_group_rollup_state.*WHERE id = 1`).
 		WillReturnRows(sqlmock.NewRows([]string{"count", "closed_before", "retained_from", "timezone_name", "expired_before"}).
 			AddRow(1, "2026-03-07", time.Date(2026, 2, 1, 5, 0, 0, 0, time.UTC), "America/New_York", time.Unix(0, 0).UTC()))
 
 	// 尾段起点必须以参数形式进 WHERE —— 这正是把 usage_logs 全表扫换回
 	// idx_usage_logs_created_at 索引扫的那一步。
-	mock.ExpectQuery(`(?s)usage_group_daily_rollups.*FROM usage_logs ul\s+WHERE ul\.created_at >= \$7`).
+	mock.ExpectQuery(`(?s)usage_group_daily_rollups.*usage_retention_daily.*FROM usage_logs WHERE created_at >= [$]7.*FROM usage_logs WHERE created_at < [$]8`).
 		WithArgs(
 			todayStart,
 			yesterdayStart,
@@ -34,10 +35,12 @@ func TestUsageLogRepositoryGetAllGroupUsageSummaryUsesRollupTail(t *testing.T) {
 			"2026-02-01", // retained_from 在配置时区内的日期
 			"2026-03-07", // closed_before
 			time.Date(2026, 3, 7, 5, 0, 0, 0, time.UTC), // tail_start = closed_before 在配置时区的零点
+			time.Unix(0, 0).UTC(),
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"group_id", "total_cost", "today_cost", "yesterday_cost"}).
 			AddRow(int64(7), 12.5, 1.25, 2.5))
 
+	mock.ExpectRollback()
 	result, err := repo.GetAllGroupUsageSummary(context.Background(), todayStart)
 	require.NoError(t, err)
 	require.Equal(t, int64(7), result[0].GroupID)
@@ -49,7 +52,7 @@ func TestUsageLogRepositoryGetAllGroupUsageSummaryUsesRollupTail(t *testing.T) {
 
 // 水位无效（时区变了 / 水位在未来 / 行缺失）时必须退化成"从 epoch 起全量重算"，
 // 与改动前 SQL 里 CASE WHEN valid 的 ELSE 分支逐字对应：
-// 历史日桶整段不参与，尾段起点回到 1970-01-01。
+// 跳过临时日桶，仍合计持久汇总和原表明细。
 func TestUsageLogRepositoryGetAllGroupUsageSummaryFallsBackWhenWatermarkInvalid(t *testing.T) {
 	epoch := time.Unix(0, 0).UTC()
 	todayStart := time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC)
@@ -82,12 +85,14 @@ func TestUsageLogRepositoryGetAllGroupUsageSummaryFallsBackWhenWatermarkInvalid(
 			repo := newUsageLogRepositoryWithSQL(nil, db)
 			useGroupUsageRepositoryTestTimezone(t, "America/New_York")
 
+			mock.ExpectBegin()
 			mock.ExpectQuery(`(?s)COUNT\(\*\).*usage_group_rollup_state.*WHERE id = 1`).
 				WillReturnRows(tc.rows)
-			mock.ExpectQuery(`(?s)usage_group_daily_rollups.*FROM usage_logs ul\s+WHERE ul\.created_at >= \$7`).
-				WithArgs(todayStart, yesterdayStart, "2026-03-08", false, "1970-01-01", "1970-01-01", epoch).
+			mock.ExpectQuery(`(?s)usage_group_daily_rollups.*usage_retention_daily.*FROM usage_logs WHERE created_at >= [$]7.*FROM usage_logs WHERE created_at < [$]8`).
+				WithArgs(todayStart, yesterdayStart, "2026-03-08", false, "1970-01-01", "1970-01-01", epoch, epoch).
 				WillReturnRows(sqlmock.NewRows([]string{"group_id", "total_cost", "today_cost", "yesterday_cost"}))
 
+			mock.ExpectRollback()
 			_, err := repo.GetAllGroupUsageSummary(context.Background(), todayStart)
 			require.NoError(t, err)
 			require.NoError(t, mock.ExpectationsWereMet())
@@ -96,7 +101,7 @@ func TestUsageLogRepositoryGetAllGroupUsageSummaryFallsBackWhenWatermarkInvalid(
 }
 
 // 尾段不早于保留下界：水位落后于保留下界时（例如清理已推进下界而重建尚未完成），
-// 尚未删除的过期记录也不计入。
+// 尚未清理的过期记录从保留下界之前的明细单独计入。
 func TestUsageLogRepositoryGetAllGroupUsageSummaryTailStartsAtExpiredBefore(t *testing.T) {
 	todayStart := time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC)
 	yesterdayStart := time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC)
@@ -145,12 +150,14 @@ func TestUsageLogRepositoryGetAllGroupUsageSummaryTailStartsAtExpiredBefore(t *t
 			repo := newUsageLogRepositoryWithSQL(nil, db)
 			useGroupUsageRepositoryTestTimezone(t, "America/New_York")
 
+			mock.ExpectBegin()
 			mock.ExpectQuery(`(?s)COUNT\(\*\).*MAX\(expired_before\).*usage_group_rollup_state.*WHERE id = 1`).
 				WillReturnRows(tc.rows)
-			mock.ExpectQuery(`(?s)usage_group_daily_rollups.*FROM usage_logs ul\s+WHERE ul\.created_at >= \$7`).
-				WithArgs(todayStart, yesterdayStart, "2026-03-08", tc.valid, tc.retained, tc.closed, tc.tailStart).
+			mock.ExpectQuery(`(?s)usage_group_daily_rollups.*usage_retention_daily.*FROM usage_logs WHERE created_at >= [$]7.*FROM usage_logs WHERE created_at < [$]8`).
+				WithArgs(todayStart, yesterdayStart, "2026-03-08", tc.valid, tc.retained, tc.closed, tc.tailStart, expiredBefore).
 				WillReturnRows(sqlmock.NewRows([]string{"group_id", "total_cost", "today_cost", "yesterday_cost"}))
 
+			mock.ExpectRollback()
 			_, err := repo.GetAllGroupUsageSummary(context.Background(), todayStart)
 			require.NoError(t, err)
 			require.NoError(t, mock.ExpectationsWereMet())

@@ -27,7 +27,7 @@ const rawUsageLogModelColumn = "model"
 // 反之 failed-request usage log 的 actual_cost 为 0。
 // 早期版本用 4 项 token 和 > 0 判定会把"按次/按图计费"与"image_output_tokens 独立计费"的纯图片
 // 请求误判为失败，导致这部分请求从用量统计里消失，故改用 actual_cost。
-// 配合 `FROM usage_logs ul` JOIN 查询使用。
+// 清理时按 actual_cost > 0 分开汇总，避免同一时间段的零计费请求混入。
 const usageLogSuccessFilterUL = "ul.actual_cost > 0"
 
 // usageLogEffectivePlatformExpr 用于按"有效平台"维度聚合 usage_logs：

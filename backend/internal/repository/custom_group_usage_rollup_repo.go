@@ -16,25 +16,25 @@ import (
 // closedBefore / retainedFrom 在水位无效时退化为 1970-01-01，
 // 与此前 SQL 里 CASE WHEN valid 的语义一一对应。
 type groupUsageRollupSnapshot struct {
-	valid        bool
-	closedBefore string    // date，历史日桶的右开边界
-	retainedDate string    // retained_from 在服务端时区内的日期，历史日桶的左闭边界
-	tailStart    time.Time // 尾段（还没进日桶的那部分 usage_logs）的起点，不早于 expired_before
+	valid         bool
+	closedBefore  string    // date，历史日桶的右开边界
+	retainedDate  string    // retained_from 在服务端时区内的日期，历史日桶的左闭边界
+	tailStart     time.Time // 尾段（还没进日桶的那部分 usage_logs）的起点，不早于 expired_before
+	expiredBefore time.Time // 在此之前合计清理时保存的用量和仍待清理的明细
 }
 
 // readGroupUsageRollupSnapshot 读一次汇总水位并在 Go 侧判定有效性。
 //
 // 判定条件与原先 SQL 里的 state_values CTE 完全一致：
 // 恰好一行、时区名与当前服务端配置相同、且水位不在未来。
-// expired_before 之前的 usage_logs 已超出保留期：无论水位是否有效都不进入尾段，
-// 其所在日之前的日桶也不读取。
-func (r *usageLogRepository) readGroupUsageRollupSnapshot(ctx context.Context, timezoneName, todayDate string) (groupUsageRollupSnapshot, error) {
+// expired_before 之前的明细与持久汇总单独合计，不读这些日期的临时日桶。
+func readGroupUsageRollupSnapshot(ctx context.Context, q sqlQueryer, timezoneName, todayDate string) (groupUsageRollupSnapshot, error) {
 	var rowCount int
 	var closedBefore sql.NullString
 	var retainedFrom sql.NullTime
 	var stateTimezone sql.NullString
 	var expiredBefore sql.NullTime
-	if err := scanSingleRow(ctx, r.sql, `
+	if err := scanSingleRow(ctx, q, `
 		SELECT
 			COUNT(*),
 			MAX(closed_before)::text,
@@ -52,9 +52,10 @@ func (r *usageLogRepository) readGroupUsageRollupSnapshot(ctx context.Context, t
 		tailFloor = expiredBefore.Time.UTC()
 	}
 	invalid := groupUsageRollupSnapshot{
-		closedBefore: "1970-01-01",
-		retainedDate: "1970-01-01",
-		tailStart:    tailFloor,
+		closedBefore:  "1970-01-01",
+		retainedDate:  "1970-01-01",
+		tailStart:     tailFloor,
+		expiredBefore: tailFloor,
 	}
 	if rowCount != 1 || !closedBefore.Valid || !retainedFrom.Valid ||
 		!stateTimezone.Valid || stateTimezone.String != timezoneName ||
@@ -76,10 +77,11 @@ func (r *usageLogRepository) readGroupUsageRollupSnapshot(ctx context.Context, t
 		retainedDate = expiredDate
 	}
 	return groupUsageRollupSnapshot{
-		valid:        true,
-		closedBefore: closedBefore.String,
-		retainedDate: retainedDate,
-		tailStart:    tailStart,
+		valid:         true,
+		closedBefore:  closedBefore.String,
+		retainedDate:  retainedDate,
+		tailStart:     tailStart,
+		expiredBefore: tailFloor,
 	}, nil
 }
 
@@ -90,7 +92,18 @@ func (r *usageLogRepository) getAllGroupUsageSummaryFromRollups(ctx context.Cont
 	todayDate := service.GroupUsageDate(todayStart)
 	yesterdayDate := service.GroupUsageDate(yesterdayStart)
 
-	state, err := r.readGroupUsageRollupSnapshot(ctx, timezoneName, todayDate)
+	// 水位、临时日桶和持久汇总必须来自同一快照。否则两次查询之间发生清理时，
+	// 同一笔用量可能同时出现在旧水位对应的日桶和新写入的汇总里。
+	q := r.sql
+	if r.db != nil {
+		tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		q = tx
+	}
+	state, err := readGroupUsageRollupSnapshot(ctx, q, timezoneName, todayDate)
 	if err != nil {
 		return nil, err
 	}
@@ -106,19 +119,28 @@ func (r *usageLogRepository) getAllGroupUsageSummaryFromRollups(ctx context.Cont
 	// 换成参数之后走 idx_usage_logs_created_at：
 	//   Index Scan … Index Cond: (created_at >= $7)
 	//   Execution Time: 34 ms
+	// 清理前先推进 expired_before，所以持久汇总与可读日桶互斥。持久汇总全部
+	// 参与累计，不按当前时区重新截断旧日期。尚未清理和迟到的请求仍读原表。
 	const query = `
-		WITH historical AS (
+		WITH daily AS (
+			SELECT bucket_date, group_id, actual_cost FROM usage_group_daily_rollups
+			WHERE $4::boolean AND bucket_date >= $5::date AND bucket_date < $6::date
+			UNION ALL
+			SELECT bucket_date, group_id, actual_cost FROM usage_retention_daily
+		), historical AS (
 			SELECT
 				rollup.group_id,
 				COALESCE(SUM(rollup.actual_cost), 0) AS actual_cost,
 				COALESCE(SUM(rollup.actual_cost) FILTER (
 					WHERE rollup.bucket_date = $3::date
 				), 0) AS yesterday_cost
-			FROM usage_group_daily_rollups rollup
-			WHERE $4::boolean
-				AND rollup.bucket_date >= $5::date
-				AND rollup.bucket_date < $6::date
+			FROM daily rollup
 			GROUP BY rollup.group_id
+		),
+		unaggregated AS (
+			SELECT group_id, actual_cost, created_at FROM usage_logs WHERE created_at >= $7
+			UNION ALL
+			SELECT group_id, actual_cost, created_at FROM usage_logs WHERE created_at < $8
 		),
 		tail AS (
 			SELECT
@@ -129,8 +151,7 @@ func (r *usageLogRepository) getAllGroupUsageSummaryFromRollups(ctx context.Cont
 					WHERE ul.created_at >= $2
 						AND ul.created_at < $1
 				), 0) AS yesterday_cost
-			FROM usage_logs ul
-			WHERE ul.created_at >= $7
+			FROM unaggregated ul
 			GROUP BY ul.group_id
 		)
 		SELECT
@@ -144,7 +165,7 @@ func (r *usageLogRepository) getAllGroupUsageSummaryFromRollups(ctx context.Cont
 		ORDER BY g.id
 	`
 
-	rows, err := r.sql.QueryContext(
+	rows, err := q.QueryContext(
 		ctx,
 		query,
 		todayStart,
@@ -154,6 +175,7 @@ func (r *usageLogRepository) getAllGroupUsageSummaryFromRollups(ctx context.Cont
 		state.retainedDate,
 		state.closedBefore,
 		state.tailStart,
+		state.expiredBefore,
 	)
 	if err != nil {
 		return nil, err

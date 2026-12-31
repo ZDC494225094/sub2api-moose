@@ -227,8 +227,8 @@ func (r *dashboardAggregationRepository) CleanupAggregates(ctx context.Context, 
 	return nil
 }
 
-// CleanupUsageLogs 删除服务端配置时区内 cutoff 所在自然日零点之前的 usage_logs。
-// 删除前先把分组日汇总的保留下界推进到该零点，被删除的记录不触发日桶失效。
+// CleanupUsageLogs 按服务端自然日清理请求明细。整月分区和边界批次均在
+// 同一事务内保存用量与移除明细，失败时保留原数据，供下一次重试。
 func (r *dashboardAggregationRepository) CleanupUsageLogs(ctx context.Context, cutoff time.Time) error {
 	cutoff = service.GroupUsageTodayStart(cutoff)
 	if err := expireGroupUsageRollupsBefore(ctx, r.sql, cutoff); err != nil {
@@ -249,32 +249,6 @@ func (r *dashboardAggregationRepository) CleanupUsageLogs(ctx context.Context, c
 		return err
 	}
 	return r.SyncGroupUsageRollups(ctx, service.GroupUsageTodayStart(r.now()))
-}
-
-func (r *dashboardAggregationRepository) cleanupUsageLogsBatches(ctx context.Context, cutoff time.Time) error {
-	for {
-		res, err := r.sql.ExecContext(ctx, `
-			WITH victims AS (
-				SELECT tableoid, ctid
-				FROM usage_logs
-				WHERE created_at < $1
-				ORDER BY created_at ASC, id ASC
-				LIMIT $2
-			)
-			DELETE FROM usage_logs
-			WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM victims)
-		`, cutoff.UTC(), usageLogsCleanupBatchSize)
-		if err != nil {
-			return err
-		}
-		affected, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected < usageLogsCleanupBatchSize {
-			return nil
-		}
-	}
 }
 
 func (r *dashboardAggregationRepository) CleanupUsageBillingDedup(ctx context.Context, cutoff time.Time) error {
@@ -331,7 +305,7 @@ func (r *dashboardAggregationRepository) insertHourlyActiveUsers(ctx context.Con
 		SELECT DISTINCT
 			date_trunc('hour', created_at AT TIME ZONE $3) AT TIME ZONE $3 AS bucket_start,
 			user_id
-		FROM usage_logs
+		FROM usage_stat_rows
 		WHERE created_at >= $1 AND created_at < $2
 		ON CONFLICT DO NOTHING
 	`
@@ -360,16 +334,16 @@ func (r *dashboardAggregationRepository) upsertHourlyAggregates(ctx context.Cont
 		WITH hourly AS (
 			SELECT
 				date_trunc('hour', created_at AT TIME ZONE $3) AT TIME ZONE $3 AS bucket_start,
-				COUNT(*) AS total_requests,
+				SUM(request_count) AS total_requests,
 				COALESCE(SUM(input_tokens), 0) AS input_tokens,
 				COALESCE(SUM(output_tokens), 0) AS output_tokens,
 				COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
 				COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
 				COALESCE(SUM(total_cost), 0) AS total_cost,
 				COALESCE(SUM(actual_cost), 0) AS actual_cost,
-				COALESCE(SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)), 0) AS account_cost,
-				COALESCE(SUM(COALESCE(duration_ms, 0)), 0) AS total_duration_ms
-			FROM usage_logs
+				COALESCE(SUM(account_cost), 0) AS account_cost,
+				COALESCE(SUM(total_duration_ms), 0) AS total_duration_ms
+			FROM usage_stat_rows
 			WHERE created_at >= $1 AND created_at < $2
 			GROUP BY 1
 		),
@@ -503,8 +477,7 @@ func (r *dashboardAggregationRepository) isUsageLogsPartitioned(ctx context.Cont
 		SELECT EXISTS(
 			SELECT 1
 			FROM pg_partitioned_table pt
-			JOIN pg_class c ON c.oid = pt.partrelid
-			WHERE c.relname = 'usage_logs'
+			WHERE pt.partrelid = 'usage_logs'::regclass
 		)
 	`
 	var partitioned bool
@@ -519,8 +492,8 @@ func (r *dashboardAggregationRepository) dropUsageLogsPartitions(ctx context.Con
 		SELECT c.relname
 		FROM pg_inherits
 		JOIN pg_class c ON c.oid = pg_inherits.inhrelid
-		JOIN pg_class p ON p.oid = pg_inherits.inhparent
-		WHERE p.relname = 'usage_logs'
+		WHERE pg_inherits.inhparent = 'usage_logs'::regclass
+			AND pg_table_is_visible(c.oid)
 	`)
 	if err != nil {
 		return err
@@ -562,7 +535,7 @@ func (r *dashboardAggregationRepository) dropUsageLogsPartitions(ctx context.Con
 		return partitions[i].month.Before(partitions[j].month)
 	})
 	for _, partition := range partitions {
-		if err := r.dropUsageLogsPartition(ctx, partition.name); err != nil {
+		if err := r.dropUsageLogsPartition(ctx, partition.name, cutoff); err != nil {
 			// 父表锁等待超时：保留该分区，其中的过期记录由随后的按行删除清理，空分区在下次清理时删除。
 			if isPostgresLockNotAvailable(err) {
 				log.Printf("[DashboardAggregation] 删除分区 %s 等待锁超时，本次改为按行删除", partition.name)
@@ -579,34 +552,33 @@ func isPostgresLockNotAvailable(err error) bool {
 	return errors.As(err, &pqErr) && pqErr.Code == "55P03"
 }
 
-// dropUsageLogsPartition 删除一个 usage_logs 月分区。分区内不早于保留下界的记录参与分组日汇总，
-// 删除后按其中最早的时刻使日桶失效；状态行的 FOR KEY SHARE 使失效与重建的登记、发布串行。
-// DROP 需要父表 ACCESS EXCLUSIVE 锁，排队期间会挡住 usage_logs 写入，因此限定锁等待时长。
-func (r *dashboardAggregationRepository) dropUsageLogsPartition(ctx context.Context, name string) error {
+// A month name is only a candidate: partition bounds can be in a different
+// time zone. Block writes to this old child while checking the actual rows and
+// saving their totals. Only DROP needs the exclusive lock on the parent.
+func (r *dashboardAggregationRepository) dropUsageLogsPartition(ctx context.Context, name string, cutoff time.Time) error {
 	drop := func(q sqlExecutor) error {
-		var expiredBefore time.Time
-		if err := scanSingleRow(ctx, q, `
-			SELECT expired_before
-			FROM usage_group_rollup_state
-			WHERE id = 1
-			FOR KEY SHARE
-		`, nil, &expiredBefore); err != nil {
-			return fmt.Errorf("读取分组用量汇总保留下界: %w", err)
-		}
-		var earliestRetained sql.NullTime
-		if err := scanSingleRow(ctx, q,
-			fmt.Sprintf("SELECT MIN(created_at) FROM %s WHERE created_at >= $1", pq.QuoteIdentifier(name)),
-			[]any{expiredBefore.UTC()}, &earliestRetained,
-		); err != nil {
+		partition := pq.QuoteIdentifier(name)
+		if _, err := q.ExecContext(ctx, "LOCK TABLE "+partition+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return err
 		}
-		if _, err := q.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %s", pq.QuoteIdentifier(name))); err != nil {
+		// Never attempt to aggregate a whole busy month in one transaction.
+		// Oversized children make progress via the same bounded batches as a
+		// mixed month. Empty children are then dropped on a later run.
+		check := `SELECT COUNT(*) > $2 OR COALESCE(MAX(created_at) >= $1, false)
+			FROM (SELECT created_at FROM ` + partition + ` LIMIT $2::bigint + 1) sample`
+		var needsBatches bool
+		if err := scanSingleRow(ctx, q, check, []any{cutoff.UTC(), usageLogsCleanupBatchSize}, &needsBatches); err != nil {
 			return err
 		}
-		if earliestRetained.Valid {
-			return invalidateGroupUsageRollupsAt(ctx, q, earliestRetained.Time)
+		if needsBatches {
+			return nil
 		}
-		return nil
+		archive := "WITH expired AS (SELECT " + retentionUsageColumns + " FROM " + partition + " u) " + insertUsageRollups
+		if _, err := q.ExecContext(ctx, archive, service.GroupUsageTimezoneName()); err != nil {
+			return fmt.Errorf("archive usage partition %s: %w", name, err)
+		}
+		_, err := q.ExecContext(ctx, "DROP TABLE "+partition)
+		return err
 	}
 
 	db, ok := r.sql.(*sql.DB)

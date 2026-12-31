@@ -762,7 +762,7 @@ func parseUserUsageSort(key string) (platform, metric string, ok bool) {
 
 func userUsageOrder(platform, metric, sortOrder string, now time.Time) []func(*entsql.Selector) {
 	return []func(*entsql.Selector){func(s *entsql.Selector) {
-		ul := entsql.Table("usage_logs").As("ul")
+		ul := entsql.Table("usage_stat_rows").As("ul")
 		usage := entsql.Select(ul.C("user_id")).
 			AppendSelectExpr(entsql.Expr("SUM(ul.actual_cost) AS cost")).
 			From(ul).
@@ -806,11 +806,8 @@ func (r *userRepository) GetLatestUsedAtByUserIDs(ctx context.Context, userIDs [
 		return nil, fmt.Errorf("sql executor is not configured")
 	}
 
-	// Resolve each user's latest usage timestamp with an index-backed LATERAL
-	// probe instead of aggregating every historical usage_logs row. With the
-	// idx_usage_logs_user_created(user_id, created_at) index, the inner
-	// ORDER BY created_at DESC LIMIT 1 is a single backward index scan per user,
-	// so the cost is O(page size * log n) rather than O(history size).
+	// The two branches of usage_stat_rows both have (user_id, time) indexes.
+	// Probe the latest entry in each instead of scanning each user's history.
 	// The inner join keeps the previous semantics: users without usage rows are
 	// absent from the result map.
 	const query = `
@@ -818,7 +815,7 @@ func (r *userRepository) GetLatestUsedAtByUserIDs(ctx context.Context, userIDs [
 		FROM unnest($1::bigint[]) AS u(user_id)
 		CROSS JOIN LATERAL (
 			SELECT created_at
-			FROM usage_logs
+			FROM usage_stat_rows
 			WHERE user_id = u.user_id
 			ORDER BY created_at DESC
 			LIMIT 1
@@ -859,7 +856,7 @@ func (r *userRepository) GetLatestUsedAtByUserID(ctx context.Context, userID int
 func userLastUsedAtOrder(sortOrder string) []func(*entsql.Selector) {
 	orderExpr := func(direction, nulls string, tieOrder func(string) string) func(*entsql.Selector) {
 		return func(s *entsql.Selector) {
-			subquery := fmt.Sprintf("(SELECT MAX(created_at) FROM usage_logs WHERE user_id = %s)", s.C(dbuser.FieldID))
+			subquery := fmt.Sprintf("(SELECT MAX(created_at) FROM usage_stat_rows WHERE user_id = %s)", s.C(dbuser.FieldID))
 			s.OrderExpr(entsql.Expr(subquery + " " + direction + " NULLS " + nulls))
 			s.OrderBy(tieOrder(s.C(dbuser.FieldID)))
 		}

@@ -25,7 +25,7 @@ func (r *operationsRepository) GetOperationsFunnel(ctx context.Context, startTim
 		),
 		active_users_period AS (
 			SELECT DISTINCT ul.user_id
-			FROM usage_logs ul
+			FROM usage_stat_rows ul
 			WHERE ul.created_at >= $1
 				AND ul.created_at < $2
 				AND ul.actual_cost > 0
@@ -49,12 +49,9 @@ func (r *operationsRepository) GetOperationsFunnel(ctx context.Context, startTim
 						AND ak.created_at < $2
 				) AS created_key_users,
 				(
-					SELECT COUNT(DISTINCT ul.user_id)
-					FROM usage_logs ul
-					JOIN cohort c ON c.id = ul.user_id
-					WHERE ul.created_at >= $1
-						AND ul.created_at < $2
-						AND ul.actual_cost > 0
+					SELECT COUNT(*)
+					FROM active_users_period aup
+					JOIN cohort c ON c.id = aup.user_id
 				) AS active_users,
 				(
 					SELECT COUNT(DISTINCT po.user_id)
@@ -309,7 +306,7 @@ func (r *operationsRepository) getOperationsFunnelBase(ctx context.Context, star
 		),
 		active_users_period AS (
 			SELECT DISTINCT ul.user_id
-			FROM usage_logs ul
+			FROM usage_stat_rows ul
 			WHERE ul.created_at >= $1
 				AND ul.created_at < $2
 				AND ul.actual_cost > 0
@@ -333,12 +330,9 @@ func (r *operationsRepository) getOperationsFunnelBase(ctx context.Context, star
 						AND ak.created_at < $2
 				) AS created_key_users,
 				(
-					SELECT COUNT(DISTINCT ul.user_id)
-					FROM usage_logs ul
-					JOIN cohort c ON c.id = ul.user_id
-					WHERE ul.created_at >= $1
-						AND ul.created_at < $2
-						AND ul.actual_cost > 0
+					SELECT COUNT(*)
+					FROM active_users_period aup
+					JOIN cohort c ON c.id = aup.user_id
 				) AS active_users,
 				(
 					SELECT COUNT(DISTINCT po.user_id)
@@ -550,19 +544,12 @@ func (r *operationsRepository) ListOperationsUserDetails(ctx context.Context, fi
 		WITH paid_statuses(status) AS (
 			VALUES ($3), ($4), ($5)
 		),
-		active_users_period AS (
-			SELECT DISTINCT ul.user_id
-			FROM usage_logs ul
-			WHERE ul.created_at >= $1
-				AND ul.created_at < $2
-				AND ul.actual_cost > 0
-		),
 		period_usage AS (
 			SELECT
 				ul.user_id,
-				COUNT(*) AS period_requests,
+				SUM(ul.request_count) AS period_requests,
 				COALESCE(SUM(ul.actual_cost), 0) AS period_usage_cost
-			FROM usage_logs ul
+			FROM usage_stat_rows ul
 			WHERE ul.created_at >= $1
 				AND ul.created_at < $2
 				AND ul.actual_cost > 0
@@ -641,9 +628,8 @@ func (r *operationsRepository) ListOperationsUserDetails(ctx context.Context, fi
 				COALESCE(sub.subscription_daily_remaining_usd, 0) AS subscription_daily_remaining_usd,
 				COALESCE(sub.subscription_weekly_remaining_usd, 0) AS subscription_weekly_remaining_usd,
 				COALESCE(sub.subscription_monthly_remaining_usd, 0) AS subscription_monthly_remaining_usd,
-				aup.user_id IS NOT NULL AS is_period_active
+				pu.user_id IS NOT NULL AS is_period_active
 			FROM users u
-			LEFT JOIN active_users_period aup ON aup.user_id = u.id
 			LEFT JOIN period_usage pu ON pu.user_id = u.id
 			LEFT JOIN period_orders po ON po.user_id = u.id
 			LEFT JOIN all_balance_orders abo ON abo.user_id = u.id

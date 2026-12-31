@@ -421,26 +421,20 @@ func createGroupUsageRollupTriggerTestSchema(t *testing.T, ctx context.Context, 
 	require.NoError(t, setGroupUsageRollupTriggerSearchPath(ctx, tx, quotedSchema))
 
 	usageLogsDDL := `
+		CREATE TABLE playground_request_links (LIKE public.playground_request_links INCLUDING DEFAULTS);
 		CREATE TABLE usage_logs (
-			id BIGINT PRIMARY KEY,
-			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			group_id BIGINT REFERENCES groups(id) ON DELETE SET NULL,
-			actual_cost NUMERIC(20, 10) NOT NULL,
-			created_at TIMESTAMPTZ NOT NULL
-		);
-	`
+			LIKE public.usage_logs INCLUDING DEFAULTS,
+			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+			FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL
+		)`
 	if partitioned {
-		usageLogsDDL = `
-			CREATE TABLE usage_logs (
-				id BIGINT NOT NULL,
-				user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-				group_id BIGINT REFERENCES groups(id) ON DELETE SET NULL,
-				actual_cost NUMERIC(20, 10) NOT NULL,
-				created_at TIMESTAMPTZ NOT NULL
-			) PARTITION BY RANGE (created_at);
-			CREATE TABLE usage_logs_default PARTITION OF usage_logs DEFAULT;
-		`
+		usageLogsDDL += ` PARTITION BY RANGE (created_at);
+			CREATE TABLE usage_logs_default PARTITION OF usage_logs DEFAULT;`
+	} else {
+		usageLogsDDL += `; ALTER TABLE usage_logs ADD PRIMARY KEY (id);`
 	}
+	usageLogsDDL += `ALTER TABLE usage_logs ALTER COLUMN account_id SET DEFAULT 1,
+		ALTER COLUMN api_key_id SET DEFAULT 1, ALTER COLUMN model SET DEFAULT 'test';`
 
 	_, err = tx.ExecContext(ctx, `
 		CREATE TABLE users (id BIGINT PRIMARY KEY);
@@ -452,6 +446,7 @@ func createGroupUsageRollupTriggerTestSchema(t *testing.T, ctx context.Context, 
 		"222_group_usage_daily_rollups.sql",
 		"223_group_usage_rollup_timezone.sql",
 		"251_group_usage_rollup_nonblocking_build.sql",
+		"262_usage_retention_rollups.sql",
 	} {
 		migrationSQL, readErr := migrations.FS.ReadFile(migrationName)
 		require.NoError(t, readErr)

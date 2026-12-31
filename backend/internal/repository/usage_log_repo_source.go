@@ -44,29 +44,45 @@ func usageLinkExists(linkColumn, keyExpr, source string) string {
 // appendUsageLogSourceWhereCondition applies the legacy canvas switch and the
 // call-source filter to a usage_logs query.
 func appendUsageLogSourceWhereCondition(conditions []string, args []any, source usagestats.SourceFilter, alias string) ([]string, []any) {
+	return appendUsageSourceWhereCondition(conditions, args, source, alias, func(name string) string {
+		return usageLinkExists("usage_request_id", usageLogColumn(alias, "request_id"), name)
+	})
+}
+
+// Statistics retain the set of linked sources, without the request ID.
+func appendUsageStatsSourceWhereCondition(conditions []string, args []any, source usagestats.SourceFilter, alias string) ([]string, []any) {
+	column := usageLogColumn(alias, "linked_sources")
+	return appendUsageSourceWhereCondition(conditions, args, source, alias, func(name string) string {
+		if name == "" {
+			return "(cardinality(" + column + ") > 0)"
+		}
+		return "'" + name + "' = ANY(" + column + ")"
+	})
+}
+
+func appendUsageSourceWhereCondition(conditions []string, args []any, source usagestats.SourceFilter, alias string, linked func(string) string) ([]string, []any) {
 	conditions, args = appendUsageLogCanvasManagedWhereCondition(conditions, args, source.CanvasManaged, alias)
 	if source.RequestSource == "" {
 		return conditions, args
 	}
-	requestID := usageLogColumn(alias, "request_id")
 	var canvasKey string
 	switch source.RequestSource {
 	case usagestats.RequestSourcePlayground:
-		conditions = append(conditions, usageLinkExists("usage_request_id", requestID, usagestats.RequestSourcePlayground))
+		conditions = append(conditions, linked(usagestats.RequestSourcePlayground))
 	case usagestats.RequestSourceCanvas:
 		canvasKey, args = usageLogCanvasKeyExists(usageLogColumn(alias, "api_key_id"), args)
-		conditions = append(conditions, "("+canvasKey+" OR "+usageLinkExists("usage_request_id", requestID, usagestats.RequestSourceCanvas)+")")
+		conditions = append(conditions, "("+canvasKey+" OR "+linked(usagestats.RequestSourceCanvas)+")")
 	case usagestats.RequestSourceAPI:
 		canvasKey, args = usageLogCanvasKeyExists(usageLogColumn(alias, "api_key_id"), args)
-		conditions = append(conditions, "NOT "+canvasKey, "NOT "+usageLinkExists("usage_request_id", requestID, ""))
+		conditions = append(conditions, "NOT "+canvasKey, "NOT "+linked(""))
 	default:
 		conditions = append(conditions, "FALSE")
 	}
 	return conditions, args
 }
 
-func appendUsageLogSourceQueryFilter(query string, args []any, source usagestats.SourceFilter, alias string) (string, []any) {
-	conditions, args := appendUsageLogSourceWhereCondition(nil, args, source, alias)
+func appendUsageStatsSourceQueryFilter(query string, args []any, source usagestats.SourceFilter, alias string) (string, []any) {
+	conditions, args := appendUsageStatsSourceWhereCondition(nil, args, source, alias)
 	for _, condition := range conditions {
 		query += " AND " + condition
 	}

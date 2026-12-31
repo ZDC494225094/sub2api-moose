@@ -13,13 +13,13 @@ import (
 // The previous implementation aggregated every historical usage_logs row per
 // user with MAX(created_at) ... GROUP BY user_id, so its cost grew with the
 // whole history. The replacement must probe only the newest row per user so
-// that idx_usage_logs_user_created(user_id, created_at) can serve each lookup
-// as a single backward index scan.
+// that the live and archive (user_id, time) indexes can serve each lookup
+// with backward index scans.
 const latestUsedAtLateralQueryPattern = `(?s)SELECT u\.user_id, latest\.created_at\s+` +
 	`FROM unnest\(\$1::bigint\[\]\) AS u\(user_id\)\s+` +
 	`CROSS JOIN LATERAL \(\s+` +
 	`SELECT created_at\s+` +
-	`FROM usage_logs\s+` +
+	`FROM usage_stat_rows\s+` +
 	`WHERE user_id = u\.user_id\s+` +
 	`ORDER BY created_at DESC\s+` +
 	`LIMIT 1\s+` +

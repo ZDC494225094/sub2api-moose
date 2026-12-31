@@ -144,7 +144,7 @@ func TestGroupUsageRollupRetentionCleanupKeepsPublishedWatermark(t *testing.T) {
 
 	requireGroupUsageRollupsMatchUsageLogs(t, ctx, db, "Asia/Shanghai", alignedCutoff, todayStart)
 	summary := groupUsageSummaryByGroup(t, ctx, db, todayStart)
-	require.InDelta(t, 22, summary[10][0], 1e-9)
+	require.InDelta(t, 23, summary[10][0], 1e-9)
 	require.InDelta(t, 16, summary[10][1], 1e-9)
 	require.InDelta(t, 8, summary[20][0], 1e-9)
 
@@ -154,13 +154,13 @@ func TestGroupUsageRollupRetentionCleanupKeepsPublishedWatermark(t *testing.T) {
 	`)
 	require.Equal(t, "2026-08-10", readGroupUsageRollupTestState(t, ctx, db).closedBefore)
 	summary = groupUsageSummaryByGroup(t, ctx, db, todayStart)
-	require.InDelta(t, 22, summary[10][0], 1e-9)
+	require.InDelta(t, 123, summary[10][0], 1e-9)
 
 	execGroupUsageRollupSQL(t, ctx, db, `DELETE FROM usage_logs WHERE id = 4`)
 	require.Equal(t, "2026-08-05", readGroupUsageRollupTestState(t, ctx, db).closedBefore)
 	summary = groupUsageSummaryByGroup(t, ctx, db, todayStart)
 	require.InDelta(t, 0, summary[20][0], 1e-9)
-	require.InDelta(t, 22, summary[10][0], 1e-9)
+	require.InDelta(t, 123, summary[10][0], 1e-9)
 }
 
 func TestGroupUsageRollupTriggersIgnoreRowsBeforeExpiredFloor(t *testing.T) {
@@ -648,5 +648,5 @@ func TestGroupUsageRollupRetentionCleanupSkipsPartitionDropOnLockTimeout(t *test
 	require.Equal(t, "2026-08-10", state.closedBefore)
 	requireGroupUsageRollupsMatchUsageLogs(t, ctx, db, "Asia/Shanghai", state.retainedFrom, todayStart)
 	summary := groupUsageSummaryByGroup(t, ctx, db, todayStart)
-	require.InDelta(t, 6, summary[10][0], 1e-9)
+	require.InDelta(t, 7, summary[10][0], 1e-9)
 }

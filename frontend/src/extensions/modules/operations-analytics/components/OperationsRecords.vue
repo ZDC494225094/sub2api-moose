@@ -1,7 +1,7 @@
 <template>
   <section v-if="selection" tabindex="-1" class="records-panel rounded-2xl border border-primary-200 bg-white p-5 shadow-sm dark:border-primary-900 dark:bg-dark-800" aria-label="页内分析明细">
     <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
-      <div class="min-w-0 break-words"><p class="mb-1 text-xs font-medium text-primary-600">运营分析 / {{ selection.mode === 'orders' ? '成功付款' : '消耗追踪' }}</p><h2 class="text-base font-semibold">{{ selection.title }}</h2><p class="mt-2 text-xs text-gray-500">{{ selection.start_date }} — {{ selection.end_date }} · {{ timezone }} · {{ selection.mode === 'orders' ? '订单创建时间 · 仅成功支付状态 · 付款与到账分别展示' : '请求时间 · 计费模型 · 含零计费记录' }}</p></div>
+      <div class="min-w-0 break-words"><p class="mb-1 text-xs font-medium text-primary-600">运营分析 / {{ selection.mode === 'orders' ? '成功付款' : '消耗追踪' }}</p><h2 class="text-base font-semibold">{{ selection.title }}</h2><p class="mt-2 text-xs text-gray-500">{{ selection.start_date }} — {{ selection.end_date }} · {{ timezone }} · {{ selection.mode === 'orders' ? '订单创建时间 · 仅成功支付状态 · 付款与到账分别展示' : '请求时间 · 计费模型 · 含零计费记录。仅展示保留期内的明细，过期请求仍计入汇总。' }}</p></div>
       <button v-if="!embedded" class="btn btn-secondary" aria-label="关闭页内明细" @click="close"><Icon name="x" size="sm" /></button>
     </div>
     <div v-if="error" role="alert" class="py-6 text-sm text-red-600">{{ error }} <button class="underline" @click="load">重试</button></div>
